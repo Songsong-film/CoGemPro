@@ -29,11 +29,11 @@ static const GroupDef kGroups[] = {
     {"grpLut", "LUT Generator", true},
 };
 
-#define GAUGES "8mm|16mm|35mm|65mm|ff35mm"
+#define GAUGES "8mm|16mm|35mm|ff35mm|65mm"
 // s = Super; ff35mm = full-frame 35 (36 x 24 mm)
-#define HAL_STYLES "s8mm|s16mm|s35mm|65mm|ff35mm"
-// Grain Style = gauge x ISO (index = gauge * 3 + iso): 0..2 s8mm, 3..5 s16mm, 6..8 s35mm, 9..11 65mm, 12..14 ff35mm; ISO 50D / 250D / 500T
-#define GRAIN_STYLES "s8mm 50D|s8mm 250D|s8mm 500T|s16mm 50D|s16mm 250D|s16mm 500T|s35mm 50D|s35mm 250D|s35mm 500T|65mm 50D|65mm 250D|65mm 500T|ff35mm 50D|ff35mm 250D|ff35mm 500T"
+#define HAL_STYLES "s8mm|s16mm|s35mm|ff35mm|65mm"
+// Grain Style = gauge x ISO (index = gauge * 3 + iso): 0..2 s8mm, 3..5 s16mm, 6..8 s35mm, 9..11 ff35mm, 12..14 65mm; ISO 50D / 250D / 500T
+#define GRAIN_STYLES "s8mm 50D|s8mm 250D|s8mm 500T|s16mm 50D|s16mm 250D|s16mm 500T|s35mm 50D|s35mm 250D|s35mm 500T|ff35mm 50D|ff35mm 250D|ff35mm 500T|65mm 50D|65mm 250D|65mm 500T"
 #define DUST_LEVELS "Very Light|Light|Normal|Heavy|Very Heavy"
 static const ParamDef kDefs[] = {
     // ---- top level
@@ -178,8 +178,8 @@ inline int nextLookIndex(int idx, int dir, int n) {
 // ---- looks (Look Preset menu): name, value pairs applied when the menu changes
 struct LookSet { const char* name; double v; };
 static const LookSet kLookClean[] = {
-    {"negStock", 0}, {"halEnable", 1}, {"halGauge", 3}, {"halStrength", 0.3}, {"auraStrength", 0},
-    {"grainEnable", 1}, {"grainGauge", 3}, {"grainStrength", 0.35}, {"weaveStyle", 0},
+    {"negStock", 0}, {"halEnable", 1}, {"halGauge", 4}, {"halStrength", 0.3}, {"auraStrength", 0},
+    {"grainEnable", 1}, {"grainGauge", 4}, {"grainStrength", 0.35}, {"weaveStyle", 0},
     {"dustStyle", 0}, {"printSystem", 0}, {"printStyle", 2}, {nullptr, 0}};
 static const LookSet kLookIdeal35[] = {
     {"negStock", 0}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.7}, {"auraStrength", 0},
@@ -234,8 +234,8 @@ static const LookSet kLookVista200[] = {
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 1}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0}, {"breathStyle", 0},
     {"dustStyle", 1}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
 static const LookSet kLookFullFrame35[] = {
-    {"negStock", 0}, {"halEnable", 1}, {"halGauge", 4}, {"halStrength", 0.8}, {"auraStrength", 0},
-    {"grainEnable", 1}, {"grainGauge", 4}, {"grainIso", 1}, {"grainStrength", 0.8}, {"weaveStyle", 0},
+    {"negStock", 0}, {"halEnable", 1}, {"halGauge", 3}, {"halStrength", 0.8}, {"auraStrength", 0},
+    {"grainEnable", 1}, {"grainGauge", 3}, {"grainIso", 1}, {"grainStrength", 0.8}, {"weaveStyle", 0},
     {"dustStyle", 0}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
 // ---- original looks (not modelled on a film stock). Each one sets everything it relies on, so switching between them is predictable.
 // Neon Dusk: night city. Teal shadows, magenta highlights, saturated colour, pink halation and a wide bloom around lights.
@@ -282,7 +282,7 @@ static const LookSet kLookGoldenHaze[] = {
 static const LookSet kLookColdSteel[] = {
     {"camExposure", -0.1}, {"camTemperature", -600}, {"camTint", -6}, {"negStock", 0},
     {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.5}, {"halRadius", 0.9}, {"halSat", 0.0}, {"halR", 0.6}, {"halG", 0.9}, {"halB", 1.3},
-    {"bloomEnable", 1}, {"bloomGauge", 3}, {"bloomStrength", 0.5}, {"bloomRadius", 0.8}, {"auraStrength", 0.0},
+    {"bloomEnable", 1}, {"bloomGauge", 4}, {"bloomStrength", 0.5}, {"bloomRadius", 0.8}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 1}, {"grainStrength", 0.7}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", 0}, {"hairStyle", 0}, {"scratchStyle", 0},
     {"neutralize", 0.1}, {"richness", -0.25}, {"vibrance", -0.2}, {"colorDensity", 0.15}, {"labContrast", 0.25}, {"pushPull", -0.2}, {"defog", 0.0},
@@ -301,9 +301,9 @@ static const LookSet kLookPastelPop[] = {
 // Clean White: white-based and tidy. Bright, neutral whites, gentle contrast, almost no grain or glow, fine and crisp.
 static const LookSet kLookCleanWhite[] = {
     {"camExposure", 0.2}, {"camTemperature", -70}, {"camTint", 0}, {"negStock", 0},
-    {"halEnable", 1}, {"halGauge", 4}, {"halStrength", 0.2}, {"halRadius", 1.0}, {"halSat", 0.0}, {"halR", 1.0}, {"halG", 1.0}, {"halB", 1.0},
-    {"bloomEnable", 1}, {"bloomGauge", 4}, {"bloomStrength", 0.35}, {"bloomRadius", 1.2}, {"auraStrength", 0.0},
-    {"grainEnable", 1}, {"grainGauge", 4}, {"grainIso", 0}, {"grainStrength", 0.25}, {"weaveStyle", 0}, {"breathStyle", 0},
+    {"halEnable", 1}, {"halGauge", 3}, {"halStrength", 0.2}, {"halRadius", 1.0}, {"halSat", 0.0}, {"halR", 1.0}, {"halG", 1.0}, {"halB", 1.0},
+    {"bloomEnable", 1}, {"bloomGauge", 3}, {"bloomStrength", 0.35}, {"bloomRadius", 1.2}, {"auraStrength", 0.0},
+    {"grainEnable", 1}, {"grainGauge", 3}, {"grainIso", 0}, {"grainStrength", 0.25}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", 0}, {"hairStyle", 0}, {"scratchStyle", 0},
     {"neutralize", 0.15}, {"richness", -0.05}, {"vibrance", 0.0}, {"colorDensity", -0.1}, {"labContrast", -0.05}, {"pushPull", 0.2}, {"defog", 0.08},
     {"splitIntensity", 0.0}, {"splitHue", 200}, {"splitHi", 1.0}, {"splitSh", 1.0}, {"splitPivot", 0.0}, {"splitDead", 0.5},

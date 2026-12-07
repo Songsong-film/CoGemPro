@@ -313,15 +313,15 @@ Source 메뉴(18종): DaVinci Int., LogC3, LogC4, S-Log3, Log3G10, ACEScct, Rec.
 
 ## 9. 필름 포맷과 LUT 제너레이터
 ### 필름 포맷(Style 메뉴)
-Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷을 씁니다. 메뉴의 `s`는 Super를 뜻합니다(s35mm = Super 35).
+Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷을 씁니다. 메뉴는 크기 순서(s8mm, s16mm, s35mm, ff35mm, 65mm)입니다. ff35mm을 65mm 앞으로 옮기면서 저장된 값의 번호가 바뀌었으므로, 그 전에 저장한 프로젝트에서 65mm와 ff35mm를 고른 노드는 두 포맷이 서로 바뀌어 보입니다(Look을 다시 적용하면 맞춰집니다). 메뉴의 `s`는 Super를 뜻합니다(s35mm = Super 35).
 
 | 포맷 | 설명 |
 |---|---|
 | s8mm | 가장 작은 포맷. 입자가 크고 번짐과 흠집이 큼 |
 | s16mm | 입자와 번짐이 큼 |
 | s35mm (Super 35) | 기본 |
-| 65mm | 가장 큰 포맷. 곱고 약함 |
 | ff35mm | **풀프레임 35**(36 x 24 mm, Super 35보다 가로 약 1.45배). Super 35와 65mm 사이 |
+| 65mm | 가장 큰 포맷. 곱고 약함 |
 
 포맷이 클수록 화면 대비 입자와 번짐이 작고 약합니다. 값은 근사값입니다.
 

@@ -114,8 +114,9 @@ inline float effectiveGrainSat(const Params& P) {
     return kStocks[i].mono ? 0.0f : P.grainSat;
 }
 
-// film formats (the Style menus): 8mm, 16mm, Super 35, 65mm and full-frame 35 (36 x 24 mm, wider than Super 35: finer grain and a
-// smaller halation / bloom relative to the picture). New formats are only ever appended, so saved projects keep their meaning.
+// film formats (the Style menus): 8mm, 16mm, Super 35, full-frame 35 (36 x 24 mm, wider than Super 35: finer grain and a
+// smaller halation / bloom relative to the picture) and 65mm, in order of size. The index is the stored menu value, so a project
+// saved while 65mm / full-frame 35 were in the other order (65mm = 3, full-frame 35 = 4) shows the two swapped.
 static const int kNumGauges = 5;
 struct Gauge { float halRadiusFrac, halStrength, grainAmp, grainSize; };
 // Halation defaults (Strength 1, Radius 1, Sharpness 0.82, 35mm) are fitted to the halation of DaVinci Resolve's Film Look Creator
@@ -131,17 +132,17 @@ static float kHalLayerW[kHalLayers][3] = {{-1.22f, -1.11f, -0.10f}, {1.06f, 1.40
 // add d to v; a negative d never takes the value below zero
 inline float halAdd(float v, float d) { return d < 0.0f ? std::min(v, std::max(v + d, 0.0f)) : v + d; }
 // halRadiusFrac: halation radius as a fraction of the image width
-static const Gauge kGauge[kNumGauges] = {   // 8mm, 16mm, Super 35, 65mm, full-frame 35
+static const Gauge kGauge[kNumGauges] = {   // 8mm, 16mm, Super 35, full-frame 35, 65mm
     {0.0054f, 1.60f, 0.34f, 2.4f},
     {0.0032f, 1.25f, 0.22f, 1.6f},
     {0.0018f, 1.00f, 0.12f, 1.1f},
-    {0.0010f, 0.80f, 0.06f, 0.8f},
     {0.0013f, 0.90f, 0.085f, 0.94f},   // full-frame 35: between Super 35 and 65mm (36 mm wide: about 1.45 x Super 35)
+    {0.0010f, 0.80f, 0.06f, 0.8f},
 };
 
 // film damage: bigger and more frequent on small formats
 struct DamageGauge { float freq, size; };
-static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0f, 1.0f}, {0.5f, 0.7f}, {0.7f, 0.85f}};
+static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0f, 1.0f}, {0.7f, 0.85f}, {0.5f, 0.7f}};   // 8mm, 16mm, Super 35, full-frame 35, 65mm
 
 // ------------------------------------------------------------------ film damage particle list (shared by CPU and GPU paths)
 // Dust, hair and scratches are all drawn as soft discs (hair and scratches are chains of discs), so the GPU needs no extra kernels.
@@ -268,7 +269,7 @@ inline float effectiveGrainSat(const Params& P);   // defined after the stock ta
 
 // bloom (optical diffuse glow): per-format radius / strength
 struct BloomGauge { float radiusFrac, strength; };
-static const BloomGauge kBloom[kNumGauges] = {{0.020f, 1.5f}, {0.014f, 1.2f}, {0.010f, 1.0f}, {0.007f, 0.8f}, {0.0084f, 0.9f}};   // 8mm, 16mm, Super 35, 65mm, full-frame 35
+static const BloomGauge kBloom[kNumGauges] = {{0.020f, 1.5f}, {0.014f, 1.2f}, {0.010f, 1.0f}, {0.0084f, 0.9f}, {0.007f, 0.8f}};   // 8mm, 16mm, Super 35, full-frame 35, 65mm
 static const float kBloomLo = -0.5f, kBloomHi = 2.5f;                  // highlight knee (stops relative to 18 % grey)
 
 // ------------------------------------------------------------------ plane utilities

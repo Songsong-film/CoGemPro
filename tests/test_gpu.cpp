@@ -61,7 +61,7 @@ int main() {
     { Params p; p.halRemjet = 1; p.auraStrength = 1.2f; p.auraSize = 0.6f; p.bloomEnable = true; p.bloomStrength = 0.8f; p.instanceSeed = 13;
       add("No Remjet + aura + bloom", p); }
     { Params p; p.printStyle = 3; p.pTone = 0.4f; p.pColor = 0.1f; p.pNeutral = 0.1f; p.pBlack = 0.2f; p.camExposure = 0.7f; add("custom print + exposure", p); }
-    { Params p; p.instanceSeed = 43; p.time = 2; p.halGauge = 4; p.grainGauge = 4; p.grainIso = 2; p.bloomEnable = true; p.bloomGauge = 4; p.damageGauge = 4; p.dustStyle = 5; p.hairStyle = 2; add("full-frame 35 everywhere, very heavy dust", p); }
+    { Params p; p.instanceSeed = 43; p.time = 2; p.halGauge = 3; p.grainGauge = 3; p.grainIso = 2; p.bloomEnable = true; p.bloomGauge = 3; p.damageGauge = 3; p.dustStyle = 5; p.hairStyle = 2; add("full-frame 35 everywhere, very heavy dust", p); }
     { Params p; p.instanceSeed = 44; p.time = 4; p.grainSoft = 0.9f; p.grainStrength = 1.5f; add("grain Softness 0.9", p); }
     { Params p; p.instanceSeed = 45; p.time = 4; p.grainSoft = 0.1f; p.grainSize = 2.0f; p.grainDesq = 1.3f; add("grain Softness 0.1 + Size 2", p); }
     { Params p; p.instanceSeed = 41; p.time = 3; p.grainSize = 3.5f; p.grainStrength = 1.5f; add("grain Size 3.5x", p); }

@@ -24,7 +24,7 @@ struct Params {
 
     // ---- halation / aura
     bool  halEnable = true;
-    int   halGauge = 2;        // 0 8mm, 1 16mm, 2 35mm, 3 65mm
+    int   halGauge = 2;        // 0 8mm, 1 16mm, 2 Super 35, 3 full-frame 35, 4 65mm
     float halRadius = 1, halStrength = 1, halSharp = 0.82f, halSat = 1;
     float halR = 1, halG = 1, halB = 1;
     float auraStrength = 0, auraSize = 1, auraGreen = 0.3f;
@@ -45,7 +45,7 @@ struct Params {
     float granuleBright = 0;
     int   dustStyle = 0;       // 0 off, 1 very light, 2 light, 3 normal, 4 heavy, 5 very heavy
     int   hairStyle = 0, scratchStyle = 0;   // 0 off, 1 light, 2 normal, 3 heavy
-    int   damageGauge = 2;     // film damage size / frequency by format: 8mm, 16mm, 35mm, 65mm
+    int   damageGauge = 2;     // film damage size / frequency by format: 8mm, 16mm, Super 35, full-frame 35, 65mm
     float dustStrength = 1;
 
     // ---- gate weave / flicker

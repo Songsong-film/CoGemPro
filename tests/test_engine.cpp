@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     }
     // 4) a few looks for eyeballing
     struct L { const char* n; int stock, gauge, print; float hal, grain; int weave, dust; } looks[] = {
-        {"clean", 0, 3, 2, 0.3f, 0.35f, 0, 0}, {"full35", 1, 2, 0, 1.0f, 1.0f, 1, 2}, {"s8", 3, 0, 0, 1.2f, 1.0f, 3, 4}};
+        {"clean", 0, 4, 2, 0.3f, 0.35f, 0, 0}, {"full35", 1, 2, 0, 1.0f, 1.0f, 1, 2}, {"s8", 3, 0, 0, 1.2f, 1.0f, 3, 4}};
     for (auto& l : looks) {
         Params p; p.srcSpace = SRC_REC709; p.negStock = l.stock; p.halGauge = l.gauge; p.grainGauge = l.gauge; p.printStyle = l.print;
         p.halStrength = l.hal; p.grainStrength = l.grain; p.weaveStyle = l.weave; p.dustStyle = l.dust; p.instanceSeed = 99; p.time = 5;
@@ -336,15 +336,15 @@ int main(int argc, char** argv) {
     }
     // 13) full-frame 35 (Super 35 -> full-frame 35 -> 65mm): finer grain, smaller halation / bloom / damage than Super 35, larger than 65mm
     {
-        const film::Gauge& s35 = film::kGauge[2]; const film::Gauge& ff = film::kGauge[4]; const film::Gauge& g65 = film::kGauge[3];
+        const film::Gauge& s35 = film::kGauge[2]; const film::Gauge& ff = film::kGauge[3]; const film::Gauge& g65 = film::kGauge[4];
         bool ok = film::kNumGauges == 5;
         ok &= s35.halRadiusFrac > ff.halRadiusFrac && ff.halRadiusFrac > g65.halRadiusFrac;
         ok &= s35.grainSize > ff.grainSize && ff.grainSize > g65.grainSize && s35.grainAmp > ff.grainAmp && ff.grainAmp > g65.grainAmp;
-        ok &= film::kBloom[2].radiusFrac > film::kBloom[4].radiusFrac && film::kBloom[4].radiusFrac > film::kBloom[3].radiusFrac;
-        ok &= film::kDamage[2].freq > film::kDamage[4].freq && film::kDamage[4].freq > film::kDamage[3].freq;
+        ok &= film::kBloom[2].radiusFrac > film::kBloom[3].radiusFrac && film::kBloom[3].radiusFrac > film::kBloom[4].radiusFrac;
+        ok &= film::kDamage[2].freq > film::kDamage[3].freq && film::kDamage[3].freq > film::kDamage[4].freq;
         // the Look preset "Full Frame 35" is the last entry of the Look menu and uses the new format
         ok &= film::kNumLooks == 24;
-        bool hg = false, gg = false; for (const film::LookSet* q = film::kLooks[15]; q->name; ++q) { hg |= !std::strcmp(q->name, "halGauge") && q->v == 4; gg |= !std::strcmp(q->name, "grainGauge") && q->v == 4; }
+        bool hg = false, gg = false; for (const film::LookSet* q = film::kLooks[15]; q->name; ++q) { hg |= !std::strcmp(q->name, "halGauge") && q->v == 3; gg |= !std::strcmp(q->name, "grainGauge") && q->v == 3; }
         ok &= hg && gg;
         // grain: finer than Super 35 (same Size slider), measured as the neighbour-pixel correlation on a flat frame
         auto corr = [&](int gauge) {
@@ -358,7 +358,7 @@ int main(int argc, char** argv) {
             m /= n;
             for (int y = 0; y < GH; ++y) for (int x = 0; x < GW; ++x) { double a = o[4 * ((size_t)y * GW + x) + 1] - m; v += a * a; if (x + 1 < GW) { c += a * (o[4 * ((size_t)y * GW + x + 1) + 1] - m); ++cn; } }
             return (c / cn) / (v / n); };
-        const double c35 = corr(2), cff = corr(4), c65 = corr(3);
+        const double c35 = corr(2), cff = corr(3), c65 = corr(4);
         ok &= c35 > cff && cff > c65;
         std::printf("full-frame 35: grain neighbour correlation Super 35 %.2f > full-frame 35 %.2f > 65mm %.2f, smaller halation / bloom / damage, Look preset %s\n", c35, cff, c65, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
