@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CoGemPro VERSION 1.1.0 LANGUAGES CXX)
+project(CoGemPro VERSION 1.1.1 LANGUAGES CXX)
 if(APPLE)
   enable_language(OBJCXX)
 endif()

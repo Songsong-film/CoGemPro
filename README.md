@@ -32,9 +32,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.1.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.1.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.1.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.1.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.1.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.1.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -362,8 +362,8 @@ Source 메뉴(23종)는 "입력 감마 / 입력 색공간" 형식으로 표시�
 
 - F-Log와 F-Log2, Apple Log는 Rec.2020 원색을 씁니다. S-Log3 / S-Gamut3는 S-Gamut3.Cine 대신 S-Gamut3 원색을 씁니다.
 - 커브 상수는 제조사 규격(공개 구현과 대조)을 따랐고, 18% 회색의 코드값이 공개된 값과 일치하는지 자동 테스트로 확인했습니다(예: V-Log 0.4233, F-Log 0.4593, Apple Log 0.4883). Canon Log는 90% 흰색을 1.0으로 정의하므로 내부에서 0.9배 보정합니다. 코드값은 비디오 레벨이 아닌 0~1 풀 레인지(Resolve 내부 값) 기준입니다.
-- 1.1에서 추가한 다섯 프로파일은 저장된 프로젝트의 메뉴 번호를 지키려고 메뉴 끝에 붙였습니다. 18% 회색 코드값: S-Log2 0.3395(347), N-Log 0.3637(372), D-Log 0.3988(408), L-Log 0.4353(445), Canon Log 0.3434(351). L-Log는 Leica 규격 자체가 선형/로그 경계(코드 약 0.138)에서 10비트 코드 1단계 미만만큼 끊겨 있으며 그대로 따랐습니다. Leica SL(Typ 601)은 L-Log 색공간이 Rec.2020이 아니므로 색이 조금 다를 수 있습니다.
-- **Canon Log 2/3 수정(1.1)**: 이전 버전은 Canon 커브에서 비디오 레인지 변환이 빠져 18% 회색을 C-Log2 0.392, C-Log3 0.328로 읽었습니다. Canon 규격(v1.2 상수) 값인 0.398(407), 0.343(351)로 고쳤으므로 이전 버전은 같은 영상을 C-Log2에서 약 0.08스톱, C-Log3에서 약 0.16스톱 밝게 읽었으므로, 이 소스를 쓰던 노드는 그만큼 어두워집니다(맞는 노출로 돌아옵니다).
+- 1.1.1에서 추가한 다섯 프로파일은 저장된 프로젝트의 메뉴 번호를 지키려고 메뉴 끝에 붙였습니다. 18% 회색 코드값: S-Log2 0.3395(347), N-Log 0.3637(372), D-Log 0.3988(408), L-Log 0.4353(445), Canon Log 0.3434(351). L-Log는 Leica 규격 자체가 선형/로그 경계(코드 약 0.138)에서 10비트 코드 1단계 미만만큼 끊겨 있으며 그대로 따랐습니다. Leica SL(Typ 601)은 L-Log 색공간이 Rec.2020이 아니므로 색이 조금 다를 수 있습니다.
+- **Canon Log 2/3 수정(1.1.1)**: 이전 버전은 Canon 커브에서 비디오 레인지 변환이 빠져 18% 회색을 C-Log2 0.392, C-Log3 0.328로 읽었습니다. Canon 규격(v1.2 상수) 값인 0.398(407), 0.343(351)로 고쳤으므로 이전 버전은 같은 영상을 C-Log2에서 약 0.08스톱, C-Log3에서 약 0.16스톱 밝게 읽었으므로, 이 소스를 쓰던 노드는 그만큼 어두워집니다(맞는 노출로 돌아옵니다).
 - **아직 없는 프로파일**: DJI D-Log M, D-Log2, Blackmagic Film Gen4/4.6K, GoPro Protune, Z CAM Z-Log2(공개 규격 상수를 확인하지 못해 넣지 않았습니다).
 - 소스에 맞지 않는 Source를 고르면 색과 밝기가 틀어지고, 할레이션과 그레인의 세기도 달라집니다. 특히 할레이션은 장면의 밝기(스톱)를 기준으로 광원을 정하므로 **Source가 틀리면 할레이션이 거의 안 보이거나 너무 강해질 수 있습니다.**
 
@@ -451,10 +451,19 @@ bash tests/run_dialect_tests.sh
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.1.1
+**새 기능**
+- **Source 메뉴**: 항목을 "감마 / 색공간"으로 표기합니다(예: `Sony S-Log3 / S-Gamut3.Cine`). Sony S-Log2 / S-Gamut, Nikon N-Log / Rec.2020, DJI D-Log / D-Gamut, Leica L-Log / Rec.2020, Canon Log / Cinema Gamut을 추가했습니다(23종, 8장). 메뉴 번호는 그대로라 기존 프로젝트는 같은 소스로 열립니다.
+
+**버그 수정**
+- **Canon Log 2 / Canon Log 3 노출 오류**: 비디오 레인지 변환이 빠져 있어 같은 영상을 C-Log2는 약 0.08스톱, C-Log3는 약 0.16스톱 밝게 읽었습니다. Canon 규격(v1.2 상수)대로 고쳐 18% 회색이 C-Log2 0.398(10비트 407), C-Log3 0.343(351)로 맞습니다. 이 소스를 쓰던 노드는 그만큼 어두워집니다(맞는 노출로 돌아옵니다).
+- **CUDA 초기화 경쟁**: Resolve가 여러 스레드에서 동시에 렌더를 시작하면 CUDA 드라이버를 불러오는 코드가 겹쳐, 한 스레드가 CUDA를 쓸 수 없다고 잘못 판단하거나 준비 중인 함수 포인터를 읽을 수 있었습니다. 이제 한 번만, 잠금 안에서 불러옵니다.
+- **CUDA 버퍼 쓰기 순서**: 프레임 중간에 파라미터 블록과 먼지 데이터를 GPU 버퍼에 쓸 때, 복사가 Resolve 스트림과 순서가 보장되지 않는 기본 스트림에서 실행되었습니다. 앞선 커널이 읽는 중인 버퍼를 덮어쓰거나 복사가 끝나기 전에 커널이 시작될 수 있었습니다. 이제 스트림 작업이 끝난 뒤 같은 스트림에서 복사하고 완료까지 기다립니다(Metal 백엔드와 같은 규칙, OpenCL은 원래 문제없음). 4K에서 가끔 보고된 가로 줄무늬와 관련이 있을 수 있으나 실제 GPU에서는 확인하지 못했습니다.
+- **CUDA 리소스 정리**: CUDA 장치를 정리할 때 커널 모듈을 해제하지 않았고, 자체 컨텍스트로 잡은 Primary Context 참조(초기화 실패 경로 포함)를 놓지 않았습니다. 이제 `cuModuleUnload`와 `cuDevicePrimaryCtxRelease`로 해제합니다. Resolve의 컨텍스트는 해제하지 않습니다.
+
 ### 1.1
 - **Camcorder 모드와 Camcorder 그룹**: 일반 카메라 영상을 가정용 캠코더 느낌으로 바꿉니다. Hi8 / MiniDV / VHS-C / HDV 스타일, Gamma(Video / Natural)와 Softness, Detail, Chroma Bleed, Noise, Saturation, Highlight Clip, Black Lift, Interlace. CPU와 GPU(CUDA / OpenCL / Metal) 모두 지원하고, LUT 제너레이터는 이 모드의 톤과 색만 굽습니다.
 - 내부 플러그인 ID가 `com.cogem.CoGemPro`로 바뀌었고, Style 메뉴의 포맷 순서가 크기 순(s8mm, s16mm, s35mm, ff35mm, 65mm)이 되었습니다.
-- **Source 메뉴**: 항목을 "감마 / 색공간"으로 표기하고, Sony S-Log2, Nikon N-Log, DJI D-Log, Leica L-Log, Canon Log(1세대)를 추가했습니다(23종). Canon Log 2/3에서 빠져 있던 비디오 레인지 변환을 고쳤습니다(8장).
 - 코드 리뷰: Output 메뉴와 Use GPU가 실제로 적용되지 않던 문제, No Remjet에서 GPU의 아우라가 3배 강하던 문제, Resolve GPU 프레임 경로에서 GPU를 쓸 수 없을 때 렌더가 실패하던 문제를 고쳤고, CPU 엔진을 약 10~20% 빠르게 했습니다.
 
 ### 1.0

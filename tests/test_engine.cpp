@@ -482,11 +482,11 @@ int main(int argc, char** argv) {
         std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.1.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.1.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.1.0";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.1.1";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},

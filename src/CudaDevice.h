@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "GpuDevice.h"
@@ -51,6 +52,9 @@ struct Api {
     CUresult (*cuLaunchKernel)(CUfunction, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, CUstream, void**, void**) = nullptr;
     CUresult (*cuStreamSynchronize)(CUstream) = nullptr;
     CUresult (*cuCtxSynchronize)() = nullptr;
+    CUresult (*cuMemcpyHtoDAsync)(CUdeviceptr, const void*, size_t, CUstream) = nullptr;   // optional (fallback: sync + cuMemcpyHtoD)
+    CUresult (*cuModuleUnload)(CUmodule) = nullptr;                                         // optional: cleanup only
+    CUresult (*cuDevicePrimaryCtxRelease)(CUdevice) = nullptr;                              // optional: cleanup only
 
     nvrtcResult (*nvrtcCreateProgram)(nvrtcProgram*, const char*, const char*, int, const char* const*, const char* const*) = nullptr;
     nvrtcResult (*nvrtcCompileProgram)(nvrtcProgram, int, const char* const*) = nullptr;
@@ -77,7 +81,11 @@ inline void* sym(void* lib, const char* name) {
 }
 
 inline const Api* loadApi(std::string& log) {
+    // Resolve renders on several threads at once: loading is done exactly once under a lock (before, a second thread could
+    // see the half-finished state and get "no CUDA" with an empty reason, or read function pointers while they were written)
+    static std::mutex m;
     static Api api; static int state = 0; static std::string why;
+    std::lock_guard<std::mutex> lock(m);
     if (state == 0) {
         state = -1;
 #if defined(_WIN32)
@@ -97,6 +105,9 @@ inline const Api* loadApi(std::string& log) {
             FILM_CU(cuMemAlloc, "cuMemAlloc_v2"); FILM_CU(cuMemFree, "cuMemFree_v2");
             FILM_CU(cuMemcpyHtoD, "cuMemcpyHtoD_v2"); FILM_CU(cuMemcpyDtoH, "cuMemcpyDtoH_v2");
             FILM_CU(cuLaunchKernel, "cuLaunchKernel"); FILM_CU(cuStreamSynchronize, "cuStreamSynchronize"); FILM_CU(cuCtxSynchronize, "cuCtxSynchronize");
+            FILM_CU(cuMemcpyHtoDAsync, "cuMemcpyHtoDAsync_v2"); FILM_CU(cuModuleUnload, "cuModuleUnload");
+            FILM_CU(cuDevicePrimaryCtxRelease, "cuDevicePrimaryCtxRelease_v2");
+            if (!api.cuDevicePrimaryCtxRelease) FILM_CU(cuDevicePrimaryCtxRelease, "cuDevicePrimaryCtxRelease");
             const bool drvOk = api.cuInit && api.cuDeviceGetCount && api.cuDeviceGet && api.cuDeviceGetAttribute && api.cuDevicePrimaryCtxRetain &&
                                api.cuCtxSetCurrent && api.cuCtxGetCurrent && api.cuCtxGetDevice && api.cuModuleLoadData && api.cuModuleGetFunction &&
                                api.cuMemAlloc && api.cuMemFree && api.cuMemcpyHtoD && api.cuMemcpyDtoH && api.cuLaunchKernel && api.cuStreamSynchronize;
@@ -156,6 +167,20 @@ public:
         return (void*)c;
     }
 
+    // Unloads the module and drops the primary-context reference taken by createOwn (the host's context is never released).
+    // Errors are ignored: at process exit the driver may already be shut down and then simply returns an error code.
+    ~CudaDevice() override {
+        if (!api_) return;
+        cu::CUcontext prev = nullptr;
+        if (hostMode_ && ctx_) { api_->cuCtxGetCurrent(&prev); api_->cuCtxSetCurrent(ctx_); }   // the module belongs to ctx_
+        else bind();
+        if (mod_ && api_->cuModuleUnload) api_->cuModuleUnload(mod_);
+        mod_ = nullptr;
+        if (hostMode_) { if (ctx_) api_->cuCtxSetCurrent(prev); }
+        else if (ctx_ && api_->cuDevicePrimaryCtxRelease) { api_->cuCtxSetCurrent(nullptr); api_->cuDevicePrimaryCtxRelease(dev_); }
+        ctx_ = nullptr;
+    }
+
     const char* name() const override { return name_.c_str(); }
     void* context() const { return (void*)ctx_; }
 
@@ -166,7 +191,18 @@ public:
         return b;
     }
     void release(Buf& b) override { if (b.h) { bind(); api_->cuMemFree((cu::CUdeviceptr)(uintptr_t)b.h); } b = Buf(); }
-    bool write(const Buf& b, const void* s, size_t n) override { bind(); return b.h && api_->cuMemcpyHtoD((cu::CUdeviceptr)(uintptr_t)b.h, s, n) == 0; }
+    // Buffers are rewritten during a frame (parameter block, dust particles) while kernels may still be queued on the host's
+    // stream. cuMemcpyHtoD runs on the legacy default stream, which is not ordered against a non-blocking host stream, and for
+    // pageable memory it can return before the copy reaches the GPU. So: wait for the stream, copy on that same stream, wait again
+    // (the CPU source may be freed right after this returns). Same rule as the Metal backend's write().
+    bool write(const Buf& b, const void* s, size_t n) override {
+        if (!b.h) return false;
+        bind();
+        if (!sync()) return false;
+        const cu::CUdeviceptr p = (cu::CUdeviceptr)(uintptr_t)b.h;
+        if (api_->cuMemcpyHtoDAsync) return api_->cuMemcpyHtoDAsync(p, s, n, (cu::CUstream)stream_) == 0 && sync();
+        return api_->cuMemcpyHtoD(p, s, n) == 0 && sync();
+    }
     bool read(const Buf& b, void* d, size_t n) override {
         bind();
         if (!sync()) return false;
@@ -206,7 +242,7 @@ private:
         std::unique_ptr<CudaDevice> d(new CudaDevice());
         d->api_ = api; d->hostMode_ = host;
         if (api->cuInit(0) != 0) { log += "cuInit failed.\n"; return nullptr; }
-        cu::CUdevice dev = 0;
+        cu::CUdevice& dev = d->dev_;
         if (host) {
             api->cuCtxGetCurrent(&d->ctx_);
             if (!d->ctx_) { log += "No current CUDA context on this thread.\n"; return nullptr; }
@@ -255,6 +291,7 @@ private:
     const cu::Api* api_ = nullptr;
     cu::CUcontext ctx_ = nullptr;
     cu::CUmodule mod_ = nullptr;
+    cu::CUdevice dev_ = 0;
     std::map<std::string, cu::CUfunction> fn_;
     std::string name_;
     void* stream_ = nullptr;
