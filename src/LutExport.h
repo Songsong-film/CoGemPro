@@ -16,6 +16,7 @@ inline Params lutParams(Params p) {
     p.weaveStyle = 0; p.breathStyle = 0;
     p.dustStyle = 0; p.hairStyle = 0; p.scratchStyle = 0;
     p.fineDetail = 0.0f; p.coarseDetail = 0.0f;
+    p.camcSoft = 0.0f; p.camcDetail = 0.0f; p.camcChroma = 0.0f; p.camcNoise = 0.0f; p.camcScan = 0.0f;   // camcorder: tone + colour only
     return p;
 }
 

@@ -38,28 +38,38 @@ static float lin2di(float l) { return l <= 0.00262409f ? l * 10.44426855f : (log
 /* ---- more camera log curves (same formulas and constants as Color.h) */
 static float vlog_dec(float y) { return y < 0.181f ? (y - 0.125f) / 5.6f : exp2((y - 0.598206f) / 0.241514f * 3.32192809f) - 0.00873f; }
 static float vlog_enc(float x) { return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * 0.30102999f * log2(x + 0.00873f) + 0.598206f; }
+static float clog_dec(float y) {
+    float x = y < 0.12512248f ? -(exp2((0.12512248f - y) / 0.45310179f * 3.32192809f) - 1.0f) / 10.1596f
+                                    :  (exp2((y - 0.12512248f) / 0.45310179f * 3.32192809f) - 1.0f) / 10.1596f;
+    return x * 0.9f;
+}
+static float clog_enc(float l) {
+    float x = l / 0.9f;
+    return x < 0.0f ? 0.12512248f - 0.45310179f * 0.30102999f * log2(-x * 10.1596f + 1.0f)
+                    : 0.45310179f * 0.30102999f * log2(x * 10.1596f + 1.0f) + 0.12512248f;
+}
 static float clog2_dec(float y) {
-    float x = y < 0.035388128f ? -(exp2((0.035388128f - y) / 0.281863093f * 3.32192809f) - 1.0f) / 87.09937546f
-                               :  (exp2((y - 0.035388128f) / 0.281863093f * 3.32192809f) - 1.0f) / 87.09937546f;
+    float x = y < 0.092864125f ? -(exp2((0.092864125f - y) / 0.24136077f * 3.32192809f) - 1.0f) / 87.09937546f
+                                     :  (exp2((y - 0.092864125f) / 0.24136077f * 3.32192809f) - 1.0f) / 87.09937546f;
     return x * 0.9f;
 }
 static float clog2_enc(float l) {
     float x = l / 0.9f;
-    return x < 0.0f ? 0.035388128f - 0.281863093f * 0.30102999f * log2(-x * 87.09937546f + 1.0f)
-                    : 0.281863093f * 0.30102999f * log2(x * 87.09937546f + 1.0f) + 0.035388128f;
+    return x < 0.0f ? 0.092864125f - 0.24136077f * 0.30102999f * log2(-x * 87.09937546f + 1.0f)
+                    : 0.24136077f * 0.30102999f * log2(x * 87.09937546f + 1.0f) + 0.092864125f;
 }
 static float clog3_dec(float y) {
     float x;
-    if (y < 0.04076162f) x = -(exp2((0.07623209f - y) / 0.42889912f * 3.32192809f) - 1.0f) / 14.98325f;
-    else if (y <= 0.105357102f) x = (y - 0.073059361f) / 2.3069815f;
-    else x = (exp2((y - 0.069886632f) / 0.42889912f * 3.32192809f) - 1.0f) / 14.98325f;
+    if (y < 0.097465473f) x = -(exp2((0.12783901f - y) / 0.36726845f * 3.32192809f) - 1.0f) / 14.98325f;
+    else if (y <= 0.15277891f) x = (y - 0.12512219f) / 1.9754798f;
+    else x = (exp2((y - 0.12240537f) / 0.36726845f * 3.32192809f) - 1.0f) / 14.98325f;
     return x * 0.9f;
 }
 static float clog3_enc(float l) {
     float x = l / 0.9f;
-    if (x < -0.014f) return -0.42889912f * 0.30102999f * log2(-x * 14.98325f + 1.0f) + 0.07623209f;
-    if (x <= 0.014f) return 2.3069815f * x + 0.073059361f;
-    return 0.42889912f * 0.30102999f * log2(x * 14.98325f + 1.0f) + 0.069886632f;
+    if (x < -0.014f) return -0.36726845f * 0.30102999f * log2(-x * 14.98325f + 1.0f) + 0.12783901f;
+    if (x <= 0.014f) return 1.9754798f * x + 0.12512219f;
+    return 0.36726845f * 0.30102999f * log2(x * 14.98325f + 1.0f) + 0.12240537f;
 }
 static float flog_dec(float y) { return y < 0.100537775223865f ? (y - 0.092864f) / 8.735631f : exp2((y - 0.790453f) / 0.344676f * 3.32192809f) / 0.555556f - 0.009468f / 0.555556f; }
 static float flog_enc(float x) { return x < 0.00089f ? 8.735631f * x + 0.092864f : 0.344676f * 0.30102999f * log2(0.555556f * x + 0.009468f) + 0.790453f; }
@@ -87,6 +97,35 @@ static float bmd5_enc(float x) {
     return x < 0.005f ? D * x + E : A * 0.69314718f * log2(x + B) + C;
 }
 
+/* Sony S-Log2 (S-Log2 technical summary; colour-science sony.py): S-Log on 155/219 scaled light, 90 % white reflection */
+/* normalisation, video-range code values. 18 % grey = 0.33953 (347). */
+static float slog2_dec(float v) {
+    float y = (v * 1023.0f - 64.0f) / 876.0f;
+    float t = y >= 0.030001222851889303f ? exp2((y - 0.646596f) / 0.432699f * 3.32192809f) - 0.037584f
+                                               : (y - 0.030001222851889303f) / 5.0f;
+    return t * 0.9f * (219.0f / 155.0f);
+}
+static float slog2_enc(float l) {
+    float t = l * (155.0f / 219.0f) / 0.9f;
+    float y = t >= 0.0f ? 0.432699f * 0.30102999f * log2(t + 0.037584f) + 0.646596f : t * 5.0f + 0.030001222851889303f;
+    return (64.0f + 876.0f * y) / 1023.0f;
+}
+/* Nikon N-Log (N-Log specification 1.0.0): 10-bit code / 1023. 18 % grey = 0.36367 (372). */
+static float nlog_dec(float v) {
+    if (v < 452.0f / 1023.0f) { float r = v * (1023.0f / 650.0f); return r * r * r - 0.0075f; }
+    return exp((v * 1023.0f - 619.0f) / 150.0f);
+}
+static float nlog_enc(float l) {
+    if (l < 0.328f) { float a = l + 0.0075f; return 650.0f / 1023.0f * (a > 0.0f ? exp2(log2(a) * (1.0f / 3.0f)) : -exp2(log2(-a) * (1.0f / 3.0f))); }
+    return (150.0f * 0.69314718f * log2(l) + 619.0f) / 1023.0f;
+}
+/* DJI D-Log (D-Log / D-Gamut white paper). 18 % grey = 0.39876 (408). */
+static float dlog_dec(float y) { return y <= 0.14f ? (y - 0.0929f) / 6.025f : (exp2((3.89616f * y - 2.27752f) * 3.32192809f) - 0.0108f) / 0.9892f; }
+static float dlog_enc(float x) { return x <= 0.0078f ? 6.025f * x + 0.0929f : 0.256663f * 0.30102999f * log2(x * 0.9892f + 0.0108f) + 0.584555f; }
+/* Leica L-Log (L-Log reference manual). 18 % grey = 0.43531 (445). */
+static float llog_dec(float y) { return y <= 0.138f ? (y - 0.09f) / 8.0f : (exp2((y - 0.6f) / 0.27f * 3.32192809f) - 0.0115f) / 1.3f; }
+static float llog_enc(float x) { return x <= 0.006f ? 8.0f * x + 0.09f : 0.27f * 0.30102999f * log2(1.3f * x + 0.0115f) + 0.6f; }
+
 static float srcDecode(int s, float v, __constant float* P) {
     if (s == 14) s = 3;
     if (s == 0) return di2lin(v);
@@ -106,6 +145,11 @@ static float srcDecode(int s, float v, __constant float* P) {
     if (s == 12) return applelog_dec(v);
     if (s == 13) return bmd5_dec(v);
     if (s == 15 || s == 16) return v;                       /* linear Rec.709 / ACEScg */
+    if (s == 18) return slog2_dec(v);
+    if (s == 19) return nlog_dec(v);
+    if (s == 20) return dlog_dec(v);
+    if (s == 21) return llog_dec(v);
+    if (s == 22) return clog_dec(v);
     if (s == 17) return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
     return pow(v > 0.0f ? v : 0.0f, 2.4f);
 }
@@ -128,6 +172,11 @@ static float srcEncode(int s, float l, __constant float* P) {
     if (s == 12) return applelog_enc(l);
     if (s == 13) return bmd5_enc(l);
     if (s == 15 || s == 16) return l;
+    if (s == 18) return slog2_enc(l);
+    if (s == 19) return nlog_enc(l);
+    if (s == 20) return dlog_enc(l);
+    if (s == 21) return llog_enc(l);
+    if (s == 22) return clog_enc(l);
     if (s == 17) return l > 0.0031308f ? 1.055f * pow(l, 1.0f / 2.4f) - 0.055f : 12.92f * l;
     return pow(l > 0.0f ? l : 0.0f, 1.0f / 2.4f);
 }
@@ -488,6 +537,26 @@ __kernel void k_lab(__global float* R, __global float* G, __global float* B, __c
     B[i] = (L + (c[2] - L) * satGain) * dens;
 }
 
+/* ------------------------------------------------------------------ display: Rec.709 display code values -> the Output */
+static void dispEncode(float y0, float y1, float y2, __constant float* P, float* e) {
+    int disp = (int)P[PI_DISPLAY];
+    if (disp == 0) { e[0] = y0; e[1] = y1; e[2] = y2; return; }
+    float l0 = pow(y0 > 0.0f ? y0 : 0.0f, 2.4f), l1 = pow(y1 > 0.0f ? y1 : 0.0f, 2.4f), l2 = pow(y2 > 0.0f ? y2 : 0.0f, 2.4f);
+    float hdr = P[PI_HDR];
+    if (disp == 3 && hdr > 0.0f) {
+        l0 *= 1.0f + hdr * 4.0f * l0 * l0 * l0 * l0;
+        l1 *= 1.0f + hdr * 4.0f * l1 * l1 * l1 * l1;
+        l2 *= 1.0f + hdr * 4.0f * l2 * l2 * l2 * l2;
+    }
+    float o0 = P[PI_TODISP + 0] * l0 + P[PI_TODISP + 1] * l1 + P[PI_TODISP + 2] * l2;
+    float o1 = P[PI_TODISP + 3] * l0 + P[PI_TODISP + 4] * l1 + P[PI_TODISP + 5] * l2;
+    float o2 = P[PI_TODISP + 6] * l0 + P[PI_TODISP + 7] * l1 + P[PI_TODISP + 8] * l2;
+    o0 = o0 > 0.0f ? o0 : 0.0f; o1 = o1 > 0.0f ? o1 : 0.0f; o2 = o2 > 0.0f ? o2 : 0.0f;
+    if (disp == 1) { e[0] = srgb_enc(o0); e[1] = srgb_enc(o1); e[2] = srgb_enc(o2); }
+    else if (disp == 2) { e[0] = pow(o0, 1.0f / 2.6f); e[1] = pow(o1, 1.0f / 2.6f); e[2] = pow(o2, 1.0f / 2.6f); }
+    else { e[0] = pq_enc(o0 * 203.0f); e[1] = pq_enc(o1 * 203.0f); e[2] = pq_enc(o2 * 203.0f); }
+}
+
 /* ------------------------------------------------------------------ output (HG / negative / print + display) */
 __kernel void k_output(__global const float* R, __global const float* G, __global const float* B,
                        __global const float* A, __global float* dst,
@@ -516,26 +585,45 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
     float L = luma3(y0, y1, y2), ps = P[PI_PR_SAT];
     y0 = L + (y0 - L) * ps; y1 = L + (y1 - L) * ps; y2 = L + (y2 - L) * ps;
 
-    int disp = (int)P[PI_DISPLAY];
-    if (disp == 0) {
-        dst[o] = y0; dst[o + 1] = y1; dst[o + 2] = y2;
-        return;
-    }
-    float l0 = pow(y0 > 0.0f ? y0 : 0.0f, 2.4f), l1 = pow(y1 > 0.0f ? y1 : 0.0f, 2.4f), l2 = pow(y2 > 0.0f ? y2 : 0.0f, 2.4f);
-    float hdr = P[PI_HDR];
-    if (disp == 3 && hdr > 0.0f) {
-        l0 *= 1.0f + hdr * 4.0f * l0 * l0 * l0 * l0;
-        l1 *= 1.0f + hdr * 4.0f * l1 * l1 * l1 * l1;
-        l2 *= 1.0f + hdr * 4.0f * l2 * l2 * l2 * l2;
-    }
-    float o0 = P[PI_TODISP + 0] * l0 + P[PI_TODISP + 1] * l1 + P[PI_TODISP + 2] * l2;
-    float o1 = P[PI_TODISP + 3] * l0 + P[PI_TODISP + 4] * l1 + P[PI_TODISP + 5] * l2;
-    float o2 = P[PI_TODISP + 6] * l0 + P[PI_TODISP + 7] * l1 + P[PI_TODISP + 8] * l2;
-    o0 = o0 > 0.0f ? o0 : 0.0f; o1 = o1 > 0.0f ? o1 : 0.0f; o2 = o2 > 0.0f ? o2 : 0.0f;
-    if (disp == 1) { dst[o] = srgb_enc(o0); dst[o + 1] = srgb_enc(o1); dst[o + 2] = srgb_enc(o2); }
-    else if (disp == 2) {
-        dst[o] = pow(o0, 1.0f / 2.6f); dst[o + 1] = pow(o1, 1.0f / 2.6f); dst[o + 2] = pow(o2, 1.0f / 2.6f);
-    } else {
-        dst[o] = pq_enc(o0 * 203.0f); dst[o + 1] = pq_enc(o1 * 203.0f); dst[o + 2] = pq_enc(o2 * 203.0f);
-    }
+    float e[3];
+    dispEncode(y0, y1, y2, P, e);
+    dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2];
+}
+
+/* ------------------------------------------------------------------ camcorder (Mode = Camcorder; see FilmEngine.h) */
+static float camcCurve(float x, float kp, float ped, float nat) {
+    x = x > 0.0f ? x : 0.0f;
+    float v = nat > 0.5f ? pow(x, 1.0f / 2.4f) : (x < 0.018f ? 4.5f * x : 1.099f * pow(x, 0.45f) - 0.099f);
+    if (v > kp) v = kp + (1.0f - kp) * tanh((v - kp) / (1.0f - kp));
+    v = v < 1.0f ? v : 1.0f;
+    return ped + (1.0f - ped) * v;
+}
+
+/* video tone, then Y'CbCr in place: R = Y', G = Cb, B = Cr */
+__kernel void k_camc_video(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float kp = P[PI_CAMC_KP], ped = P[PI_CAMC_PED], nat = P[PI_CAMC_NAT];
+    float r = camcCurve(R[i], kp, ped, nat), g = camcCurve(G[i], kp, ped, nat), b = camcCurve(B[i], kp, ped, nat);
+    float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    R[i] = y; G[i] = (b - y) / 1.8556f; B[i] = (r - y) / 1.5748f;
+}
+
+/* noise, interlace lines, saturation, back to R'G'B' and the Output */
+__kernel void k_camc_out(__global const float* Y, __global const float* Cb, __global const float* Cr,
+                         __global const float* nY, __global const float* nCb, __global const float* nCr,
+                         __global const float* A, __global float* dst, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int Wd = (int)P[PI_W], Hd = (int)P[PI_H], yy = (int)i / Wd, xx = (int)i - yy * Wd;
+    size_t o = (size_t)yy * (size_t)(int)P[PI_DST_ROW] + 4 * (size_t)xx;
+    float na = P[PI_CAMC_NA], cna = P[PI_CAMC_CNA], scan = P[PI_CAMC_SCAN], sat = P[PI_CAMC_SAT];
+    float Yv = Y[i];
+    float y = Yv;
+    if (na > 0.0f) y += nY[i] * na * (1.0f - 0.6f * clampf(Yv, 0.0f, 1.0f));
+    if (scan > 0.0f) { int line = (int)(((float)yy + 0.5f) * P[PI_CAMC_LINES] / (float)Hd); if (line & 1) y *= 1.0f - scan; }
+    float cb = Cb[i] * sat, cr = Cr[i] * sat;
+    if (cna > 0.0f) { cb += nCb[i] * cna; cr += nCr[i] * cna; }
+    float r = y + 1.5748f * cr, b = y + 1.8556f * cb, g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
+    float e[3];
+    dispEncode(clampf(r, 0.0f, 1.0f), clampf(g, 0.0f, 1.0f), clampf(b, 0.0f, 1.0f), P, e);
+    dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2]; dst[o + 3] = A[i];
 }

@@ -20,7 +20,7 @@ struct ParamDef {
 struct GroupDef { const char* id; const char* label; bool open; const char* parent = nullptr; };   // parent: sub-group of another group
 
 static const GroupDef kGroups[] = {
-    {"grpCamera", "Camera", false}, {"grpNegative", "Negative", false},
+    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", true}, {"grpNegative", "Negative", false},
     {"grpHalation", "Halation", true}, {"grpHalColor", "Color", true, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
     {"grpBloom", "Bloom", false},
     {"grpGrain", "Grain", true}, {"grpDust", "Dust", true, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
@@ -37,9 +37,10 @@ static const GroupDef kGroups[] = {
 #define DUST_LEVELS "Very Light|Light|Normal|Heavy|Very Heavy"
 static const ParamDef kDefs[] = {
     // ---- top level
-    {PT_C, "mode", "Mode", nullptr, 0, 0, 0, "Full|Negative|Print|Halation & Grain Only"},
+    {PT_C, "mode", "Mode", nullptr, 0, 0, 0, "Full|Negative|Print|Halation & Grain Only|Camcorder"},
     {PT_C, "srcSpace", "Source", nullptr, 0, 0, 0,
-     "DaVinci Int.|LogC3|LogC4|S-Log3|Log3G10|ACEScct|Rec.709 (2.4)|V-Log|C-Log2|C-Log3|F-Log|F-Log2|Apple Log|BMD Film Gen5|S-Log3 (SG3)|Linear Rec.709|ACEScg|sRGB"},
+     // label = input gamma / input gamut ("|" is the menu separator, so " / " is used)
+     "DaVinci Intermediate / DaVinci Wide Gamut|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|Sony S-Log3 / S-Gamut3.Cine|RED Log3G10 / REDWideGamut|ACEScct / ACES AP1|Rec.709 Gamma 2.4 / Rec.709|Panasonic V-Log / V-Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Apple Log / Rec.2020|BMDFilm Gen 5 / BMD Wide Gamut|Sony S-Log3 / S-Gamut3|Linear / Rec.709|Linear / ACES AP1 (ACEScg)|sRGB Gamma / Rec.709|Sony S-Log2 / S-Gamut|Nikon N-Log / Rec.2020|DJI D-Log / D-Gamut|Leica L-Log / Rec.2020|Canon Log / Cinema Gamut"},
     {PT_B, "useGpu", "Use GPU", nullptr, 1, 0, 0, nullptr},
     {PT_C, "lookPreset", "Look", nullptr, 0, 0, 0, "Custom|Clean|Ideal 35mm|Full 35mm|16mm|8mm|Portra 400|Vision3 500T|Velvia 50|Cinestill 800T|Tri-X 400|Eterna 500T|HP5 Plus 400|Double-X 5222|Agfa Vista 200|Full Frame 35|Neon Dusk|Sun-Faded|Silver Ash|Golden Haze|Cold Steel|Pastel Pop|Clean White|Mint Pastel"},
     {PT_P, "lookPrev", "< Previous Look", nullptr, 0, 0, 0, nullptr},        // steps through the Look menu (Custom is skipped)
@@ -49,6 +50,17 @@ static const ParamDef kDefs[] = {
     {PT_D, "camExposure", "Exposure", "grpCamera", 0, -4, 4, nullptr},
     {PT_D, "camTemperature", "Temp (K)", "grpCamera", 0, -2000, 2000, nullptr},
     {PT_D, "camTint", "Tint", "grpCamera", 0, -100, 100, nullptr},
+    // ---- Camcorder (used by Mode = Camcorder; Camera above still sets exposure and white balance)
+    {PT_C, "camcStyle", "Style", "grpCamc", 1, 0, 0, "Hi8|MiniDV|VHS-C|HDV"},
+    {PT_C, "camcGamma", "Gamma", "grpCamc", 0, 0, 0, "Video|Natural"},
+    {PT_D, "camcSoft", "Softness", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcDetail", "Detail", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcChroma", "Chroma Bleed", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcNoise", "Noise", "grpCamc", 1, 0, 3, nullptr},
+    {PT_D, "camcSat", "Saturation", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcKnee", "Highlight Clip", "grpCamc", 0.5, 0, 1, nullptr},
+    {PT_D, "camcBlack", "Black Lift", "grpCamc", 1, 0, 3, nullptr},
+    {PT_D, "camcScan", "Interlace", "grpCamc", 0.25, 0, 1, nullptr},
 
     // ---- negative colour & tone
     {PT_C, "negStock", "Stock", "grpNegative", 0, 0, 0,

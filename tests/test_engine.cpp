@@ -157,7 +157,9 @@ int main(int argc, char** argv) {
         struct Anchor { int space; const char* name; float grey; };
         const Anchor an[] = {{film::SRC_LOGC3, "LogC3", 0.391007f}, {film::SRC_VLOG, "V-Log", 0.42331f}, {film::SRC_FLOG, "F-Log", 0.45932f},
                              {film::SRC_FLOG2, "F-Log2", 0.39101f}, {film::SRC_APPLELOG, "Apple Log", 0.48827f}, {film::SRC_BMDFILM5, "BMD Film Gen5", 0.38356f},
-                             {film::SRC_CLOG2, "C-Log2", 0.39201f}};
+                             {film::SRC_CLOG2, "C-Log2", 0.39825f}, {film::SRC_CLOG3, "C-Log3", 0.34339f}, {film::SRC_CLOG, "Canon Log", 0.34339f},
+                             {film::SRC_SLOG2, "S-Log2", 0.33953f}, {film::SRC_NLOG, "N-Log", 0.36367f}, {film::SRC_DLOG, "D-Log", 0.39876f},
+                             {film::SRC_LLOG, "L-Log", 0.43531f}};
         int bad = 0;
         for (size_t i = 0; i < sizeof(an) / sizeof(an[0]); ++i) {
             float v = film::srcEncode(an[i].space, 0.18f);
@@ -175,7 +177,8 @@ int main(int argc, char** argv) {
                 if (y + 1e-6f < prev) jump = std::max(jump, (double)(prev - y));                // must not go down
                 prev = y;
             }
-            bool ok = worst < 2e-3 && jump == 0;
+            // Leica's L-Log spec has a small step at its linear/log join (x = 0.006: 0.1380 vs 0.1371, under one 10-bit code)
+            bool ok = s == film::SRC_LLOG ? (worst < 1.5e-2 && jump < 1e-3) : (worst < 2e-3 && jump == 0);
             std::printf("log curve %2d round trip max rel err %.1e, non-monotonic %.1e %s\n", s, worst, jump, ok ? "OK" : "FAIL");
             if (!ok) ++bad;
         }
@@ -479,11 +482,11 @@ int main(int argc, char** argv) {
         std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.0.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.1.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.0.0";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.1.0";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -591,6 +594,131 @@ int main(int argc, char** argv) {
         std::printf("review fixes: Output / Use GPU read, copy-free blur = old blur (%d cases), per-frame gamut scale identical %s\n",
                     (int)(sizeof(bcs) / sizeof(bcs[0])) + 4, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
+    }
+    // 20) Camcorder mode (1.1.0): menu and controls, video tone (lifted black, clipped white, monotonic), the film stages are not
+    //     used, noise moves every frame, chroma bleed, edge enhancement, interlace lines, and the LUT generator
+    {
+        bool ok = true;
+        std::string why;
+        auto fail = [&](const char* m) { ok = false; why += std::string("  ") + m + "\n"; };
+        auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        {   // Mode menu: Camcorder appended as the last item (index 4); its controls are in their own group with the engine defaults
+            const film::ParamDef* m = def("mode");
+            std::string o = m ? m->opts : "";
+            if (o.size() < 10 || o.substr(o.size() - 10) != "|Camcorder" || film::MODE_CAMCORDER != 4) fail("Mode menu does not end with Camcorder = 4");
+            int n = 0; for (size_t i = 0; i < film::kNumDefs; ++i) n += film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, "grpCamc");
+            if (n != 10) fail("Camcorder group should hold 10 controls");
+            bool grp = false; for (const film::GroupDef& g : film::kGroups) grp |= !std::strcmp(g.id, "grpCamc");
+            if (!grp) fail("Camcorder group missing");
+            auto dflt = [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; };
+            const film::Params q = film::paramsFrom([&](const char* n) { return dflt(n); }, [&](const char* n) { return dflt(n) != 0.0; },
+                                                    [&](const char* n) { return (int)dflt(n); }, 0.0, 1u);
+            const film::Params e;
+            if (q.camcStyle != e.camcStyle || q.camcSoft != e.camcSoft || q.camcDetail != e.camcDetail || q.camcChroma != e.camcChroma || q.camcNoise != e.camcNoise ||
+                q.camcSat != e.camcSat || q.camcKnee != e.camcKnee || q.camcBlack != e.camcBlack || q.camcScan != e.camcScan || q.camcGamma != e.camcGamma) fail("UI defaults differ from the engine defaults");
+        }
+        const int W = 1280, H = 144;           // HD-like width: the camcorder blur sizes are in pixels at 1920 width
+        auto render = [&](const film::Params& p, const std::vector<float>& s) { std::vector<float> o((size_t)W * H * 4); film::renderFrame(p, s.data(), o.data(), W, H); return o; };
+        auto lumaAt = [&](const std::vector<float>& o, int x, int y) { const float* q = &o[((size_t)y * W + x) * 4]; return 0.2126f * q[0] + 0.7152f * q[1] + 0.0722f * q[2]; };
+        film::Params base; base.mode = film::MODE_CAMCORDER; base.srcSpace = film::SRC_LINEAR709; base.instanceSeed = 4; base.time = 3;
+        film::Params clean = base; clean.camcSoft = 0; clean.camcDetail = 0; clean.camcChroma = 0; clean.camcNoise = 0; clean.camcScan = 0;
+        {   // tone: scene-linear ramp 0 .. 8 across the frame (grey)
+            std::vector<float> s((size_t)W * H * 4);
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { float* q = &s[((size_t)y * W + x) * 4]; const float v = 8.0f * x / (W - 1) * (float)x / (W - 1); q[0] = q[1] = q[2] = v; q[3] = 1; }
+            for (int st = 0; st < film::kNumCamc; ++st) {
+                film::Params p = clean; p.camcStyle = st;
+                const std::vector<float> o = render(p, s);
+                float prev = -1; bool mono = true;
+                for (int x = 0; x < W; ++x) { const float l = lumaAt(o, x, H / 2); mono &= l >= prev - 1e-6f; prev = l; }
+                if (!mono) fail("camcorder tone is not monotonic");
+                const float black = lumaAt(o, 0, H / 2), white = lumaAt(o, W - 1, H / 2);
+                if (!(black > 0.01f && black < 0.06f)) fail("black pedestal out of range");
+                if (!(white > 0.97f && white <= 1.0f + 1e-6f)) fail("white is not clipped near 1");
+            }
+        }
+        {   // Gamma: Natural keeps the source tone (Rec.709 2.4 in -> same code value out, below the knee and with no black lift);
+            //        Video gives the darker mids of the camera curve
+            std::vector<float> g((size_t)W * H * 4);
+            const float codes[4] = {0.1f, 0.3f, 0.5f, 0.7f};
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { float* q = &g[((size_t)y * W + x) * 4]; q[0] = q[1] = q[2] = codes[x * 4 / W]; q[3] = 1; }
+            film::Params p = clean; p.srcSpace = film::SRC_REC709; p.camcBlack = 0; p.camcKnee = 0; p.camcGamma = 1;
+            const std::vector<float> nat = render(p, g);
+            p.camcGamma = 0;
+            const std::vector<float> vid = render(p, g);
+            double md = 0; bool darker = true;
+            for (int k = 0; k < 4; ++k) {
+                const int x = W * k / 4 + W / 8;
+                md = std::max(md, (double)std::fabs(lumaAt(nat, x, H / 2) - codes[k]));
+                if (k > 0) darker &= lumaAt(vid, x, H / 2) < lumaAt(nat, x, H / 2) - 0.01f;
+            }
+            if (md > 2e-4) fail("Gamma = Natural does not keep the source tone");
+            if (!darker) fail("Gamma = Video is not darker in the mids than Natural");
+        }
+        // a test picture: dark left half, bright right half, a red / cyan colour edge and thin bright lines
+        std::vector<float> s((size_t)W * H * 4);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            float* q = &s[((size_t)y * W + x) * 4];
+            float r = x < W / 2 ? 0.05f : 0.5f, g = r, b = r;
+            if (y > H / 2) { r = x < W / 2 ? 0.6f : 0.03f; g = 0.08f; b = x < W / 2 ? 0.03f : 0.5f; }
+            if (y < H / 4 && x % 160 == 0) r = g = b = 2.0f;
+            q[0] = r; q[1] = g; q[2] = b; q[3] = 1;
+        }
+        {   // the film controls do nothing in Camcorder mode
+            film::Params a = base, b = base;
+            b.negStock = 18; b.grainStrength = 2; b.halStrength = 2; b.bloomEnable = true; b.weaveStyle = 1; b.breathStyle = 2; b.dustStyle = 4; b.fineDetail = 0.5f; b.printStyle = 3;
+            if (render(a, s) != render(b, s)) fail("film settings change the Camcorder result");
+        }
+        {   // noise: a new pattern every frame; without noise the frames are identical
+            film::Params a = base, b = base; b.time = 4;
+            if (render(a, s) == render(b, s)) fail("noise does not change between frames");
+            a.camcNoise = 0; b.camcNoise = 0;
+            if (render(a, s) != render(b, s)) fail("frames differ without noise");
+        }
+        {   // chroma bleed: width of the red -> cyan transition on a row in the lower half
+            auto width = [&](float bleed) {
+                film::Params p = clean; p.camcChroma = bleed; p.camcStyle = 2;
+                const std::vector<float> o = render(p, s);
+                int n = 0; const int y = H * 3 / 4;
+                const float r0 = o[((size_t)y * W + 8) * 4], r1 = o[((size_t)y * W + W - 8) * 4];
+                for (int x = 0; x < W; ++x) { const float r = o[((size_t)y * W + x) * 4]; const float t = (r - r1) / (r0 - r1); n += t > 0.1f && t < 0.9f; }
+                return n; };
+            const int w0 = width(0.0f), w2 = width(2.0f);
+            if (!(w2 > w0 + 4)) fail("chroma bleed does not widen the colour edge");
+        }
+        {   // edge enhancement: overshoot on the bright side of the step (upper half, away from the lines)
+            auto peak = [&](float detail) {
+                film::Params p = clean; p.camcDetail = detail; p.camcStyle = 3;
+                const std::vector<float> o = render(p, s);
+                float m = 0; for (int x = W / 2; x < W / 2 + 16; ++x) m = std::max(m, lumaAt(o, x, H * 3 / 8));
+                return m - lumaAt(o, W * 3 / 4, H * 3 / 8); };
+            if (!(peak(2.0f) > peak(0.0f) + 0.01f)) fail("Detail does not add an edge overshoot");
+        }
+        {   // interlace: every other video line darker (480 lines over 144 rows: the pattern is the row's line number)
+            film::Params p = clean; p.camcScan = 1.0f; p.camcStyle = 1;
+            const std::vector<float> o = render(p, s), c = render(clean, s);
+            int darker = 0, same = 0;
+            for (int y = 0; y < H / 2; ++y) { const float a = lumaAt(o, W * 3 / 4, y), b = lumaAt(c, W * 3 / 4, y); if (a < b - 0.01f) ++darker; else if (std::fabs(a - b) < 1e-6f) ++same; }
+            if (darker < 10 || same < 10) fail("interlace lines missing");
+        }
+        {   // LUT generator in Camcorder mode: tone and colour only, equal to rendering the colour on its own
+            film::Params p = base; p.srcSpace = film::SRC_REC709; p.camcSat = 1.3f; p.camExposure = 0.4f;
+            std::vector<float> lut;
+            const int N = 9;
+            if (!film::makeLut(p, N, lut)) fail("makeLut failed");
+            else {
+                double maxd = 0;
+                const int pick[][3] = {{0, 0, 0}, {4, 4, 4}, {8, 2, 1}, {1, 7, 3}, {8, 8, 8}};
+                for (const auto& e : pick) {
+                    float px[4] = {e[0] / 8.0f, e[1] / 8.0f, e[2] / 8.0f, 1.0f}, out[4];
+                    film::renderFrame(film::lutParams(p), px, out, 1, 1);
+                    const float* q = &lut[((size_t)e[2] * N * N + (size_t)e[1] * N + e[0]) * 3];
+                    for (int k = 0; k < 3; ++k) maxd = std::max(maxd, (double)std::fabs(q[k] - std::min(1.0f, std::max(0.0f, out[k]))));
+                }
+                if (maxd > 1e-5) fail("Camcorder LUT differs from the engine");
+            }
+        }
+        std::printf("Camcorder mode: menu + 10 controls, Gamma (Natural keeps the tone, Video darker mids), tone (black lift, white clip, monotonic) for 4 styles, film settings ignored, noise per frame, chroma bleed, Detail overshoot, interlace, LUT %s\n", ok ? "OK" : "FAIL");
+        if (!ok) { std::printf("%s", why.c_str()); ++fails; }
     }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;

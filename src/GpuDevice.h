@@ -32,7 +32,7 @@ public:
 static const char* const kKernelNames[] = {
     "k_decode", "k_weave", "k_boxH", "k_boxV", "k_down", "k_up", "k_copy", "k_fill", "k_madd", "k_logluma", "k_acut_apply",
     "k_hal_src", "k_hal_apply", "k_aura_apply", "k_negcolor", "k_noise", "k_scale",
-    "k_grain_apply", "k_dust", "k_lab", "k_output"};
+    "k_grain_apply", "k_dust", "k_lab", "k_output", "k_camc_video", "k_camc_out"};
 static const size_t kNumKernels = sizeof(kKernelNames) / sizeof(kKernelNames[0]);
 
 }} // namespace film::gpu

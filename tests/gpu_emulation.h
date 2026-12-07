@@ -66,6 +66,7 @@ public:
         k_["k_negcolor"] = wrap(k_negcolor); k_["k_noise"] = wrap(k_noise);
         k_["k_scale"] = wrap(k_scale); k_["k_grain_apply"] = wrap(k_grain_apply); k_["k_dust"] = wrap(k_dust);
         k_["k_lab"] = wrap(k_lab); k_["k_output"] = wrap(k_output);
+        k_["k_camc_video"] = wrap(k_camc_video); k_["k_camc_out"] = wrap(k_camc_out);
     }
     ~EmuDevice() override { for (size_t i = 0; i < live_.size(); ++i) std::free(live_[i]); }
     const char* name() const override { return "CPU emulation"; }

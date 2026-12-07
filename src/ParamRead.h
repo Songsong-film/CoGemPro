@@ -27,6 +27,9 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     if (P.mode == MODE_HG_ONLY) P.srcSpace = 6;   // Halation & Grain Only: colour space is fixed to Rec.709 (gamma 2.4) = SRC_REC709
     P.display = c("display"); P.useGpu = b("useGpu");   // (these two were inside the comment above until 1.0.0, so Output and Use GPU did nothing)
     P.camExposure = (float)d("camExposure"); P.camTemp = (float)d("camTemperature"); P.camTint = (float)d("camTint");
+    P.camcStyle = c("camcStyle"); P.camcSoft = (float)d("camcSoft"); P.camcDetail = (float)d("camcDetail"); P.camcChroma = (float)d("camcChroma");
+    P.camcNoise = (float)d("camcNoise"); P.camcSat = (float)d("camcSat"); P.camcKnee = (float)d("camcKnee"); P.camcBlack = (float)d("camcBlack");
+    P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma");
     P.negStock = c("negStock"); P.gamutComp = (float)d("gamutComp");
 
     P.halEnable = b("halEnable"); P.halGauge = c("halGauge"); P.halRadius = (float)d("halRadius");

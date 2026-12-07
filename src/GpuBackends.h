@@ -45,12 +45,14 @@ inline bool selfTestFrame(Device& dev, std::string& log, const char* name, const
     return true;
 }
 
-// Two frames: a tiny one, and a larger one that exercises what only shows up on real frames: every blur kernel split into many
+// Three frames: a tiny one, a small Camcorder-mode one, and a larger one that exercises what only shows up on real frames: every blur kernel split into many
 // segments per line, the reduced-resolution blur paths (halation at the largest radius, bloom, aura, acutance) and the grain Size
 // edge boost. A device or driver that gets any of these wrong is rejected (the CPU engine is used instead of showing a damaged picture).
 inline bool selfTest(Device& dev, std::string& log) {
     Params p; p.instanceSeed = 1; p.time = 3; p.weaveStyle = 1; p.dustStyle = 2; p.fineDetail = 0.3f; p.auraStrength = 0.3f; p.negStock = 8;
     if (!selfTestFrame(dev, log, "small", p, 96, 54, false)) return false;
+    Params c; c.mode = MODE_CAMCORDER; c.camcStyle = 2; c.instanceSeed = 7; c.time = 4; c.display = DISP_SRGB; c.camcScan = 1.0f;
+    if (!selfTestFrame(dev, log, "camcorder", c, 160, 90, false)) return false;
     Params q; q.instanceSeed = 5; q.time = 2; q.halRadius = 4.0f; q.bloomEnable = true; q.auraStrength = 0.3f; q.fineDetail = 0.3f; q.coarseDetail = -0.3f;
     q.grainSize = 2.0f; q.grainStrength = 1.5f;
     return selfTestFrame(dev, log, "large, all blur paths", q, 960, 540, true);

@@ -51,6 +51,11 @@ int main() {
     { Params p; p.srcSpace = film::SRC_FLOG2; p.instanceSeed = 23; add("F-Log2 (F-Gamut), full", p); }
     { Params p; p.srcSpace = film::SRC_APPLELOG; p.instanceSeed = 24; add("Apple Log, full", p); }
     { Params p; p.srcSpace = film::SRC_BMDFILM5; p.instanceSeed = 25; add("BMD Film Gen5, full", p); }
+    { Params p; p.srcSpace = film::SRC_SLOG2; p.instanceSeed = 27; add("S-Log2 (S-Gamut), full", p); }
+    { Params p; p.srcSpace = film::SRC_NLOG; p.instanceSeed = 28; p.display = film::DISP_SRGB; add("N-Log (Rec.2020), sRGB", p); }
+    { Params p; p.srcSpace = film::SRC_DLOG; p.instanceSeed = 29; add("D-Log (D-Gamut), full", p); }
+    { Params p; p.srcSpace = film::SRC_LLOG; p.instanceSeed = 30; add("L-Log (Rec.2020), full", p); }
+    { Params p; p.mode = film::MODE_NEG_ONLY; p.srcSpace = film::SRC_CLOG; p.instanceSeed = 31; add("Canon Log v1, Negative", p); }
     { Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_CLOG2; p.instanceSeed = 26; add("H&G Only on C-Log2 (engine level)", p); }
     { Params p; p.srcSpace = film::SRC_SLOG3_SG3; p.instanceSeed = 27; add("S-Log3 (S-Gamut3), full", p); }
     { Params p; p.srcSpace = film::SRC_SRGB; p.instanceSeed = 28; add("sRGB source, full", p); }
@@ -60,6 +65,17 @@ int main() {
     { Params p; p.negStock = 18; p.srcSpace = film::SRC_LOGC3; p.instanceSeed = 12; add("Cinestill 800T (halation x2.2)", p); }
     { Params p; p.halRemjet = 1; p.auraStrength = 1.2f; p.auraSize = 0.6f; p.bloomEnable = true; p.bloomStrength = 0.8f; p.instanceSeed = 13;
       add("No Remjet + aura + bloom", p); }
+    // Camcorder mode: every style, the Output conversions, sliders at their ends and the noise / interlace switched off
+    for (int st = 0; st < film::kNumCamc; ++st) {
+        Params p; p.mode = film::MODE_CAMCORDER; p.camcStyle = st; p.instanceSeed = 60 + st; p.time = 3 + st; p.camExposure = 0.3f;
+        p.display = st == 1 ? film::DISP_SRGB : (st == 2 ? film::DISP_REC2020_PQ : (st == 3 ? film::DISP_P3D65 : film::DISP_REC709));
+        static const char* const names[] = {"Camcorder Hi8, Rec.709", "Camcorder MiniDV, sRGB", "Camcorder VHS-C, PQ", "Camcorder HDV, P3"};
+        add(names[st], p);
+    }
+    { Params p; p.mode = film::MODE_CAMCORDER; p.camcStyle = 2; p.camcSoft = 2; p.camcDetail = 2; p.camcChroma = 2; p.camcNoise = 3; p.camcSat = 2;
+      p.camcKnee = 1; p.camcBlack = 3; p.camcScan = 1; p.camcGamma = 1; p.instanceSeed = 70; p.srcSpace = film::SRC_LOGC3; add("Camcorder sliders at max, Natural gamma (VHS-C, LogC3)", p); }
+    { Params p; p.mode = film::MODE_CAMCORDER; p.camcSoft = 0; p.camcDetail = 0; p.camcChroma = 0; p.camcNoise = 0; p.camcScan = 0; p.camcKnee = 0;
+      p.breathStyle = 2; p.weaveStyle = 1; p.grainStrength = 2.0f; p.instanceSeed = 71; add("Camcorder effects off (film settings ignored)", p); }
     { Params p; p.printStyle = 3; p.pTone = 0.4f; p.pColor = 0.1f; p.pNeutral = 0.1f; p.pBlack = 0.2f; p.camExposure = 0.7f; add("custom print + exposure", p); }
     { Params p; p.instanceSeed = 43; p.time = 2; p.halGauge = 3; p.grainGauge = 3; p.grainIso = 2; p.bloomEnable = true; p.bloomGauge = 3; p.damageGauge = 3; p.dustStyle = 5; p.hairStyle = 2; add("full-frame 35 everywhere, very heavy dust", p); }
     { Params p; p.instanceSeed = 44; p.time = 4; p.grainSoft = 0.9f; p.grainStrength = 1.5f; add("grain Softness 0.9", p); }

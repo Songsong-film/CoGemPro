@@ -1,6 +1,6 @@
-# CoGem Pro 1.0 사용 설명서
+# CoGem Pro 1.1 사용 설명서
 
-DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개)과 LUT 생성 기능을 제공합니다.
+DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개)과 LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
 ## 목차
 1. [소개와 상태](#1-소개와-상태)
@@ -16,7 +16,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 11. [팁과 알려진 한계](#11-팁과-알려진-한계)
 12. [저장된 프로젝트와 호환성](#12-저장된-프로젝트와-호환성)
 13. [개발자용: 빌드, 테스트, 서명](#13-개발자용-빌드-테스트-서명)
-14. [1.0 변경 내역](#14-10-변경-내역)
+14. [변경 내역](#14-변경-내역)
 15. [면책과 상표](#15-면책과-상표)
 
 ## 1. 소개와 상태
@@ -32,9 +32,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.0.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.0.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.0.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.1.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.1.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.1.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -44,7 +44,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 ## 3. 빠른 시작
 1. Color 페이지 > Effects > OpenFX > CoGem Pro > **CoGem Pro**를 노드에 적용합니다.
-2. **Source**를 영상의 색공간에 맞춥니다(8장). 일반 Rec.709 영상은 `Rec.709 (2.4)`입니다. 타임라인의 출력 색공간에 맞게 **Display**(Display 그룹의 Output)도 확인하세요.
+2. **Source**를 영상의 색공간에 맞춥니다(8장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`입니다. 타임라인의 출력 색공간에 맞게 **Display**(Display 그룹의 Output)도 확인하세요.
 3. **Look** 메뉴에서 룩을 고르거나, 메뉴 아래의 **`< Previous Look` / `Next Look >`** 버튼으로 룩을 하나씩 넘겨 봅니다. 룩을 고르면 그 룩의 값이 실제 파라미터에 기록되므로, 고른 뒤 슬라이더로 자유롭게 다듬을 수 있습니다.
 4. 필요하면 Halation, Grain, Bloom 등의 세기를 조절합니다. 기본적으로 할레이션은 **밝은 면의 바깥쪽 가장자리에 호박색 띠**로 생기고, 그레인은 s35mm 250D 프로파일입니다.
 5. 같은 색감을 다른 곳에서 쓰려면 맨 아래 **LUT Generator**에서 `.cube` 파일을 만듭니다(9장).
@@ -58,10 +58,12 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 | Negative | 프린트 이전까지만 처리. 출력은 DaVinci Intermediate 로그(Rec.709 게이머트)로 인코딩된 "네거티브 스캔" |
 | Print | 위 Negative 출력을 받아 프린트와 디스플레이만 처리 |
 | **Halation & Grain Only** | 색 처리를 전부 끄고 **Halation, Aura, Grain, Dust, Bloom, Gate Weave, Film Breath, Acutance만** 적용 |
+| **Camcorder** | 필름 처리를 모두 건너뛰고 카메라 → **캠코더(비디오 톤, 해상도, 윤곽 강조, 색 번짐, 비디오 노이즈, 인터레이스)** → 디스플레이로 처리(1.1에서 추가) |
 
 - **Halation & Grain Only 모드의 색공간**: Source 설정과 상관없이 입력을 **Rec.709 (감마 2.4)**로 보고 처리한 뒤 같은 Rec.709로 되돌려 출력합니다(Source 메뉴는 이 모드에서 비활성화됩니다). 효과를 모두 끄면 출력이 입력과 같습니다(자동 테스트 확인). 로그 영상에 쓰려면 이 노드를 Rec.709로 변환된 지점(예: Color Space Transform 뒤)에 두세요.
 - **두 노드 워크플로**: 노드 1 = Negative, 사이에서 그레이딩, 노드 2 = Print. 두 노드 결과는 단일 Full 노드와 같게 나옵니다(자동 테스트 확인). 그레인, 할레이션, 랩은 노드 1 쪽에서 적용됩니다.
 - 그레인과 할레이션은 장면 밝기에 따라 달라지므로, 앞쪽 노드에서 밝기를 바꾸면 질감도 달라집니다.
+- **Camcorder 모드**: Source로 입력을 읽고, Camera(Exposure, Temp, Tint)와 Camcorder 그룹만 적용한 뒤 Display의 Output으로 내보냅니다. Negative, Halation, Bloom, Grain, Weave & Breath, Lab, Acutance, Print의 설정은 이 모드에서 쓰이지 않습니다. Camcorder 그룹의 컨트롤은 이 모드에서만 활성화됩니다.
 
 ## 5. 컨트롤 설명
 화면의 이름 그대로 정리했습니다. 범위와 기본값은 프로그램의 파라미터 표에서 자동으로 만들었습니다. 슬라이더는 항상 열려 있어서, 프로파일(Style)을 고른 뒤 그대로 값을 고칠 수 있습니다.
@@ -70,8 +72,8 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| Mode | 메뉴 4개 | Full | 처리 방식. Full / Negative / Print / Halation & Grain Only (4장 참고). |
-| Source | 메뉴 18개 | DaVinci Int. | 입력 영상의 색공간(로그 커브와 게이머트). 반드시 소스에 맞춰야 합니다(8장). Halation & Grain Only에서는 Rec.709 (2.4)로 고정되어 비활성화됩니다. |
+| Mode | 메뉴 5개 | Full | 처리 방식. Full / Negative / Print / Halation & Grain Only / Camcorder (4장 참고). |
+| Source | 메뉴 23개 | DaVinci Intermediate / DaVinci Wide Gamut | 입력 영상의 색공간(로그 커브와 게이머트). 반드시 소스에 맞춰야 합니다(8장). Halation & Grain Only에서는 Rec.709 Gamma 2.4 / Rec.709로 고정되어 비활성화됩니다. |
 | Use GPU | 켜짐/꺼짐 | 켜짐 | GPU 사용. 끄면 CPU로만 처리합니다(문제 진단용, 10장). |
 | Look | 메뉴 24개 | Custom | 룩 프리셋. 고르면 그 룩의 값이 실제 파라미터에 기록되고, 이후 자유롭게 수정할 수 있습니다(6장). |
 | < Previous Look | 버튼 | - | Look 메뉴의 이전 룩으로 넘기고 바로 적용합니다. Custom은 건너뛰고, 처음에서 끝으로 돌아갑니다. |
@@ -85,6 +87,31 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 | Exposure | -4 ~ 4 | 0 | 필름에 들어가는 빛의 양(스톱). +는 밝게. |
 | Temp (K) | -2000 ~ 2000 | 0 | 색온도 오프셋(K, 근사). +는 따뜻하게, -는 차갑게. |
 | Tint | -100 ~ 100 | 0 | 틴트. +는 마젠타, -는 초록 쪽. |
+
+### Camcorder
+Mode가 **Camcorder**일 때만 쓰이는 비디오 카메라 처리입니다. 기본으로 열려 있습니다. 슬라이더는 고른 Style의 값에 곱해지는 배율이라 1이 그 Style의 기본 모양입니다. 크기는 1920 폭 기준 픽셀이라 해상도가 달라도 같은 모양이 됩니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Style | 메뉴 4개 | MiniDV | 캠코더 종류. Hi8 / MiniDV / VHS-C / HDV(아래 표). |
+| Gamma | Video / Natural | Video | 톤 커브. **Video**는 캠코더의 Rec.709 카메라 커브라 중간 톤이 조금 어둡고 대비가 강한 비디오 느낌입니다. **Natural**은 원본 밝기와 대비를 그대로 두고 Highlight Clip, Black Lift, 흰색 클립만 적용합니다. |
+| Softness | 0 ~ 2 | 1 | 휘도 해상도 감소(흐림). 0이면 원본 선명도. |
+| Detail | 0 ~ 2 | 1 | 캠코더의 윤곽 강조. 경계에 밝고 어두운 테두리(오버슈트)가 생깁니다. |
+| Chroma Bleed | 0 ~ 2 | 1 | 색 해상도 감소. 색이 주로 가로로 번집니다. |
+| Noise | 0 ~ 3 | 1 | 비디오 노이즈(프레임마다 바뀜). 어두운 곳일수록 강하고, 색 노이즈는 더 굵습니다. |
+| Saturation | 0 ~ 2 | 1 | 채도. |
+| Highlight Clip | 0 ~ 1 | 0.5 | 밝은 부분의 압축(니). 높을수록 하이라이트가 일찍 눌리고, 흰색은 항상 비디오처럼 잘립니다. |
+| Black Lift | 0 ~ 3 | 1 | 검은색이 들뜨는 정도(페데스탈). |
+| Interlace | 0 ~ 1 | 0.25 | 인터레이스 줄무늬. 한 줄 걸러 어두워지며 줄 수는 Style의 주사선 수(SD 480, HDV 1080)를 따릅니다. |
+
+| Style | 특징 |
+|---|---|
+| Hi8 | 부드러운 아날로그 SD, 중간 정도의 색 번짐과 노이즈 |
+| MiniDV | 선명한 디지털 SD, 강한 윤곽 강조, 가로로만 번지는 색(4:1:1) |
+| VHS-C | 가장 흐리고 색 번짐과 노이즈가 큼, 검은색이 많이 들뜸 |
+| HDV | 초기 HD, 해상도가 높고 윤곽 강조가 강하며 노이즈가 적음 |
+
+캠코더 값은 실제 기기를 측정한 것이 아니라 일반적인 특징을 참고한 근사값입니다. 화면 비율이나 프레임 레이트는 바꾸지 않으므로, 4:3 화면이나 30i 느낌이 필요하면 Resolve의 타임라인 설정이나 다른 노드에서 처리하세요.
 
 ### Negative
 필름 종류와 색역 처리.
@@ -305,10 +332,39 @@ Negative > Stock 메뉴(45종):
 - 위에서 설명했듯 **실제 필름을 측정한 데이터가 아닌 근사값**입니다.
 
 ## 8. Source 색공간
-Source 메뉴(18종): DaVinci Int., LogC3, LogC4, S-Log3, Log3G10, ACEScct, Rec.709 (2.4), V-Log, C-Log2, C-Log3, F-Log, F-Log2, Apple Log, BMD Film Gen5, S-Log3 (SG3), Linear Rec.709, ACEScg, sRGB.
-- 입력 게이머트: DaVinci Int.=DaVinci Wide Gamut, LogC3=AWG3, LogC4=AWG4, S-Log3=S-Gamut3.Cine, Log3G10=RWG, ACEScct=AP1, V-Log=V-Gamut, C-Log2/C-Log3=Cinema Gamut, F-Log와 F-Log2=Rec.2020 원색, Apple Log=Rec.2020, BMD Film Gen5=BMD Wide Gamut.
+Source 메뉴(23종)는 "입력 감마 / 입력 색공간" 형식으로 표시됩니다(메뉴 구분자가 `|`라서 `/`를 씁니다).
+
+| 메뉴 표시 | 감마 | 색공간 |
+|---|---|---|
+| DaVinci Intermediate / DaVinci Wide Gamut | DaVinci Intermediate | DaVinci Wide Gamut |
+| ARRI LogC3 EI800 / ARRI Wide Gamut 3 | ARRI LogC3 EI800 | ARRI Wide Gamut 3 |
+| ARRI LogC4 / ARRI Wide Gamut 4 | ARRI LogC4 | ARRI Wide Gamut 4 |
+| Sony S-Log3 / S-Gamut3.Cine | Sony S-Log3 | S-Gamut3.Cine |
+| RED Log3G10 / REDWideGamut | RED Log3G10 | REDWideGamut |
+| ACEScct / ACES AP1 | ACEScct | ACES AP1 |
+| Rec.709 Gamma 2.4 / Rec.709 | Rec.709 Gamma 2.4 | Rec.709 |
+| Panasonic V-Log / V-Gamut | Panasonic V-Log | V-Gamut |
+| Canon Log 2 / Cinema Gamut | Canon Log 2 | Cinema Gamut |
+| Canon Log 3 / Cinema Gamut | Canon Log 3 | Cinema Gamut |
+| Fujifilm F-Log / Rec.2020 | Fujifilm F-Log | Rec.2020 |
+| Fujifilm F-Log2 / Rec.2020 | Fujifilm F-Log2 | Rec.2020 |
+| Apple Log / Rec.2020 | Apple Log | Rec.2020 |
+| BMDFilm Gen 5 / BMD Wide Gamut | BMDFilm Gen 5 | BMD Wide Gamut |
+| Sony S-Log3 / S-Gamut3 | Sony S-Log3 | S-Gamut3 |
+| Linear / Rec.709 | Linear | Rec.709 |
+| Linear / ACES AP1 (ACEScg) | Linear | ACES AP1 (ACEScg) |
+| sRGB Gamma / Rec.709 | sRGB Gamma | Rec.709 |
+| Sony S-Log2 / S-Gamut | Sony S-Log2 | S-Gamut |
+| Nikon N-Log / Rec.2020 | Nikon N-Log | Rec.2020 |
+| DJI D-Log / D-Gamut | DJI D-Log | D-Gamut |
+| Leica L-Log / Rec.2020 | Leica L-Log | Rec.2020 |
+| Canon Log / Cinema Gamut | Canon Log(1세대) | Cinema Gamut |
+
+- F-Log와 F-Log2, Apple Log는 Rec.2020 원색을 씁니다. S-Log3 / S-Gamut3는 S-Gamut3.Cine 대신 S-Gamut3 원색을 씁니다.
 - 커브 상수는 제조사 규격(공개 구현과 대조)을 따랐고, 18% 회색의 코드값이 공개된 값과 일치하는지 자동 테스트로 확인했습니다(예: V-Log 0.4233, F-Log 0.4593, Apple Log 0.4883). Canon Log는 90% 흰색을 1.0으로 정의하므로 내부에서 0.9배 보정합니다. 코드값은 비디오 레벨이 아닌 0~1 풀 레인지(Resolve 내부 값) 기준입니다.
-- **아직 없는 프로파일**: Nikon N-Log, DJI D-Log, Sony S-Log2, Leica L-Log, Blackmagic Gen4(상수를 규격으로 확인하지 못해 넣지 않았습니다).
+- 1.1에서 추가한 다섯 프로파일은 저장된 프로젝트의 메뉴 번호를 지키려고 메뉴 끝에 붙였습니다. 18% 회색 코드값: S-Log2 0.3395(347), N-Log 0.3637(372), D-Log 0.3988(408), L-Log 0.4353(445), Canon Log 0.3434(351). L-Log는 Leica 규격 자체가 선형/로그 경계(코드 약 0.138)에서 10비트 코드 1단계 미만만큼 끊겨 있으며 그대로 따랐습니다. Leica SL(Typ 601)은 L-Log 색공간이 Rec.2020이 아니므로 색이 조금 다를 수 있습니다.
+- **Canon Log 2/3 수정(1.1)**: 이전 버전은 Canon 커브에서 비디오 레인지 변환이 빠져 18% 회색을 C-Log2 0.392, C-Log3 0.328로 읽었습니다. Canon 규격(v1.2 상수) 값인 0.398(407), 0.343(351)로 고쳤으므로 이전 버전은 같은 영상을 C-Log2에서 약 0.08스톱, C-Log3에서 약 0.16스톱 밝게 읽었으므로, 이 소스를 쓰던 노드는 그만큼 어두워집니다(맞는 노출로 돌아옵니다).
+- **아직 없는 프로파일**: DJI D-Log M, D-Log2, Blackmagic Film Gen4/4.6K, GoPro Protune, Z CAM Z-Log2(공개 규격 상수를 확인하지 못해 넣지 않았습니다).
 - 소스에 맞지 않는 Source를 고르면 색과 밝기가 틀어지고, 할레이션과 그레인의 세기도 달라집니다. 특히 할레이션은 장면의 밝기(스톱)를 기준으로 광원을 정하므로 **Source가 틀리면 할레이션이 거의 안 보이거나 너무 강해질 수 있습니다.**
 
 ## 9. 필름 포맷과 LUT 제너레이터
@@ -394,7 +450,14 @@ bash tests/run_dialect_tests.sh
 
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
 
-## 14. 1.0 변경 내역
+## 14. 변경 내역
+### 1.1
+- **Camcorder 모드와 Camcorder 그룹**: 일반 카메라 영상을 가정용 캠코더 느낌으로 바꿉니다. Hi8 / MiniDV / VHS-C / HDV 스타일, Gamma(Video / Natural)와 Softness, Detail, Chroma Bleed, Noise, Saturation, Highlight Clip, Black Lift, Interlace. CPU와 GPU(CUDA / OpenCL / Metal) 모두 지원하고, LUT 제너레이터는 이 모드의 톤과 색만 굽습니다.
+- 내부 플러그인 ID가 `com.cogem.CoGemPro`로 바뀌었고, Style 메뉴의 포맷 순서가 크기 순(s8mm, s16mm, s35mm, ff35mm, 65mm)이 되었습니다.
+- **Source 메뉴**: 항목을 "감마 / 색공간"으로 표기하고, Sony S-Log2, Nikon N-Log, DJI D-Log, Leica L-Log, Canon Log(1세대)를 추가했습니다(23종). Canon Log 2/3에서 빠져 있던 비디오 레인지 변환을 고쳤습니다(8장).
+- 코드 리뷰: Output 메뉴와 Use GPU가 실제로 적용되지 않던 문제, No Remjet에서 GPU의 아우라가 3배 강하던 문제, Resolve GPU 프레임 경로에서 GPU를 쓸 수 없을 때 렌더가 실패하던 문제를 고쳤고, CPU 엔진을 약 10~20% 빠르게 했습니다.
+
+### 1.0
 1.0은 개발 중이던 빌드(내부 번호 2.0.0)를 정리해 첫 정식 번호로 붙인 버전입니다. 포함된 기능:
 - **룩**: 필름 룩 15개와 오리지널 룩 8개, 이전/다음 룩 버튼, LUT 제너레이터.
 - **할레이션**: Film Look Creator를 기준으로 맞춘 밝은 면 바깥쪽의 호박색 띠, Color와 Aura & Remjet 하위 그룹, Sharpness(-1~1).

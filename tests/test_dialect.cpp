@@ -87,7 +87,7 @@ public:
 #define R(n) k_[#n] = wrap(n)
         R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_madd); R(k_logluma);
         R(k_acut_apply); R(k_hal_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_noise); R(k_scale);
-        R(k_grain_apply); R(k_dust); R(k_lab); R(k_output);
+        R(k_grain_apply); R(k_dust); R(k_lab); R(k_output); R(k_camc_video); R(k_camc_out);
 #undef R
     }
     ~EmuDevice() override { for (size_t i = 0; i < live_.size(); ++i) std::free(live_[i]); }
@@ -124,12 +124,13 @@ int main() {
     for (size_t i = 0; i < film::gpu::kNumKernels; ++i)
         if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel not translated: %s\n", film::gpu::kKernelNames[i]); ++fails; }
     const int W = 320, H = 180;
-    for (int c = 0; c < 5; ++c) {
+    for (int c = 0; c < 6; ++c) {
         film::Params p; p.instanceSeed = 3 + c; p.time = 2;
         if (c == 1) { p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_LOGC3; p.auraStrength = 0.5f; p.weaveStyle = 2; p.dustStyle = 3; }
         if (c == 2) { p.negStock = 20; p.display = film::DISP_SRGB; p.splitIntensity = 0.5f; p.fineDetail = 0.4f; }
         if (c == 3) { p.negStock = 19; p.grainStreaks = 0.4f; p.grainDesq = 1.4f; p.display = film::DISP_REC2020_PQ; }
         if (c == 4) { p.grainGauge = 0; p.grainIso = 2; p.grainSize = 4.0f; p.grainDesq = 1.3f; }   // fractional box radius in the grain blur
+        if (c == 5) { p.mode = film::MODE_CAMCORDER; p.camcStyle = 2; p.camcGamma = 1; p.camcScan = 1.0f; p.display = film::DISP_SRGB; p.srcSpace = film::SRC_SLOG3; }   // Camcorder
         std::vector<float> src, cpu((size_t)W * H * 4), out((size_t)W * H * 4, -9.f);
         scene(src, W, H, p.srcSpace);
         film::renderFrame(p, src.data(), cpu.data(), W, H);

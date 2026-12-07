@@ -33,6 +33,11 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         sg = P.camExposure - P.camTint * 0.004f;
     }
     { float bs[3]; breathStops(P, bs); sr += bs[0]; sg += bs[1]; sb += bs[2]; }
+    {                                                                // camcorder
+        const CamcCfg cc = makeCamc(P, scale);
+        B[PI_CAMC_KP] = cc.kp; B[PI_CAMC_PED] = cc.ped; B[PI_CAMC_SAT] = cc.sat; B[PI_CAMC_NA] = cc.na; B[PI_CAMC_CNA] = cc.cna;
+        B[PI_CAMC_SCAN] = cc.scan; B[PI_CAMC_LINES] = cc.lines; B[PI_CAMC_NAT] = cc.nat;
+    }
     B[PI_GAIN_R] = std::exp2(sr); B[PI_GAIN_G] = std::exp2(sg); B[PI_GAIN_B] = std::exp2(sb);
 
     const M3& tw = CM.toWork[clampi(P.srcSpace, 0, SRC_COUNT - 1)];
@@ -172,6 +177,38 @@ public:
         if (!dev_.write(mP.b, pb.data(), pbBytes)) return false;
 
         K("k_decode", N, {srcBuf, R.b, G.b, B.b, A.b, mP.b});
+
+        if (P.mode == MODE_CAMCORDER) {                              // same steps as renderCamcorder() on the CPU
+            const CamcCfg cc = makeCamc(P, scale);
+            K("k_camc_video", N, {R.b, G.b, B.b, mP.b});
+            Lease t(this, plane);
+            auto blurR = [&](const Buf& src, const Buf& out, float sx, float sy) {
+                int rx, ry; float fx, fy; camcRadii(sx, sy, W, H, rx, fx, ry, fy);
+                blurCoreR(src, out, t.b, rx, fx, ry, fy, W, H);
+            };
+            blurR(R.b, R.b, cc.soft, cc.soft);
+            if (cc.detail > 0.0f) {
+                Lease Bd(this, plane);
+                blurR(R.b, Bd.b, cc.detailR, cc.detailR);
+                K("k_scale", N, {R.b, 1.0f + cc.detail});
+                K("k_madd", N, {R.b, Bd.b, -cc.detail});
+            }
+            blurR(G.b, G.b, cc.cx, cc.cy);
+            blurR(B.b, B.b, cc.cx, cc.cy);
+            const uint32_t base = P.instanceSeed;
+            const uint32_t fseed = hash32((uint32_t)(int64_t)std::floor(P.time) ^ base);
+            Lease nY(this, 0), nCb(this, 0), nCr(this, 0);
+            if (cc.na > 0.0f) { nY.reset(plane); noise(nY, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, 0.5f * scale, 0.5f * scale, W, H); }
+            if (cc.cna > 0.0f) {
+                nCb.reset(plane); nCr.reset(plane);
+                noise(nCb, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, 1.6f * scale, 1.6f * scale, W, H);
+                noise(nCr, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, 1.6f * scale, 1.6f * scale, W, H);
+            }
+            // planes that are not used are bound to a real buffer (never read: the amounts are 0)
+            const Buf& bY = nY.b.h ? nY.b : R.b; const Buf& bCb = nCb.b.h ? nCb.b : R.b; const Buf& bCr = nCr.b.h ? nCr.b : R.b;
+            K("k_camc_out", N, {R.b, G.b, B.b, bY, bCb, bCr, A.b, dstBuf, mP.b});
+            return !fail_;
+        }
 
         if (P.mode != MODE_PRINT_ONLY) {
             if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {

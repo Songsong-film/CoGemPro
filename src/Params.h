@@ -4,7 +4,7 @@
 
 namespace film {
 
-enum Mode { MODE_FULL = 0, MODE_NEG_ONLY = 1, MODE_PRINT_ONLY = 2, MODE_HG_ONLY = 3 };
+enum Mode { MODE_FULL = 0, MODE_NEG_ONLY = 1, MODE_PRINT_ONLY = 2, MODE_HG_ONLY = 3, MODE_CAMCORDER = 4 };
 
 struct Params {
     // ---- global
@@ -17,6 +17,14 @@ struct Params {
 
     // ---- camera
     float camExposure = 0, camTemp = 0, camTint = 0;
+
+    // ---- camcorder (Mode = Camcorder): video tone + resolution, edge enhancement, chroma bleed, video noise, interlace
+    int   camcStyle = 1;       // 0 Hi8, 1 MiniDV, 2 VHS-C, 3 HDV (see kCamc in FilmEngine.h)
+    float camcSoft = 1, camcDetail = 1, camcChroma = 1, camcNoise = 1, camcSat = 1;   // multipliers of the style's values
+    float camcKnee = 0.5f;     // highlight compression (0 = little, 1 = strong); 0.5 = the style's knee
+    float camcBlack = 1;       // black pedestal (multiplier of the style's lift)
+    float camcScan = 0.25f;    // interlace line visibility
+    int   camcGamma = 0;       // 0 Video (Rec.709 camera curve: darker mids, more contrast), 1 Natural (keeps the source tone)
 
     // ---- negative color & tone
     int   negStock = 0;

@@ -29,6 +29,7 @@ enum {
     PI_PR_TONE, PI_PR_BLACK, PI_PR_TELE, PI_PR_ROLLOFF, PI_PR_TILT, PI_PR_SAT,
     PI_TODISP,                                   /* 9 floats */
     PI_HDR = PI_TODISP + 9,
+    PI_CAMC_KP, PI_CAMC_PED, PI_CAMC_SAT, PI_CAMC_NA, PI_CAMC_CNA, PI_CAMC_SCAN, PI_CAMC_LINES, PI_CAMC_NAT,   /* Mode = Camcorder */
     PI_COUNT
 };
 #endif

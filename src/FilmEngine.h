@@ -222,6 +222,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
 // Film Breath: frame-to-frame density / colour changes of the emulsion; smaller formats breathe more
 inline void breathStops(const Params& P, float st[3]) {
     st[0] = st[1] = st[2] = 0.0f;
+    if (P.mode == MODE_CAMCORDER) return;                                   // a video camera has no film breath
     if (P.breathStyle <= 0 || P.breathStrength <= 0.0f) return;
     static const float amp[5] = {0.0f, 0.10f, 0.06f, 0.035f, 0.02f};       // off, 8mm, 16mm, 35mm, 65mm (stops)
     const float a = amp[P.breathStyle > 4 ? 4 : P.breathStyle] * P.breathStrength;
@@ -229,6 +230,76 @@ inline void breathStops(const Params& P, float st[3]) {
     st[0] = common + 0.5f * a * vnoise(P.time * 0.9, 21.0);
     st[1] = common + 0.5f * a * vnoise(P.time * 0.9, 22.0);
     st[2] = common + 0.5f * a * vnoise(P.time * 0.9, 23.0);
+}
+
+// ------------------------------------------------------------------ camcorder (Mode = Camcorder; CPU and GPU share these)
+// An original approximation of the look of consumer video cameras, not measured from real cameras: a video gamma with a knee
+// and a hard white clip, a lifted black, lower luma resolution with edge enhancement (the halo of the camera's "detail"
+// circuit), colour that bleeds sideways (reduced chroma resolution), video noise that is strongest in the shadows, and faint
+// interlace lines. Sizes are in pixels at 1920 width, like the rest of the engine.
+struct CamcStyle { float lines, soft, detail, detailR, chromaX, chromaY, noise, chromaNoise, knee, black, sat; };
+static const int kNumCamc = 4;
+static const CamcStyle kCamc[kNumCamc] = {
+    //  lines  soft  detail detailR chromaX chromaY noise  chromaN knee   black  sat
+    {   480, 1.5f, 0.70f, 1.4f, 4.0f, 0.8f, 0.030f, 0.025f, 0.80f, 0.035f, 1.10f },   // Hi8: soft, warm-ish analogue
+    {   480, 0.9f, 1.00f, 1.0f, 2.5f, 0.0f, 0.018f, 0.012f, 0.85f, 0.020f, 1.15f },   // MiniDV: crisp SD, 4:1:1 colour
+    {   480, 2.4f, 0.50f, 2.0f, 9.0f, 1.2f, 0.040f, 0.035f, 0.75f, 0.050f, 0.95f },   // VHS-C: very soft, strong colour bleed and noise
+    {  1080, 0.6f, 1.20f, 0.8f, 1.5f, 0.5f, 0.012f, 0.008f, 0.88f, 0.015f, 1.10f },   // HDV: early HD, strong edge enhancement
+};
+// the per-frame values of the camcorder stage (from the style and the sliders)
+struct CamcCfg { float kp, ped, sat, na, cna, scan, lines, soft, detail, detailR, cx, cy, nat; };
+inline CamcCfg makeCamc(const Params& P, float scale) {
+    const CamcStyle& st = kCamc[P.camcStyle < 0 ? 0 : (P.camcStyle > kNumCamc - 1 ? kNumCamc - 1 : P.camcStyle)];
+    CamcCfg c;
+    const float kp = st.knee - 0.3f * (P.camcKnee - 0.5f);
+    c.kp = kp < 0.5f ? 0.5f : (kp > 0.99f ? 0.99f : kp);
+    c.ped = st.black * (P.camcBlack > 0.0f ? P.camcBlack : 0.0f);
+    c.sat = st.sat * (P.camcSat > 0.0f ? P.camcSat : 0.0f);
+    const float nz = P.camcNoise > 0.0f ? P.camcNoise : 0.0f;
+    c.na = st.noise * nz; c.cna = st.chromaNoise * nz;
+    c.scan = 0.15f * (P.camcScan < 0.0f ? 0.0f : (P.camcScan > 1.0f ? 1.0f : P.camcScan));
+    c.lines = st.lines;
+    c.nat = P.camcGamma == 1 ? 1.0f : 0.0f;
+    const float so = P.camcSoft > 0.0f ? P.camcSoft : 0.0f, ch = P.camcChroma > 0.0f ? P.camcChroma : 0.0f;
+    c.soft = st.soft * so * scale;
+    c.detail = st.detail * (P.camcDetail > 0.0f ? P.camcDetail : 0.0f); c.detailR = st.detailR * scale;
+    c.cx = st.chromaX * ch * scale; c.cy = st.chromaY * ch * scale;
+    return c;
+}
+// Camcorder blurs use a real-valued box radius (3 box passes have the variance of a gaussian of this sigma), so small sizes do
+// not vanish and the sliders move smoothly. Whole part + fraction per axis, clamped to the frame (CPU and GPU).
+inline void camcRadii(float sx, float sy, int W, int H, int& rx, float& fx, int& ry, float& fy) {
+    const float rrx = sx > 0.0f ? (std::sqrt(4.0f * sx * sx + 1.0f) - 1.0f) * 0.5f : 0.0f;
+    const float rry = sy > 0.0f ? (std::sqrt(4.0f * sy * sy + 1.0f) - 1.0f) * 0.5f : 0.0f;
+    splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
+}
+// scene-linear (Rec.709 primaries) -> video code value, then knee above kp, hard clip at white, black pedestal.
+// Gamma = Video: the Rec.709 camera curve (shown on a gamma 2.4 display: darker mids, more contrast, the classic video look).
+// Gamma = Natural (nat = 1): the exact inverse of the display (x^(1/2.4)), so the source tone is kept apart from knee / clip / lift.
+inline float camcCurve(float x, float kp, float ped, float nat) {
+    x = x > 0.0f ? x : 0.0f;
+    float v = nat > 0.5f ? std::pow(x, 1.0f / 2.4f) : (x < 0.018f ? 4.5f * x : 1.099f * std::pow(x, 0.45f) - 0.099f);
+    if (v > kp) v = kp + (1.0f - kp) * std::tanh((v - kp) / (1.0f - kp));
+    v = v < 1.0f ? v : 1.0f;
+    return ped + (1.0f - ped) * v;
+}
+// video code values -> Y'CbCr (Rec.709)
+inline void camcVideo(const float c[3], float kp, float ped, float nat, float o[3]) {
+    const float r = camcCurve(c[0], kp, ped, nat), g = camcCurve(c[1], kp, ped, nat), b = camcCurve(c[2], kp, ped, nat);
+    const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    o[0] = y; o[1] = (b - y) / 1.8556f; o[2] = (r - y) / 1.5748f;
+}
+// noise, interlace lines and saturation on Y'CbCr, then back to R'G'B' video values (0..1)
+inline void camcOut(float Y, float Cb, float Cr, float nY, float nCb, float nCr, int row, int H, const CamcCfg& c, float o[3]) {
+    float y = Y;
+    if (c.na > 0.0f) y += nY * c.na * (1.0f - 0.6f * (Y < 0.0f ? 0.0f : (Y > 1.0f ? 1.0f : Y)));
+    if (c.scan > 0.0f) { const int line = (int)(((float)row + 0.5f) * c.lines / (float)H); if (line & 1) y *= 1.0f - c.scan; }
+    float cb = Cb * c.sat, cr = Cr * c.sat;
+    if (c.cna > 0.0f) { cb += nCb * c.cna; cr += nCr * c.cna; }
+    const float r = y + 1.5748f * cr, b = y + 1.8556f * cb, g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
+    o[0] = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
+    o[1] = g < 0.0f ? 0.0f : (g > 1.0f ? 1.0f : g);
+    o[2] = b < 0.0f ? 0.0f : (b > 1.0f ? 1.0f : b);
 }
 
 // halation without the anti-halation layer (CineStill style "No Remjet"): much stronger and wider
@@ -442,6 +513,78 @@ inline float printY(const PrintCfg& c, float x) {
     return y * (1.0f - bl) + bl;
 }
 
+// ------------------------------------------------------------------ display
+// y: Rec.709 display code values (gamma 2.4) -> the chosen Output
+inline void writeDisplay(const Params& P, const M3& toDisp, const float y[3], float* d) {
+    if (P.display == DISP_REC709) {
+        d[0] = y[0]; d[1] = y[1]; d[2] = y[2];
+    } else {
+        float lin[3] = {g24_dec(y[0]), g24_dec(y[1]), g24_dec(y[2])};
+        if (P.display == DISP_REC2020_PQ && P.hdrUnroll > 0.0f)
+            for (int k = 0; k < 3; ++k) lin[k] *= 1.0f + P.hdrUnroll * 4.0f * lin[k] * lin[k] * lin[k] * lin[k];
+        float o[3];
+        apply(toDisp, lin, o);
+        for (int k = 0; k < 3; ++k) {
+            float v = o[k] > 0.0f ? o[k] : 0.0f;
+            if (P.display == DISP_SRGB) d[k] = srgb_enc(v);
+            else if (P.display == DISP_P3D65) d[k] = std::pow(v, 1.0f / 2.6f);
+            else d[k] = pq_enc(v * 203.0f);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ camcorder stage (after decode + Camera)
+inline void renderCamcorder(const Params& P, Plane& R, Plane& G, Plane& B, const Plane& A, Plane& T, float* dst, int W, int H) {
+    const size_t N = (size_t)W * H;
+    const float scale = (float)W / 1920.0f;
+    const CamcCfg cc = makeCamc(P, scale);
+    auto blurR = [&](const float* src, float* out, float sx, float sy) {
+        int rx, ry; float fx, fy; camcRadii(sx, sy, W, H, rx, fx, ry, fy);
+        boxPasses(src, out, T.data(), W, H, rx, fx, ry, fy);
+    };
+    // video tone and Y'CbCr, in place: R = Y', G = Cb, B = Cr
+    parallelFor(N, [&](size_t i0_, size_t i1_) {
+    for (size_t i = i0_; i < i1_; ++i) {
+        const float c[3] = {R[i], G[i], B[i]};
+        float o[3];
+        camcVideo(c, cc.kp, cc.ped, cc.nat, o);
+        R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
+    }
+    });
+    // lower luma resolution, then the edge enhancement of the camera (overshoot halos): Y = Y * (1 + d) - d * blur(Y)
+    blurR(R.data(), R.data(), cc.soft, cc.soft);
+    if (cc.detail > 0.0f) {
+        Plane Bd(N);
+        blurR(R.data(), Bd.data(), cc.detailR, cc.detailR);
+        const float g = 1.0f + cc.detail, w = -cc.detail;
+        parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { float v = R[i] * g; v += Bd[i] * w; R[i] = v; } });
+    }
+    // colour bleeds sideways (reduced chroma resolution)
+    blurR(G.data(), G.data(), cc.cx, cc.cy);
+    blurR(B.data(), B.data(), cc.cx, cc.cy);
+    // video noise: a new pattern every frame; fine in luma, blotchy in colour
+    const uint32_t base = P.instanceSeed;
+    const uint32_t fseed = hash32((uint32_t)(int64_t)std::floor(P.time) ^ base);
+    Plane nY, nCb, nCr;
+    if (cc.na > 0.0f) { nY.resize(N); makeNoise(nY, T, W, H, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, 0.5f * scale, 0.5f * scale); }
+    if (cc.cna > 0.0f) {
+        nCb.resize(N); nCr.resize(N);
+        makeNoise(nCb, T, W, H, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, 1.6f * scale, 1.6f * scale);
+        makeNoise(nCr, T, W, H, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, 1.6f * scale, 1.6f * scale);
+    }
+    const M3& toDisp = mats().workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
+    parallelFor(N, [&](size_t i0_, size_t i1_) {
+    for (size_t i = i0_; i < i1_; ++i) {
+        const int row = (int)(i / (size_t)W);
+        float y[3];
+        camcOut(R[i], G[i], B[i], cc.na > 0.0f ? nY[i] : 0.0f, cc.cna > 0.0f ? nCb[i] : 0.0f, cc.cna > 0.0f ? nCr[i] : 0.0f, row, H, cc, y);
+        float* d = dst + 4 * i;
+        writeDisplay(P, toDisp, y, d);
+        d[3] = A[i];
+    }
+    });
+}
+
 // ------------------------------------------------------------------ main entry
 // src / dst: interleaved RGBA float, W*H pixels
 inline void renderFrame(const Params& P, const float* src, float* dst, int W, int H) {
@@ -491,6 +634,8 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             float gr = std::exp2(stopsR), gg = std::exp2(stopsG), gb = std::exp2(stopsB);
             parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { R[i] *= gr; G[i] *= gg; B[i] *= gb; } });
         }
+        // Camcorder: no film stages at all, only the video camera
+        if (P.mode == MODE_CAMCORDER) { renderCamcorder(P, R, G, B, A, T, dst, W, H); return; }
 
         // ------------------------------------------------------ gate weave (bilinear resample)
         if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {
@@ -769,21 +914,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         for (int k = 0; k < 3; ++k) y[k] = L + (y[k] - L) * printSat;
 
         float* d = dst + 4 * i;
-        if (P.display == DISP_REC709) {
-            d[0] = y[0]; d[1] = y[1]; d[2] = y[2];
-        } else {
-            float lin[3] = {g24_dec(y[0]), g24_dec(y[1]), g24_dec(y[2])};
-            if (P.display == DISP_REC2020_PQ && P.hdrUnroll > 0.0f)
-                for (int k = 0; k < 3; ++k) lin[k] *= 1.0f + P.hdrUnroll * 4.0f * lin[k] * lin[k] * lin[k] * lin[k];
-            float o[3];
-            apply(toDisp, lin, o);
-            for (int k = 0; k < 3; ++k) {
-                float v = o[k] > 0.0f ? o[k] : 0.0f;
-                if (P.display == DISP_SRGB) d[k] = srgb_enc(v);
-                else if (P.display == DISP_P3D65) d[k] = std::pow(v, 1.0f / 2.6f);
-                else d[k] = pq_enc(v * 203.0f);
-            }
-        }
+        writeDisplay(P, toDisp, y, d);
         d[3] = A[i];
     }
     });

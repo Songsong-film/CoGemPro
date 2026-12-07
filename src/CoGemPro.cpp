@@ -22,7 +22,7 @@
 
 #define kPluginName        "CoGem Pro"
 #define kPluginGrouping    "CoGem Pro"
-#define kPluginDescription "CoGem Pro " OPENFILM_VERSION_STRING ": film emulation (negative, lab, print), halation, grain, bloom, dust, gate weave, looks and a LUT generator. Includes a Halation & Grain Only mode."
+#define kPluginDescription "CoGem Pro " OPENFILM_VERSION_STRING ": film emulation (negative, lab, print), halation, grain, bloom, dust, gate weave, looks and a LUT generator. Includes a Halation & Grain Only mode and a Camcorder mode (consumer video camera look)."
 #define kPluginIdentifier  "com.cogem.CoGemPro"
 #define kPluginVersionMajor OPENFILM_VERSION_MAJOR
 #define kPluginVersionMinor OPENFILM_VERSION_MINOR
@@ -43,6 +43,12 @@ public:
         int mode = 0;
         fetchChoiceParam("mode")->getValue(mode);
         fetchChoiceParam("srcSpace")->setEnabled(mode != 3);
+        // the Camcorder controls only act in Mode = Camcorder
+        for (size_t i = 0; i < film::kNumDefs; ++i)
+            if (film::kDefs[i].group && std::strcmp(film::kDefs[i].group, "grpCamc") == 0) {
+                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(mode == film::MODE_CAMCORDER);
+                else fetchDoubleParam(film::kDefs[i].name)->setEnabled(mode == film::MODE_CAMCORDER);
+            }
         bool autoTime = true, dustOn = false;
         fetchBooleanParam("grainAutoTime")->getValue(autoTime);
         fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
