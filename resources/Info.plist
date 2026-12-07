@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>English</string>
   <key>CFBundleExecutable</key><string>CoGemPro.ofx</string>
-  <key>CFBundleIdentifier</key><string>com.openfilm.FilmEmulator</string>
+  <key>CFBundleIdentifier</key><string>com.cogem.CoGemPro</string>
   <key>CFBundleName</key><string>CoGemPro</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
   <key>CFBundleShortVersionString</key><string>1.0.0</string>

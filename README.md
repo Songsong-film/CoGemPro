@@ -37,7 +37,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 | Linux | `sudo dpkg -i cogem-pro_1.0.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
-- **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었습니다. 설치 프로그램은 예전 번들을 지우지 않으므로, 예전 폴더는 직접 삭제하세요(남아 있으면 두 플러그인이 함께 보일 수 있습니다). 플러그인 내부 ID(`com.openfilm.FilmEmulator`)는 그대로라서 이전에 저장한 프로젝트의 설정이 유지됩니다.
+- **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
 - **개발 중에 설치했던 이전 빌드**(버전 표기가 2.0.0이었던 것)는 **먼저 제거**한 뒤 1.0.0을 설치하세요. 1.0.0은 번호만 낮아졌을 뿐 같은 플러그인이라, 두 개가 남아 있으면 Resolve가 번호가 높은 쪽을 쓸 수 있습니다. Linux에서 `.deb`를 덮어 설치할 때 다운그레이드 경고가 나오면 `sudo dpkg -i --force-downgrade ...`를 사용합니다.
 - 서명하지 않은 설치 파일은 Windows SmartScreen이나 macOS Gatekeeper 경고가 뜹니다. 서명 방법은 `docs/SIGNING.md`에 있습니다.
 - 설치 후 **Resolve를 다시 시작**하세요.

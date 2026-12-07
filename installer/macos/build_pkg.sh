@@ -17,6 +17,6 @@ fi
 mkdir -p dist
 SIGN_ARGS=()
 if [ -n "${INSTALLER_IDENTITY:-}" ]; then SIGN_ARGS=(--sign "$INSTALLER_IDENTITY" --timestamp); fi
-pkgbuild --root "$STAGE" --identifier com.openfilm.FilmEmulator --version "$VERSION" \
+pkgbuild --root "$STAGE" --identifier com.cogem.CoGemPro --version "$VERSION" \
          --install-location "/Library/OFX/Plugins" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"} "dist/CoGemPro-$VERSION.pkg"
 echo "Created dist/CoGemPro-$VERSION.pkg"

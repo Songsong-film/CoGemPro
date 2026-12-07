@@ -23,7 +23,7 @@
 #define kPluginName        "CoGem Pro"
 #define kPluginGrouping    "CoGem Pro"
 #define kPluginDescription "CoGem Pro " OPENFILM_VERSION_STRING ": film emulation (negative, lab, print), halation, grain, bloom, dust, gate weave, looks and a LUT generator. Includes a Halation & Grain Only mode."
-#define kPluginIdentifier  "com.openfilm.FilmEmulator"
+#define kPluginIdentifier  "com.cogem.CoGemPro"
 #define kPluginVersionMajor OPENFILM_VERSION_MAJOR
 #define kPluginVersionMinor OPENFILM_VERSION_MINOR
 
