@@ -1,0 +1,34 @@
+/* CoGem Pro - parameter block layout shared by host (C++) and GPU kernels (OpenCL C).
+   The host fills one float array; the kernels read it as P[PI_xxx]. Integers are stored as floats. */
+#ifndef FILM_GPU_IDX_H
+#define FILM_GPU_IDX_H
+enum {
+    PI_MODE, PI_SRC, PI_DISPLAY, PI_W, PI_H,
+    PI_GAIN_R, PI_GAIN_G, PI_GAIN_B,
+    PI_TOWORK,                                   /* 9 floats */
+    PI_L4_A = PI_TOWORK + 9, PI_L4_B, PI_L4_C, PI_L4_S, PI_L4_T,
+    PI_WEAVE_OX, PI_WEAVE_OY, PI_WEAVE_CR, PI_WEAVE_SR, PI_WEAVE_ZOOM,
+    PI_ACUT_FD, PI_ACUT_CD, PI_ACUT_LIMF, PI_ACUT_LIMC,
+    PI_HAL_LO, PI_HAL_HI, PI_HAL_K, PI_HAL_T0, PI_HAL_T1, PI_HAL_T2,
+    PI_AURA_K, PI_AURA_T0, PI_AURA_T1, PI_AURA_T2,
+    PI_BLOOM_K, PI_BLOOM_T0, PI_BLOOM_T1, PI_BLOOM_T2,
+    PI_NEG_NZ, PI_NEG_FOG, PI_NEG_GAMUT,
+    PI_STK_CAST,                                 /* 3 floats */
+    PI_STK_SLOPE = PI_STK_CAST + 3,              /* 3 floats */
+    PI_STK_SAT = PI_STK_SLOPE + 3, PI_STK_XT, PI_STK_BLEACH, PI_STK_MONO,
+    PI_STK_MIX,                                  /* 9 floats */
+    PI_STK_MONOW = PI_STK_MIX + 9,               /* 3 floats */
+    PI_SRC_ROW = PI_STK_MONOW + 3, PI_DST_ROW,   /* row strides in floats */
+    PI_GR_AMP, PI_GR_SAT, PI_GR_NORM, PI_GR_GB, PI_GR_CH0, PI_GR_CH1, PI_GR_CH2,
+    PI_GR_TONE0, PI_GR_TONE1, PI_GR_TONE2,       /* grain strength: shadows / mids / highlights */
+    PI_GR_STREAK, PI_GR_HASSTREAK,
+    PI_DUST_STR,
+    PI_LAB_L0, PI_LAB_L1, PI_LAB_L2, PI_LAB_PUSH, PI_LAB_CONTRAST,
+    PI_LAB_SPLIT_I, PI_LAB_SPLIT_PIVOT, PI_LAB_SPLIT_DEAD, PI_LAB_SPLIT_SH, PI_LAB_SPLIT_HI,
+    PI_LAB_DV0, PI_LAB_DV1, PI_LAB_DV2, PI_LAB_RICH, PI_LAB_VIB, PI_LAB_DENS,
+    PI_PR_TONE, PI_PR_BLACK, PI_PR_TELE, PI_PR_ROLLOFF, PI_PR_TILT, PI_PR_SAT,
+    PI_TODISP,                                   /* 9 floats */
+    PI_HDR = PI_TODISP + 9,
+    PI_COUNT
+};
+#endif

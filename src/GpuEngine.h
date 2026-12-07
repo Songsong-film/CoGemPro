@@ -1,0 +1,440 @@
+// CoGem Pro - GPU frame renderer (host side). Mirrors renderFrame() in FilmEngine.h stage by stage,
+// launching the kernels in gpu/film_kernels.cl on any film::gpu::Device.
+#pragma once
+#include <memory>
+#include <mutex>
+#include <string>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <algorithm>
+#include "FilmEngine.h"
+#include "GpuDevice.h"
+#include "gpu/film_idx.h"
+
+namespace film { namespace gpu {
+
+// ------------------------------------------------------------------ parameter block (see gpu/film_idx.h)
+inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
+    B.assign(PI_COUNT, 0.0f);
+    const ColorMats& CM = mats();
+    B[PI_MODE] = (float)P.mode; B[PI_SRC] = (float)P.srcSpace; B[PI_DISPLAY] = (float)P.display;
+    B[PI_W] = (float)W; B[PI_H] = (float)H;
+    B[PI_SRC_ROW] = (float)(4 * W); B[PI_DST_ROW] = (float)(4 * W);   // packed rows unless the caller says otherwise
+    const float scale = (float)W / 1920.0f;
+    const Stock& stockRef = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+    const float stockGrainMul = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.grainMul;
+    const float stockHalMul = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.halMul;
+
+    float sr = 0, sg = 0, sb = 0;                                    // camera + film breath gains
+    if (P.mode != MODE_HG_ONLY) {
+        sr = P.camExposure + P.camTemp * 0.00035f;
+        sb = P.camExposure - P.camTemp * 0.00035f;
+        sg = P.camExposure - P.camTint * 0.004f;
+    }
+    { float bs[3]; breathStops(P, bs); sr += bs[0]; sg += bs[1]; sb += bs[2]; }
+    B[PI_GAIN_R] = std::exp2(sr); B[PI_GAIN_G] = std::exp2(sg); B[PI_GAIN_B] = std::exp2(sb);
+
+    const M3& tw = CM.toWork[clampi(P.srcSpace, 0, SRC_COUNT - 1)];
+    for (int i = 0; i < 9; ++i) B[PI_TOWORK + i] = (float)tw.a[i];
+    { LogC4K k; B[PI_L4_A] = (float)k.a; B[PI_L4_B] = (float)k.b; B[PI_L4_C] = (float)k.c; B[PI_L4_S] = (float)k.s; B[PI_L4_T] = (float)k.t; }
+
+    if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {                // gate weave
+        static const float wamp[5] = {0.0f, 0.9f, 1.8f, 3.5f, 0.35f};
+        float A0 = wamp[P.weaveStyle] * P.weaveStrength * scale;
+        float ox = A0 * (0.7f * vnoise(P.time * 0.9, 3.1) + 0.3f * vnoise(P.time * 2.3, 5.7));
+        float oy = 0.6f * A0 * (0.7f * vnoise(P.time * 0.9, 7.7) + 0.3f * vnoise(P.time * 2.3, 9.3));
+        float rot = 0.02f * 0.0174533f * P.weaveStrength * weaveRotMul(P.weaveStyle) * vnoise(P.time * 0.7, 13.0);
+        float zoom = 1.0f + std::max(2.6f * A0 / (float)W, 2.6f * 0.6f * A0 / (float)H) + std::fabs(rot);
+        B[PI_WEAVE_OX] = ox; B[PI_WEAVE_OY] = oy; B[PI_WEAVE_CR] = std::cos(rot); B[PI_WEAVE_SR] = std::sin(rot); B[PI_WEAVE_ZOOM] = zoom;
+    }
+
+    B[PI_ACUT_FD] = P.fineDetail; B[PI_ACUT_CD] = P.coarseDetail;    // acutance
+    B[PI_ACUT_LIMF] = lerpf(0.12f, 4.0f, P.fineEdge); B[PI_ACUT_LIMC] = lerpf(0.12f, 4.0f, P.coarseEdge);
+
+    {                                                                // halation + aura
+        const Gauge& gg = kGauge[clampi(P.halGauge, 0, kNumGauges - 1)];
+        const float pushHal = 1.0f + 0.25f * P.pushPull;
+        const float lo = 1.5f - 4.0f * (1.0f - P.halSharp);
+        const float sat = clampf(P.halSat, 0.0f, 2.0f);
+        const float bal[3] = {P.halR, P.halG, P.halB};
+        const float at[3] = {1.0f, 0.10f + 0.5f * P.auraGreen, 0.03f};
+        B[PI_HAL_LO] = lo; B[PI_HAL_HI] = lo + 3.0f;
+        float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul); (void)halRadMul;
+        B[PI_HAL_K] = kHalK * P.halStrength * gg.halStrength * pushHal * stockHalMul * halStrMul;
+        B[PI_AURA_K] = 0.10f * P.auraStrength * pushHal * stockHalMul;      // like the CPU engine: Remjet does not change the aura
+        for (int c = 0; c < 3; ++c) {
+            B[PI_AURA_T0 + c] = lerpf(1.0f, at[c], sat) * bal[c];
+        }
+    }
+
+    {                                                                // bloom
+        const BloomGauge& bg = kBloom[clampi(P.bloomGauge, 0, kNumGauges - 1)];
+        B[PI_BLOOM_K] = 0.06f * P.bloomStrength * bg.strength;
+        B[PI_BLOOM_T0] = 1.0f; B[PI_BLOOM_T1] = 1.0f; B[PI_BLOOM_T2] = 1.0f;
+    }
+
+    {                                                                // negative
+        B[PI_NEG_NZ] = 1.0f - P.neutralize;
+        B[PI_NEG_FOG] = stockRef.fog * (1.0f - P.defog);
+        B[PI_NEG_GAMUT] = P.gamutComp;
+        for (int c = 0; c < 3; ++c) { B[PI_STK_CAST + c] = stockRef.cast[c]; B[PI_STK_SLOPE + c] = stockRef.slope[c]; B[PI_STK_MONOW + c] = stockRef.monoW[c]; }
+        B[PI_STK_SAT] = stockRef.sat; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
+        for (int i = 0; i < 9; ++i) B[PI_STK_MIX + i] = stockRef.mix[i];
+    }
+
+    {                                                                // grain
+        const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
+        const float sat = effectiveGrainSat(P);
+        B[PI_GR_AMP] = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
+        B[PI_GR_SAT] = sat;
+        B[PI_GR_NORM] = 1.0f / std::sqrt((1.0f - sat) * (1.0f - sat) + sat * sat);
+        B[PI_GR_GB] = P.granuleBright;
+        for (int c = 0; c < 3; ++c) B[PI_GR_CH0 + c] = P.chan[c];
+        B[PI_GR_TONE0] = P.gSh; B[PI_GR_TONE1] = P.gMid; B[PI_GR_TONE2] = P.gHi;
+        B[PI_GR_STREAK] = P.grainStreaks * 0.25f;
+        B[PI_GR_HASSTREAK] = P.grainStreaks > 0.0f ? 1.0f : 0.0f;
+        B[PI_DUST_STR] = P.dustStrength;
+    }
+
+    {                                                                // lab
+        for (int i = 0; i < 3; ++i) B[PI_LAB_L0 + i] = (P.printerInvert ? 1.0f : -1.0f) * P.pLight[i] / 7.0f;
+        B[PI_LAB_PUSH] = P.pushPull; B[PI_LAB_CONTRAST] = P.labContrast;
+        B[PI_LAB_SPLIT_I] = P.splitIntensity; B[PI_LAB_SPLIT_PIVOT] = P.splitPivot; B[PI_LAB_SPLIT_DEAD] = P.splitDead;
+        B[PI_LAB_SPLIT_SH] = P.splitSh; B[PI_LAB_SPLIT_HI] = P.splitHi;
+        const float hueR = P.splitHue * 0.0174533f;
+        const float d0 = 0.5f + 0.5f * std::cos(hueR), d1 = 0.5f + 0.5f * std::cos(hueR - 2.0944f), d2 = 0.5f + 0.5f * std::cos(hueR + 2.0944f);
+        const float dm = (d0 + d1 + d2) / 3.0f;
+        B[PI_LAB_DV0] = d0 - dm; B[PI_LAB_DV1] = d1 - dm; B[PI_LAB_DV2] = d2 - dm;
+        B[PI_LAB_RICH] = P.richness; B[PI_LAB_VIB] = P.vibrance; B[PI_LAB_DENS] = P.colorDensity;
+    }
+
+    {                                                                // print + display
+        const PrintCfg pc = makePrint(P);
+        B[PI_PR_TONE] = pc.tone; B[PI_PR_BLACK] = pc.black; B[PI_PR_TELE] = pc.tele ? 1.0f : 0.0f; B[PI_PR_ROLLOFF] = pc.rolloff;
+        B[PI_PR_TILT] = (1.0f - pc.color) * (1.0f - pc.neutral);
+        B[PI_PR_SAT] = 0.88f + 0.12f * pc.color - 0.06f * pc.printLike;
+        const M3& td = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
+        for (int i = 0; i < 9; ++i) B[PI_TODISP + i] = (float)td.a[i];
+        B[PI_HDR] = P.hdrUnroll;
+    }
+}
+
+// film damage (dust, hair, scratches) as discs: x, y, radius, bright flag (same generator as the CPU engine)
+inline std::vector<float> makeDust(const Params& P, int W, int H) {
+    std::vector<DustParticle> list;
+    damageParticles(P, W, H, (float)W / 1920.0f, list);
+    std::vector<float> parts;
+    parts.reserve(list.size() * 4);
+    for (size_t i = 0; i < list.size(); ++i) {
+        parts.push_back((float)list[i].x0); parts.push_back((float)list[i].y0);
+        parts.push_back(list[i].rad); parts.push_back(list[i].bright ? 1.0f : 0.0f);
+    }
+    return parts;
+}
+
+// ------------------------------------------------------------------ renderer
+class Renderer {
+public:
+    explicit Renderer(Device& d) : dev_(d) {}
+    ~Renderer() { for (size_t i = 0; i < free_.size(); ++i) dev_.release(free_[i]); }
+
+    // returns false if anything failed (caller falls back to the CPU engine)
+    // CPU buffers in, CPU buffers out: upload, run on the device, download
+    bool render(const Params& P, const float* src, float* dst, int W, int H) {
+        const size_t N = (size_t)W * H;
+        if (N == 0 || N > 0x7fffffffu) return false;
+        Lease mSrc(this, N * 16), mDst(this, N * 16);
+        if (fail_ || !mSrc.b.h || !mDst.b.h) { fail_ = false; return false; }
+        if (!dev_.write(mSrc.b, src, N * 16)) return false;
+        if (!renderCore(P, mSrc.b, 4 * W, mDst.b, 4 * W, W, H)) return false;
+        return dev_.read(mDst.b, dst, N * 16);
+    }
+
+    // buffers that already live on the device (the host application's GPU frames): no upload / download
+    bool renderExternal(const Params& P, const Buf& src, int srcRowFloats, const Buf& dst, int dstRowFloats, int W, int H) {
+        if (!renderCore(P, src, srcRowFloats, dst, dstRowFloats, W, H)) return false;
+        return dev_.sync();
+    }
+
+    bool renderCore(const Params& P, const Buf& srcBuf, int srcRow, const Buf& dstBuf, int dstRow, int W, int H) {
+        fail_ = false;
+        const size_t N = (size_t)W * H;
+        if (N == 0 || N > 0x7fffffffu) return false;
+        const float scale = (float)W / 1920.0f;
+        std::vector<float> pb; buildBlock(P, W, H, pb);
+        pb[PI_SRC_ROW] = (float)srcRow; pb[PI_DST_ROW] = (float)dstRow;
+        const size_t pbBytes = pb.size() * sizeof(float), plane = N * sizeof(float);
+
+        Lease mP(this, pbBytes);
+        Lease R(this, plane), G(this, plane), B(this, plane), A(this, plane);
+        if (fail_) return false;
+        if (!dev_.write(mP.b, pb.data(), pbBytes)) return false;
+
+        K("k_decode", N, {srcBuf, R.b, G.b, B.b, A.b, mP.b});
+
+        if (P.mode != MODE_PRINT_ONLY) {
+            if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {
+                Lease D0(this, plane), D1(this, plane), D2(this, plane);
+                K("k_weave", N, {R.b, G.b, B.b, D0.b, D1.b, D2.b, mP.b});
+                std::swap(R.b, D0.b); std::swap(G.b, D1.b); std::swap(B.b, D2.b);
+            }
+
+            if (P.fineDetail != 0.0f || P.coarseDetail != 0.0f) {
+                Lease Lg(this, plane), Bf(this, plane), Bc(this, plane);
+                K("k_logluma", N, {R.b, G.b, B.b, Lg.b});
+                if (P.fineDetail != 0.0f) blurFrom(Lg.b, Bf.b, 0.8f * P.fineSize * scale, 0.8f * P.fineSize * scale, W, H);
+                if (P.coarseDetail != 0.0f) blurFrom(Lg.b, Bc.b, 8.0f * P.coarseSize * scale, 8.0f * P.coarseSize * scale, W, H, true);
+                K("k_acut_apply", N, {R.b, G.b, B.b, Lg.b, Bf.b, Bc.b, mP.b});
+            }
+
+            if (P.halEnable && (P.halStrength > 0.0f || P.auraStrength > 0.0f)) {
+                const Gauge& gg = kGauge[clampi(P.halGauge, 0, kNumGauges - 1)];
+                Lease H0(this, plane);
+                const float halLo = 1.5f - 4.0f * (1.0f - P.halSharp);
+                K("k_hal_src", N, {R.b, G.b, B.b, H0.b, halLo, halLo + 3.0f});
+                if (P.halStrength > 0.0f) {
+                    float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
+                    const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
+                    const float stkHal = P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].halMul;
+                    const float k = kHalK * P.halStrength * gg.halStrength * (1.0f + 0.25f * P.pushPull) * stkHal * halStrMul;
+                    const float sat = clampf(P.halSat, 0.0f, 2.0f), bal[3] = {P.halR, P.halG, P.halB};
+                    Lease layer(this, plane);
+                    for (int j = 0; j < kHalLayers; ++j) {
+                        blurFrom(H0.b, layer.b, kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr, W, H, true);
+                        float wj[3];
+                        for (int c = 0; c < 3; ++c) wj[c] = k * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
+                        K("k_hal_apply", N, {R.b, G.b, B.b, layer.b, H0.b, wj[0], wj[1], wj[2]});
+                    }
+                }
+                if (P.auraStrength > 0.0f) {
+                    const float Ra = 0.045f * W * P.auraSize;
+                    Lease layer(this, plane);
+                    blurFrom(H0.b, layer.b, Ra, Ra, W, H, true);
+                    K("k_aura_apply", N, {R.b, G.b, B.b, layer.b, mP.b, (int)PI_AURA_K});
+                }
+            }
+
+            if (P.bloomEnable && P.bloomStrength > 0.0f) {
+                const BloomGauge& bg = kBloom[clampi(P.bloomGauge, 0, kNumGauges - 1)];
+                Lease H0(this, plane), add(this, plane), layer(this, plane);
+                K("k_hal_src", N, {R.b, G.b, B.b, H0.b, kBloomLo, kBloomHi});
+                const float Rb = bg.radiusFrac * W * P.bloomRadius;
+                blurFrom(H0.b, add.b, Rb, Rb, W, H, true); K("k_scale", N, {add.b, 0.6f});
+                blurFrom(H0.b, layer.b, 2.2f * Rb, 2.2f * Rb, W, H, true); K("k_madd", N, {add.b, layer.b, 0.4f});
+                K("k_aura_apply", N, {R.b, G.b, B.b, add.b, mP.b, (int)PI_BLOOM_K});
+            }
+
+            if (P.mode != MODE_HG_ONLY) K("k_negcolor", N, {R.b, G.b, B.b, mP.b});
+
+            if (P.grainEnable && P.grainStrength > 0.0f) {
+                const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
+                const int64_t frameI = (int64_t)std::floor(P.time);
+                const float sig = 0.5f * gg.grainSize * grainIsoSize(P) * scale;                    // blur sigma at the default Softness
+                const uint32_t base = P.grainAutoTime ? P.instanceSeed : (uint32_t)(P.grainTimeOffset * 7919.0f);
+                const uint32_t fseed = hash32((uint32_t)(frameI + (P.grainAutoTime ? 0 : (int64_t)P.grainTimeOffset)) ^ base);
+                const float desq = std::max(P.grainDesq, 1.0f);
+                const float sat = effectiveGrainSat(P);
+                const float gm = grainSizeMul(P) * grainSoftMul(P);
+                const float rrx = grainRadiusReal(sig, gm), rry = grainRadiusReal(sig * desq, gm), shp = grainShape(P);
+                Lease nL(this, plane), nR(this, 0), nG(this, 0), nB(this, 0), sL(this, 0), sC(this, 0);
+                noiseRad(nL, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, rrx, rry, shp, W, H);
+                if (sat > 0.001f) {
+                    nR.reset(plane); nG.reset(plane); nB.reset(plane);
+                    noiseRad(nR, base ^ 0x2222u, fseed ^ 0xB2u, 1.0f, rrx, rry, shp, W, H);
+                    noiseRad(nG, base ^ 0x3333u, fseed ^ 0xC3u, 1.0f, rrx, rry, shp, W, H);
+                    noiseRad(nB, base ^ 0x4444u, fseed ^ 0xD4u, 1.0f, rrx, rry, shp, W, H);
+                }
+                if (P.grainStreaks > 0.0f) {
+                    sL.reset(plane); sC.reset(plane);
+                    noise(sL, base ^ 0x5555u, fseed ^ 0xE5u, 1.0f, 18.0f * scale, 18.0f * scale, W, H);
+                    noise(sC, base ^ 0x6666u, fseed ^ 0xF6u, 1.0f, 24.0f * scale, 24.0f * scale, W, H);
+                }
+                // unused optional planes are bound to a real buffer (never read: flags in the parameter block)
+                const Buf& bR = nR.b.h ? nR.b : nL.b; const Buf& bG = nG.b.h ? nG.b : nL.b; const Buf& bB = nB.b.h ? nB.b : nL.b;
+                const Buf& bSL = sL.b.h ? sL.b : nL.b; const Buf& bSC = sC.b.h ? sC.b : nL.b;
+                K("k_grain_apply", N, {R.b, G.b, B.b, nL.b, bR, bG, bB, bSL, bSC, mP.b});
+            }
+
+            if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
+                std::vector<float> parts = makeDust(P, W, H);
+                if (!parts.empty()) {
+                    Lease mp(this, parts.size() * sizeof(float));
+                    if (!fail_ && !dev_.write(mp.b, parts.data(), parts.size() * sizeof(float))) fail_ = true;
+                    K("k_dust", parts.size() / 4, {R.b, G.b, B.b, mp.b, mP.b});
+                }
+            }
+
+            if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !labIsIdentity(P)) K("k_lab", N, {R.b, G.b, B.b, mP.b});
+        }
+
+        K("k_output", N, {R.b, G.b, B.b, A.b, dstBuf, mP.b});
+
+        return !fail_;
+    }
+
+private:
+    // RAII buffer lease from a size-keyed pool
+    struct Lease {
+        Renderer* r; Buf b;
+        Lease(Renderer* rr, size_t bytes) : r(rr) { if (bytes) b = r->get(bytes); }
+        ~Lease() { r->put(b); }
+        void reset(size_t bytes) { r->put(b); b = r->get(bytes); }
+    private:
+        Lease(const Lease&); Lease& operator=(const Lease&);
+    };
+
+    Buf get(size_t bytes) {
+        for (size_t i = 0; i < free_.size(); ++i)
+            if (free_[i].bytes == bytes) { Buf b = free_[i]; free_.erase(free_.begin() + (std::ptrdiff_t)i); return b; }
+        Buf b = dev_.alloc(bytes);
+        if (!b.h) fail_ = true;
+        return b;
+    }
+    void put(Buf& b) { if (b.h) free_.push_back(b); b = Buf(); }
+
+    void K(const char* name, size_t n, const std::vector<Arg>& args) {
+        if (fail_) return;
+        if (!dev_.launch(name, n, args)) fail_ = true;
+    }
+
+    // number of work-items per line: enough parallelism to fill a GPU, but each segment stays much longer than the window
+    static int pickSegs(int len, int lines, int r) {
+        const int bySize = len / std::max(8 * (2 * r + 1), 64);
+        const int byPar = (16384 + lines - 1) / lines;
+        return std::max(1, std::min(32, std::min(bySize, byPar)));
+    }
+
+    // Box-blur passes src -> dst (same radius logic and pass order as boxPasses() on the CPU). The passes alternate between dst
+    // and tmp so the last one lands in dst; src is only read (it may also be dst). Radii may be fractional (fx, fy > 0): grain
+    // with the Size slider; everything else passes 0.
+    void blurCoreR(Buf src, Buf dst, Buf tmp, int rx, float fx, int ry, float fy, int W, int H) {
+        const bool hx = rx > 0 || fx > 0.0f, hy = ry > 0 || fy > 0.0f;
+        const int k = 3 * ((hx ? 1 : 0) + (hy ? 1 : 0));
+        if (k == 0) { if (src.h != dst.h) K("k_copy", (size_t)W * H, {dst, src}); return; }
+        const bool copyBack = src.h == dst.h && (k & 1);      // in place, odd number of passes: finish in tmp and copy once
+        Buf cur = src;
+        for (int i = 1; i <= k; ++i) {
+            const Buf out = copyBack ? ((i & 1) ? tmp : dst) : (((k - i) & 1) ? tmp : dst);
+            if (hx && (!hy || (i & 1))) { const int sg = pickSegs(W, H, rx); K("k_boxH", (size_t)H * sg, {cur, out, W, H, rx, fx, sg}); }
+            else { const int sg = pickSegs(H, W, ry); K("k_boxV", (size_t)W * sg, {cur, out, W, H, ry, fy, sg}); }
+            cur = out;
+        }
+        if (copyBack) K("k_copy", (size_t)W * H, {dst, tmp});
+    }
+
+    void blurCore(Buf src, Buf dst, Buf tmp, float sx, float sy, int W, int H) {
+        int rx = boxRadius(sx), ry = boxRadius(sy);
+        if (rx > W - 1) rx = W - 1;
+        if (ry > H - 1) ry = H - 1;
+        blurCoreR(src, dst, tmp, rx, 0.0f, ry, 0.0f, W, H);
+    }
+
+    // src -> dst (src may be dst; src is only read, so one source plane feeds several layers without being copied first).
+    // allowDown: smooth signals (halation, aura, coarse acutance) are blurred at reduced resolution like gaussBlurFast()
+    void blurFrom(Buf src, Buf dst, float sx, float sy, int W, int H, bool allowDown = false) {
+        const int f = allowDown ? blurDownFactor(sx, sy, W, H) : 1;
+        if (f == 1) {
+            if (boxRadius(sx) <= 0 && boxRadius(sy) <= 0) { if (src.h != dst.h) K("k_copy", (size_t)W * H, {dst, src}); return; }
+            Lease t(this, (size_t)W * H * sizeof(float));
+            blurCore(src, dst, t.b, sx, sy, W, H);
+            return;
+        }
+        const int w = (W + f - 1) / f, h = (H + f - 1) / f;
+        Lease sm(this, (size_t)w * h * sizeof(float)), sm2(this, (size_t)w * h * sizeof(float));
+        K("k_down", (size_t)w * h, {src, sm.b, W, H, w, h, f});
+        blurCore(sm.b, sm.b, sm2.b, sx / (float)f, sy / (float)f, w, h);
+        K("k_up", (size_t)W * H, {sm.b, dst, W, H, w, h, f});
+    }
+    void blur(Lease& a, float sx, float sy, int W, int H, bool allowDown = false) { blurFrom(a.b, a.b, sx, sy, W, H, allowDown); }
+
+    // white noise -> blur -> analytic gain back to unit variance (no read-back, so the GPU queue never stalls)
+    void noise(Lease& out, uint32_t seedStatic, uint32_t seedFrame, float rough, float sx, float sy, int W, int H) {
+        const size_t N = (size_t)W * H;
+        const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
+        K("k_noise", N, {out.b, (unsigned)seedStatic, (unsigned)seedFrame, a, b});
+        blur(out, sx, sy, W, H);
+        const float g = noiseGain(sx, sy, W, H);
+        if (g != 1.0f) K("k_scale", N, {out.b, g});
+    }
+
+    // same as noise(), blurred with real-valued box radii (grain with the Size slider)
+    void noiseRad(Lease& out, uint32_t seedStatic, uint32_t seedFrame, float rough, float rrx, float rry, float shape, int W, int H) {
+        const size_t N = (size_t)W * H;
+        const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
+        K("k_noise", N, {out.b, (unsigned)seedStatic, (unsigned)seedFrame, a, b});
+        int rx, ry; float fx, fy;
+        splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
+        if (rx > 0 || fx > 0.0f || ry > 0 || fy > 0.0f) {
+            Lease t(this, N * sizeof(float));
+            blurCoreR(out.b, out.b, t.b, rx, fx, ry, fy, W, H);
+        }
+        const float g = noiseGainF(rx, fx, ry, fy);
+        if (g != 1.0f) K("k_scale", N, {out.b, g});
+        if (shape > 0.0f) {      // edge boost: out = (out * (1 + shape) - shape * blur2(out)) * gain  (same order as the CPU)
+            int sx, sy; float gx, gy;
+            splitRadius(grainEdgeRadius(rrx), W, sx, gx); splitRadius(grainEdgeRadius(rry), H, sy, gy);
+            Lease bl(this, N * sizeof(float)), t2(this, N * sizeof(float));
+            blurCoreR(out.b, bl.b, t2.b, sx, gx, sy, gy, W, H);
+            const float g2 = edgeBoostGain(rx, fx, ry, fy, sx, gx, sy, gy, shape);
+            K("k_scale", N, {out.b, 1.0f + shape});
+            K("k_madd", N, {out.b, bl.b, -shape});
+            K("k_scale", N, {out.b, g2});
+        }
+    }
+
+    Device& dev_;
+    std::vector<Buf> free_;
+    bool fail_ = false;
+};
+
+// ------------------------------------------------------------------ process-wide GPU state used by the plugin
+struct GpuState {
+    std::mutex m;
+    bool tried = false;
+    int failures = 0, logged = 0;
+    std::unique_ptr<Device> dev;
+    std::unique_ptr<Renderer> renderer;
+    std::string status;
+};
+inline GpuState& gpuState() { static GpuState s; return s; }
+inline const char*& kernelSourceRef() { static const char* s = nullptr; return s; }
+inline void setKernelSource(const char* src) { kernelSourceRef() = src; }
+
+// kernel source embedded by the build (set once by the plugin)
+inline void setKernelSourceIfNeeded() {}
+
+inline void gpuLog(const std::string& text) {
+    const char* dir = std::getenv("TMPDIR");
+    if (!dir) dir = std::getenv("TEMP");
+    std::string path = std::string(dir ? dir : "/tmp") + "/CoGemPro_gpu.log";
+    FILE* f = std::fopen(path.c_str(), "a");
+    if (!f) return;
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+}
+
+// factory is injected so this header does not depend on the OpenCL loader (tests use an emulated device)
+typedef std::unique_ptr<Device> (*DeviceFactory)(const char* source, std::string& log);
+
+inline bool tryRender(DeviceFactory factory, const Params& P, const float* src, float* dst, int W, int H) {
+    GpuState& s = gpuState();
+    std::lock_guard<std::mutex> lock(s.m);
+    if (!s.tried) {
+        s.tried = true;
+        std::string log;
+        const char* source = kernelSourceRef();
+        if (!source) log = "No kernel source embedded; GPU disabled.\n";
+        else s.dev = factory(source, log);
+        if (s.dev) s.renderer.reset(new Renderer(*s.dev));
+        s.status = log;
+        gpuLog("--- CoGem Pro GPU init ---\n" + log + (s.renderer ? "GPU path ACTIVE\n" : "GPU path unavailable, using CPU\n"));
+    }
+    if (!s.renderer) return false;
+    if (s.renderer->render(P, src, dst, W, H)) { s.failures = 0; return true; }
+    if (s.logged < 3) { ++s.logged; gpuLog("GPU render failed for a frame (" + std::to_string(W) + "x" + std::to_string(H) + "); CPU fallback.\n"); }
+    if (++s.failures >= 5) { s.renderer.reset(); s.dev.reset(); gpuLog("GPU disabled after repeated failures.\n"); }
+    return false;
+}
+
+}} // namespace film::gpu

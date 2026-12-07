@@ -1,0 +1,96 @@
+// GPU path check WITHOUT a GPU: the OpenCL C kernels (src/gpu/film_kernels.cl) are compiled as C++ and run through an
+// emulated compute device behind the same Device interface the OpenCL backend implements. The real host orchestration
+// (GpuEngine.h) drives them, and the result is compared with the CPU engine.
+//   g++ -std=c++14 -O2 -pthread tests/test_gpu.cpp -o tg && ./tg
+#include <cstdio>
+#include <cstring>
+#include "gpu_emulation.h"          // kernels as C++ + EmuDevice (must come first)
+#include "../src/FilmEngine.h"
+#include "../src/GpuEngine.h"
+#include "../src/GpuBackends.h"
+
+static void makeScene(std::vector<float>& img, int W, int H, int srcSpace) {
+    img.assign((size_t)W * H * 4, 0.f);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float v[3] = {0.12f, 0.12f, 0.12f};
+            bool display = y < H * 2 / 5;
+            if (y < H / 5) { float t = (float)x / (W - 1); v[0] = v[1] = v[2] = t; }
+            else if (display) {
+                int p = x * 6 / W; static const float c[6][3] = {{0.8f,0.2f,0.2f},{0.2f,0.7f,0.2f},{0.2f,0.3f,0.85f},{0.85f,0.65f,0.5f},{0.5f,0.5f,0.5f},{0.9f,0.8f,0.1f}};
+                for (int k = 0; k < 3; ++k) v[k] = c[p][k];
+            } else { bool win = (x > W / 3 && x < W / 2 && y > H * 3 / 5 && y < H * 4 / 5); v[0] = v[1] = v[2] = win ? 6.0f : 0.05f; }
+            float* p = &img[((size_t)y * W + x) * 4];
+            for (int k = 0; k < 3; ++k) p[k] = film::srcEncode(srcSpace, display ? film::g24_dec(v[k]) : v[k]);
+            p[3] = 0.5f + 0.5f * (float)x / W;
+        }
+}
+
+int main() {
+    using film::Params;
+    struct Case { const char* name; Params p; };
+    std::vector<Case> cases;
+    auto add = [&](const char* n, Params p) { Case c; c.name = n; c.p = p; cases.push_back(c); };
+
+    { Params p; p.instanceSeed = 11; p.time = 4; add("default full, DWG/DI", p); }
+    { Params p; p.instanceSeed = 31; p.time = 7; p.bloomEnable = true; p.bloomGauge = 1; p.bloomStrength = 1.4f; p.hairStyle = 3; p.scratchStyle = 3; p.dustStyle = 2;
+      p.halRemjet = 1; p.grainIso = 2; p.breathStyle = 2; p.weaveStyle = 4; p.damageGauge = 0; add("bloom + hair + scratches + remjet + ISO500", p); }
+    { Params p; p.srcSpace = film::SRC_LOGC4; p.instanceSeed = 3; p.time = 9; p.weaveStyle = 2; p.dustStyle = 3; p.auraStrength = 0.6f; p.breathStyle = 1;
+      p.grainStreaks = 0.5f; p.fineDetail = 0.5f; p.coarseDetail = -0.4f; p.grainSat = 0.8f; p.granuleBright = 0.3f; p.grainDesq = 1.5f; add("full, everything on, LogC4", p); }
+    { Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_SLOG3; p.instanceSeed = 5; p.time = 2; p.halStrength = 1.5f; p.auraStrength = 0.4f; p.weaveStyle = 3;
+      p.dustStyle = 4; p.fineDetail = 0.3f; add("Halation & Grain Only, S-Log3", p); }
+    { Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.grainEnable = false; add("H&G Only, all off (identity)", p); }
+    { Params p; p.mode = film::MODE_NEG_ONLY; p.srcSpace = film::SRC_LOG3G10; p.negStock = 4; p.instanceSeed = 8; p.pushPull = 1.0f; p.richness = 0.4f; add("Negative Only, cross-process, RWG", p); }
+    { Params p; p.mode = film::MODE_PRINT_ONLY; p.printStyle = 0; p.display = film::DISP_SRGB; add("Print Only, Full print, sRGB", p); }
+    { Params p; p.srcSpace = film::SRC_ACESCCT; p.printSystem = 1; p.teleRolloff = 0.8f; p.telePrintColor = 0.5f; p.display = film::DISP_P3D65; p.instanceSeed = 2; add("Telecine curve, P3, ACEScct", p); }
+    { Params p; p.srcSpace = film::SRC_LOGC3; p.display = film::DISP_REC2020_PQ; p.hdrUnroll = 0.7f; p.printStyle = 2; p.instanceSeed = 4; add("Extended print, PQ + unroll, LogC3", p); }
+    { Params p; p.negStock = 5; p.neutralize = 0.5f; p.defog = 0.3f; p.labContrast = 0.4f; p.vibrance = -0.4f; p.colorDensity = 0.5f; p.splitIntensity = 0.7f; p.splitHue = 30;
+      p.pLight[0] = 4; p.pLight[1] = -3; p.printerInvert = false; p.instanceSeed = 6; add("bleach + lab + split tone", p); }
+    { Params p; p.srcSpace = film::SRC_VLOG; p.instanceSeed = 21; add("V-Log (V-Gamut), full", p); }
+    { Params p; p.srcSpace = film::SRC_CLOG3; p.instanceSeed = 22; p.display = film::DISP_SRGB; add("C-Log3 (Cinema Gamut), sRGB", p); }
+    { Params p; p.srcSpace = film::SRC_FLOG2; p.instanceSeed = 23; add("F-Log2 (F-Gamut), full", p); }
+    { Params p; p.srcSpace = film::SRC_APPLELOG; p.instanceSeed = 24; add("Apple Log, full", p); }
+    { Params p; p.srcSpace = film::SRC_BMDFILM5; p.instanceSeed = 25; add("BMD Film Gen5, full", p); }
+    { Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_CLOG2; p.instanceSeed = 26; add("H&G Only on C-Log2 (engine level)", p); }
+    { Params p; p.srcSpace = film::SRC_SLOG3_SG3; p.instanceSeed = 27; add("S-Log3 (S-Gamut3), full", p); }
+    { Params p; p.srcSpace = film::SRC_SRGB; p.instanceSeed = 28; add("sRGB source, full", p); }
+    { Params p; p.srcSpace = film::SRC_ACESCG; p.instanceSeed = 29; add("ACEScg linear source, full", p); }
+    { Params p; p.negStock = 19; p.instanceSeed = 7; p.gSh = 1.4f; p.gMid = 0.8f; p.gHi = 0.4f; add("Tri-X (mono weights) + grain tone", p); }
+    { Params p; p.negStock = 20; p.display = film::DISP_SRGB; p.instanceSeed = 9; add("Velvia 50 (colour matrix), sRGB", p); }
+    { Params p; p.negStock = 18; p.srcSpace = film::SRC_LOGC3; p.instanceSeed = 12; add("Cinestill 800T (halation x2.2)", p); }
+    { Params p; p.halRemjet = 1; p.auraStrength = 1.2f; p.auraSize = 0.6f; p.bloomEnable = true; p.bloomStrength = 0.8f; p.instanceSeed = 13;
+      add("No Remjet + aura + bloom", p); }
+    { Params p; p.printStyle = 3; p.pTone = 0.4f; p.pColor = 0.1f; p.pNeutral = 0.1f; p.pBlack = 0.2f; p.camExposure = 0.7f; add("custom print + exposure", p); }
+    { Params p; p.instanceSeed = 43; p.time = 2; p.halGauge = 4; p.grainGauge = 4; p.grainIso = 2; p.bloomEnable = true; p.bloomGauge = 4; p.damageGauge = 4; p.dustStyle = 5; p.hairStyle = 2; add("full-frame 35 everywhere, very heavy dust", p); }
+    { Params p; p.instanceSeed = 44; p.time = 4; p.grainSoft = 0.9f; p.grainStrength = 1.5f; add("grain Softness 0.9", p); }
+    { Params p; p.instanceSeed = 45; p.time = 4; p.grainSoft = 0.1f; p.grainSize = 2.0f; p.grainDesq = 1.3f; add("grain Softness 0.1 + Size 2", p); }
+    { Params p; p.instanceSeed = 41; p.time = 3; p.grainSize = 3.5f; p.grainStrength = 1.5f; add("grain Size 3.5x", p); }
+    { Params p; p.instanceSeed = 42; p.time = 5; p.grainGauge = 0; p.grainIso = 2; p.grainSize = 0.4f; p.grainSat = 0.9f; p.grainDesq = 1.4f; add("grain Size 0.4x, 8mm ISO500, desq", p); }
+
+    int fails = 0;
+    emu::EmuDevice dev;
+    { std::string l; bool ok = film::gpu::selfTest(dev, l); std::printf("backend self-test on emulated device: %s", l.c_str()); if (!ok) ++fails; }
+    for (size_t i = 0; i < film::gpu::kNumKernels; ++i)
+        if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel missing in emulation: %s\n", film::gpu::kKernelNames[i]); ++fails; }
+
+    // small image: every case; larger image: first cases and the grain Size cases (multi-segment blur kernels, fractional box radius)
+    const int sizes[2][2] = {{192, 108}, {1280, 720}};
+    for (int si = 0; si < 2; ++si)
+    for (size_t ci = 0; ci < cases.size(); ++ci) {
+        if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name, "grain S", 7) != 0) continue;   // large image: first cases + grain Size cases
+        const int W = sizes[si][0], H = sizes[si][1];
+        Params p = cases[ci].p;
+        std::vector<float> src, cpu((size_t)W * H * 4), gpuOut((size_t)W * H * 4, -9.f);
+        makeScene(src, W, H, p.mode == film::MODE_PRINT_ONLY ? film::SRC_DWG_DI : p.srcSpace);
+        film::renderFrame(p, src.data(), cpu.data(), W, H);
+        film::gpu::Renderer r(dev);
+        if (!r.render(p, src.data(), gpuOut.data(), W, H)) { std::printf("[%s] GPU render failed\n", cases[ci].name); ++fails; continue; }
+        double maxd = 0, sum = 0;
+        for (size_t k = 0; k < cpu.size(); ++k) { double d = std::fabs((double)cpu[k] - gpuOut[k]); if (!(d == d)) d = 1e9; maxd = std::max(maxd, d); sum += d; }
+        bool good = maxd < 6e-3;
+        std::printf("%-40s %dx%d  max diff %.2e  mean %.2e  %s\n", cases[ci].name, W, H, maxd, sum / cpu.size(), good ? "OK" : "FAIL");
+        if (!good) ++fails;
+    }
+    std::printf(fails ? "GPU PARITY FAILED (%d)\n" : "GPU PARITY ALL OK\n", fails);
+    return fails ? 1 : 0;
+}

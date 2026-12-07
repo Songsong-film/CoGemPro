@@ -1,0 +1,541 @@
+/* CoGem Pro - OpenCL C 1.2 kernels (GPU path).
+   Mirrors src/FilmEngine.h stage by stage. The same text is compiled as C++ by the unit tests
+   (tests/gpu_emulation.h) and compared against the CPU engine.
+   Rules: every float literal has an f suffix (no fp64 needed), no pointers to pointers,
+   helper functions that take buffers carry explicit address-space qualifiers. */
+
+/* ------------------------------------------------------------------ tables */
+/* cast r,g,b | slope r,g,b | sat | fog | crosstalk | bleach | mono | pad */
+
+
+/* ------------------------------------------------------------------ helpers */
+static float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static float smooth01(float a, float b, float x) {
+    float t = clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+static float luma3(float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
+static float stopsOf(float lin) { return log2((lin > 1e-6f ? lin : 1e-6f) / 0.18f); }
+static float fromStops(float x) { return 0.18f * exp2(x); }
+
+static uint hash32(uint x) {
+    x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+    return x;
+}
+static float u01(uint h) { return (float)(h >> 8) * (1.0f / 16777216.0f); }
+static float gaussHash(uint seed, uint idx) {
+    uint h1 = hash32(seed ^ hash32(idx * 2654435761u + 0x9e3779b9u));
+    uint h2 = hash32(h1 + 0x9e3779b9u);
+    float s = (float)(h1 & 0xFFFFu) + (float)(h1 >> 16) + (float)(h2 & 0xFFFFu) + (float)(h2 >> 16);
+    return (s * (1.0f / 65536.0f) - 2.0f) * 1.7320508f;
+}
+
+/* ------------------------------------------------------------------ colour transfer functions */
+static float di2lin(float v) { return v <= 0.02740668f ? v / 10.44426855f : exp2(v / 0.07329248f - 7.0f) - 0.0075f; }
+static float lin2di(float l) { return l <= 0.00262409f ? l * 10.44426855f : (log2(l + 0.0075f) + 7.0f) * 0.07329248f; }
+
+/* ---- more camera log curves (same formulas and constants as Color.h) */
+static float vlog_dec(float y) { return y < 0.181f ? (y - 0.125f) / 5.6f : exp2((y - 0.598206f) / 0.241514f * 3.32192809f) - 0.00873f; }
+static float vlog_enc(float x) { return x < 0.01f ? 5.6f * x + 0.125f : 0.241514f * 0.30102999f * log2(x + 0.00873f) + 0.598206f; }
+static float clog2_dec(float y) {
+    float x = y < 0.035388128f ? -(exp2((0.035388128f - y) / 0.281863093f * 3.32192809f) - 1.0f) / 87.09937546f
+                               :  (exp2((y - 0.035388128f) / 0.281863093f * 3.32192809f) - 1.0f) / 87.09937546f;
+    return x * 0.9f;
+}
+static float clog2_enc(float l) {
+    float x = l / 0.9f;
+    return x < 0.0f ? 0.035388128f - 0.281863093f * 0.30102999f * log2(-x * 87.09937546f + 1.0f)
+                    : 0.281863093f * 0.30102999f * log2(x * 87.09937546f + 1.0f) + 0.035388128f;
+}
+static float clog3_dec(float y) {
+    float x;
+    if (y < 0.04076162f) x = -(exp2((0.07623209f - y) / 0.42889912f * 3.32192809f) - 1.0f) / 14.98325f;
+    else if (y <= 0.105357102f) x = (y - 0.073059361f) / 2.3069815f;
+    else x = (exp2((y - 0.069886632f) / 0.42889912f * 3.32192809f) - 1.0f) / 14.98325f;
+    return x * 0.9f;
+}
+static float clog3_enc(float l) {
+    float x = l / 0.9f;
+    if (x < -0.014f) return -0.42889912f * 0.30102999f * log2(-x * 14.98325f + 1.0f) + 0.07623209f;
+    if (x <= 0.014f) return 2.3069815f * x + 0.073059361f;
+    return 0.42889912f * 0.30102999f * log2(x * 14.98325f + 1.0f) + 0.069886632f;
+}
+static float flog_dec(float y) { return y < 0.100537775223865f ? (y - 0.092864f) / 8.735631f : exp2((y - 0.790453f) / 0.344676f * 3.32192809f) / 0.555556f - 0.009468f / 0.555556f; }
+static float flog_enc(float x) { return x < 0.00089f ? 8.735631f * x + 0.092864f : 0.344676f * 0.30102999f * log2(0.555556f * x + 0.009468f) + 0.790453f; }
+static float flog2_dec(float y) { return y < 0.100686685370811f ? (y - 0.092864f) / 8.799461f : exp2((y - 0.384316f) / 0.245281f * 3.32192809f) / 5.555556f - 0.064829f / 5.555556f; }
+static float flog2_enc(float x) { return x < 0.000889f ? 8.799461f * x + 0.092864f : 0.245281f * 0.30102999f * log2(5.555556f * x + 0.064829f) + 0.384316f; }
+static float applelog_dec(float p) {
+    float R0 = -0.05641088f, Rt = 0.01f, c = 47.28711236f, beta = 0.00964052f, gamma = 0.08550479f, delta = 0.69336945f;
+    float Pt = c * (Rt - R0) * (Rt - R0);
+    if (p >= Pt) return exp2((p - delta) / gamma) - beta;
+    if (p >= 0.0f) return sqrt(p / c) + R0;
+    return R0;
+}
+static float applelog_enc(float r) {
+    float R0 = -0.05641088f, Rt = 0.01f, c = 47.28711236f, beta = 0.00964052f, gamma = 0.08550479f, delta = 0.69336945f;
+    if (r >= Rt) return gamma * log2(r + beta) + delta;
+    if (r > R0) return c * (r - R0) * (r - R0);
+    return 0.0f;
+}
+static float bmd5_dec(float y) {
+    float A = 0.08692876065491224f, B = 0.005494072432257808f, C = 0.5300133392291939f, D = 8.283605932402494f, E = 0.09246575342465753f;
+    return y < D * 0.005f + E ? (y - E) / D : exp((y - C) / A) - B;
+}
+static float bmd5_enc(float x) {
+    float A = 0.08692876065491224f, B = 0.005494072432257808f, C = 0.5300133392291939f, D = 8.283605932402494f, E = 0.09246575342465753f;
+    return x < 0.005f ? D * x + E : A * 0.69314718f * log2(x + B) + C;
+}
+
+static float srcDecode(int s, float v, __constant float* P) {
+    if (s == 14) s = 3;
+    if (s == 0) return di2lin(v);
+    if (s == 1) return v > 0.149656f ? (pow(10.0f, (v - 0.385537f) / 0.247190f) - 0.052272f) / 5.555556f
+                                      : (v - 0.092809f) / 5.367655f;
+    if (s == 2) return v >= 0.0f ? (exp2(14.0f * (v - P[PI_L4_C]) / P[PI_L4_B] + 6.0f) - 64.0f) / P[PI_L4_A]
+                                 : v * P[PI_L4_S] + P[PI_L4_T];
+    if (s == 3) return v >= 171.2102946929f / 1023.0f ? pow(10.0f, (v * 1023.0f - 420.0f) / 261.5f) * 0.19f - 0.01f
+                                                      : (v * 1023.0f - 95.0f) * 0.01125f / (171.2102946929f - 95.0f);
+    if (s == 4) return v < 0.0f ? v / 15.1927f - 0.01f : (pow(10.0f, v / 0.224282f) - 1.0f) / 155.975327f - 0.01f;
+    if (s == 5) return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : exp2(v * 17.52f - 9.72f);
+    if (s == 7) return vlog_dec(v);
+    if (s == 8) return clog2_dec(v);
+    if (s == 9) return clog3_dec(v);
+    if (s == 10) return flog_dec(v);
+    if (s == 11) return flog2_dec(v);
+    if (s == 12) return applelog_dec(v);
+    if (s == 13) return bmd5_dec(v);
+    if (s == 15 || s == 16) return v;                       /* linear Rec.709 / ACEScg */
+    if (s == 17) return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+    return pow(v > 0.0f ? v : 0.0f, 2.4f);
+}
+
+static float srcEncode(int s, float l, __constant float* P) {
+    if (s == 14) s = 3;
+    if (s == 0) return lin2di(l);
+    if (s == 1) return l > 0.010591f ? 0.247190f * log10(5.555556f * l + 0.052272f) + 0.385537f : 5.367655f * l + 0.092809f;
+    if (s == 2) return l >= P[PI_L4_T] ? (log2(P[PI_L4_A] * l + 64.0f) - 6.0f) / 14.0f * P[PI_L4_B] + P[PI_L4_C]
+                                       : (l - P[PI_L4_T]) / P[PI_L4_S];
+    if (s == 3) return l >= 0.01125f ? (420.0f + log10((l + 0.01f) / 0.19f) * 261.5f) / 1023.0f
+                                     : (l * (171.2102946929f - 95.0f) / 0.01125f + 95.0f) / 1023.0f;
+    if (s == 4) { float x = l + 0.01f; return x < 0.0f ? x * 15.1927f : 0.224282f * log10(x * 155.975327f + 1.0f); }
+    if (s == 5) return l <= 0.0078125f ? 10.5402377416545f * l + 0.0729055341958355f : (log2(l) + 9.72f) / 17.52f;
+    if (s == 7) return vlog_enc(l);
+    if (s == 8) return clog2_enc(l);
+    if (s == 9) return clog3_enc(l);
+    if (s == 10) return flog_enc(l);
+    if (s == 11) return flog2_enc(l);
+    if (s == 12) return applelog_enc(l);
+    if (s == 13) return bmd5_enc(l);
+    if (s == 15 || s == 16) return l;
+    if (s == 17) return l > 0.0031308f ? 1.055f * pow(l, 1.0f / 2.4f) - 0.055f : 12.92f * l;
+    return pow(l > 0.0f ? l : 0.0f, 1.0f / 2.4f);
+}
+
+static float srgb_enc(float l) {
+    l = l > 0.0f ? l : 0.0f;
+    return l <= 0.0031308f ? 12.92f * l : 1.055f * pow(l, 1.0f / 2.4f) - 0.055f;
+}
+static float pq_enc(float nits) {
+    float y = pow((nits > 0.0f ? nits : 0.0f) / 10000.0f, 0.1593017578125f);
+    return pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f);
+}
+
+/* ------------------------------------------------------------------ pixel helpers (private pointers only) */
+static void gamutCompress(float* c, float amount) {
+    if (amount <= 0.0f) return;
+    float m = fmax(c[0], fmax(c[1], c[2]));
+    if (m <= 1e-6f) return;
+    const float thr = 1.0f - 0.2f * amount, lim = 1.2f, pw = 1.2f;
+    float s = -1.0f;                       /* computed only when a channel really needs compression */
+    for (int i = 0; i < 3; ++i) {
+        float d = (m - c[i]) / m;
+        if (d > thr) {
+            if (s < 0.0f) s = (lim - thr) / pow(pow((1.0f - thr) / (lim - thr), -pw) - 1.0f, 1.0f / pw);
+            float x = (d - thr) / s;
+            d = thr + s * x / pow(1.0f + pow(x, pw), 1.0f / pw);
+            c[i] = m - d * m;
+        }
+    }
+}
+
+static float printY(float tone, float black, float rolloff, int tele, float x) {
+    float t01 = (tone + 1.0f) * 0.5f;
+    float k0 = 1.05f - 0.25f * t01;
+    float kt = k0 * (0.95f - 0.10f * t01);
+    float ks = k0 * (0.95f - 0.20f * t01);
+    if (tele) ks *= lerpf(1.4f, 0.55f, rolloff);
+    float t = smooth01(-1.0f, 1.0f, x);
+    float k = kt * (1.0f - t) + ks * t;
+    float y = 1.0f / (1.0f + exp(-(k * x - 0.2f)));
+    float bl = 0.02f * black;
+    return y * (1.0f - bl) + bl;
+}
+
+/* ------------------------------------------------------------------ kernels: decode / geometry */
+__kernel void k_decode(__global const float* src, __global float* R, __global float* G, __global float* B,
+                       __global float* A, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int Wd = (int)P[PI_W], yy = (int)i / Wd, xx = (int)i - yy * Wd;
+    size_t so = (size_t)yy * (size_t)(int)P[PI_SRC_ROW] + 4 * (size_t)xx;
+    float s0 = src[so], s1 = src[so + 1], s2 = src[so + 2];
+    A[i] = src[so + 3];
+    int mode = (int)P[PI_MODE], sp = (int)P[PI_SRC];
+    float r, g, b;
+    if (mode == 3) {
+        r = srcDecode(sp, s0, P); g = srcDecode(sp, s1, P); b = srcDecode(sp, s2, P);
+    } else if (mode == 2) {
+        r = di2lin(s0); g = di2lin(s1); b = di2lin(s2);
+    } else {
+        float v0 = srcDecode(sp, s0, P), v1 = srcDecode(sp, s1, P), v2 = srcDecode(sp, s2, P);
+        r = P[PI_TOWORK + 0] * v0 + P[PI_TOWORK + 1] * v1 + P[PI_TOWORK + 2] * v2;
+        g = P[PI_TOWORK + 3] * v0 + P[PI_TOWORK + 4] * v1 + P[PI_TOWORK + 5] * v2;
+        b = P[PI_TOWORK + 6] * v0 + P[PI_TOWORK + 7] * v1 + P[PI_TOWORK + 8] * v2;
+    }
+    if (mode != 2) { r *= P[PI_GAIN_R]; g *= P[PI_GAIN_G]; b *= P[PI_GAIN_B]; }
+    R[i] = r; G[i] = g; B[i] = b;
+}
+
+__kernel void k_weave(__global const float* Ri, __global const float* Gi, __global const float* Bi,
+                      __global float* Ro, __global float* Go, __global float* Bo, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int W = (int)P[PI_W], H = (int)P[PI_H];
+    int x = (int)(i % (uint)W), y = (int)(i / (uint)W);
+    float cx = W * 0.5f, cy = H * 0.5f, zoom = P[PI_WEAVE_ZOOM], cr = P[PI_WEAVE_CR], sr = P[PI_WEAVE_SR];
+    float dx = (x + 0.5f - cx) / zoom, dy = (y + 0.5f - cy) / zoom;
+    float sx = cx + cr * dx - sr * dy + P[PI_WEAVE_OX] - 0.5f, sy = cy + sr * dx + cr * dy + P[PI_WEAVE_OY] - 0.5f;
+    int x0 = (int)floor(sx), y0 = (int)floor(sy);
+    float fx = sx - (float)x0, fy = sy - (float)y0;
+    int xa = x0 < 0 ? 0 : (x0 > W - 1 ? W - 1 : x0), xb = x0 + 1 < 0 ? 0 : (x0 + 1 > W - 1 ? W - 1 : x0 + 1);
+    int ya = y0 < 0 ? 0 : (y0 > H - 1 ? H - 1 : y0), yb = y0 + 1 < 0 ? 0 : (y0 + 1 > H - 1 ? H - 1 : y0 + 1);
+    uint aa = (uint)(ya * W + xa), ab = (uint)(ya * W + xb), ba = (uint)(yb * W + xa), bb = (uint)(yb * W + xb);
+    Ro[i] = lerpf(lerpf(Ri[aa], Ri[ab], fx), lerpf(Ri[ba], Ri[bb], fx), fy);
+    Go[i] = lerpf(lerpf(Gi[aa], Gi[ab], fx), lerpf(Gi[ba], Gi[bb], fx), fy);
+    Bo[i] = lerpf(lerpf(Bi[aa], Bi[ab], fx), lerpf(Bi[ba], Bi[bb], fx), fy);
+}
+
+/* ------------------------------------------------------------------ kernels: blur building blocks */
+/* Kahan-compensated add: the running window sums stay accurate in single precision */
+static void kadd(float* s, float* c, float v) {
+    float y = v - *c;
+    float t = *s + y;
+    *c = (t - *s) - y;
+    *s = t;
+}
+
+/* Box blur with several work-items per row / column: each work-item sums its own window start and then slides.
+   segs = number of segments per line; global size = lines * segs. */
+/* fr = fractional radius: weight fr on the two taps at +-(r+1) besides the window [-r, r]; fr = 0 is the plain box. */
+__kernel void k_boxH(__global const float* in, __global float* out, int W, int H, int r, float fr, int segs) {
+    int g = (int)get_global_id(0);
+    int y = g % H, sg = g / H;
+    if (sg >= segs) return;
+    int x0 = (sg * W) / segs, x1 = ((sg + 1) * W) / segs;
+    float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
+    __global const float* a = in + (size_t)y * (size_t)W;
+    __global float* o = out + (size_t)y * (size_t)W;
+    float s = 0.0f, c = 0.0f;
+    for (int k = -r; k <= r; ++k) { int xx = x0 + k; kadd(&s, &c, a[xx < 0 ? 0 : (xx >= W ? W - 1 : xx)]); }
+    for (int x = x0; x < x1; ++x) {
+        float v = s;
+        if (fr > 0.0f) { int xl = x - r - 1, xr = x + r + 1; v += fr * (a[xl < 0 ? 0 : xl] + a[xr >= W ? W - 1 : xr]); }
+        o[x] = v * inv;
+        int xa = x + r + 1, xb = x - r;
+        kadd(&s, &c, a[xa >= W ? W - 1 : xa]);
+        kadd(&s, &c, -a[xb < 0 ? 0 : xb]);
+    }
+}
+
+__kernel void k_boxV(__global const float* in, __global float* out, int W, int H, int r, float fr, int segs) {
+    int g = (int)get_global_id(0);
+    int x = g % W, sg = g / W;
+    if (sg >= segs) return;
+    int y0 = (sg * H) / segs, y1 = ((sg + 1) * H) / segs;
+    float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
+    float s = 0.0f, c = 0.0f;
+    for (int k = -r; k <= r; ++k) { int yy = y0 + k; kadd(&s, &c, in[(size_t)(yy < 0 ? 0 : (yy >= H ? H - 1 : yy)) * (size_t)W + (size_t)x]); }
+    for (int y = y0; y < y1; ++y) {
+        float v = s;
+        if (fr > 0.0f) {
+            int yl = y - r - 1, yh = y + r + 1;
+            v += fr * (in[(size_t)(yl < 0 ? 0 : yl) * (size_t)W + (size_t)x] + in[(size_t)(yh >= H ? H - 1 : yh) * (size_t)W + (size_t)x]);
+        }
+        out[(size_t)y * (size_t)W + (size_t)x] = v * inv;
+        int ya = y + r + 1, yb = y - r;
+        kadd(&s, &c, in[(size_t)(ya >= H ? H - 1 : ya) * (size_t)W + (size_t)x]);
+        kadd(&s, &c, -in[(size_t)(yb < 0 ? 0 : yb) * (size_t)W + (size_t)x]);
+    }
+}
+
+/* reduced-resolution blur helpers: block-average down by f, bilinear up */
+__kernel void k_down(__global const float* in, __global float* out, int W, int H, int w, int h, int f) {
+    int i = (int)get_global_id(0);
+    int y = i / w, x = i - y * w;
+    int xa = x * f, ya = y * f, xb = xa + f < W ? xa + f : W, yb = ya + f < H ? ya + f : H;
+    float s = 0.0f;
+    for (int yy = ya; yy < yb; ++yy)
+        for (int xx = xa; xx < xb; ++xx) s += in[(size_t)yy * (size_t)W + (size_t)xx];
+    out[i] = s / (float)((xb - xa) * (yb - ya));
+}
+
+__kernel void k_up(__global const float* in, __global float* out, int W, int H, int w, int h, int f) {
+    int i = (int)get_global_id(0);
+    int y = i / W, x = i - y * W;
+    float sy = ((float)y + 0.5f) / (float)f - 0.5f, sx = ((float)x + 0.5f) / (float)f - 0.5f;
+    int ya0 = (int)floor(sy), xa0 = (int)floor(sx);
+    float fy = sy - (float)ya0, fx = sx - (float)xa0;
+    int ya = ya0 < 0 ? 0 : (ya0 > h - 1 ? h - 1 : ya0), yb = ya0 + 1 < 0 ? 0 : (ya0 + 1 > h - 1 ? h - 1 : ya0 + 1);
+    int xa = xa0 < 0 ? 0 : (xa0 > w - 1 ? w - 1 : xa0), xb = xa0 + 1 < 0 ? 0 : (xa0 + 1 > w - 1 ? w - 1 : xa0 + 1);
+    float top = in[(size_t)ya * (size_t)w + (size_t)xa] + (in[(size_t)ya * (size_t)w + (size_t)xb] - in[(size_t)ya * (size_t)w + (size_t)xa]) * fx;
+    float bot = in[(size_t)yb * (size_t)w + (size_t)xa] + (in[(size_t)yb * (size_t)w + (size_t)xb] - in[(size_t)yb * (size_t)w + (size_t)xa]) * fx;
+    out[i] = top + (bot - top) * fy;
+}
+
+__kernel void k_copy(__global float* dst, __global const float* src) {
+    uint i = (uint)get_global_id(0);
+    dst[i] = src[i];
+}
+__kernel void k_fill(__global float* dst, float v) {
+    uint i = (uint)get_global_id(0);
+    dst[i] = v;
+}
+__kernel void k_madd(__global float* dst, __global const float* src, float w) {
+    uint i = (uint)get_global_id(0);
+    dst[i] += w * src[i];
+}
+
+/* ------------------------------------------------------------------ acutance */
+__kernel void k_logluma(__global const float* R, __global const float* G, __global const float* B, __global float* Lg) {
+    uint i = (uint)get_global_id(0);
+    Lg[i] = log2(fmax(luma3(R[i], G[i], B[i]), 1e-5f));
+}
+
+__kernel void k_acut_apply(__global float* R, __global float* G, __global float* B, __global const float* Lg,
+                           __global const float* Bf, __global const float* Bc, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float fd = P[PI_ACUT_FD], cd = P[PI_ACUT_CD], limF = P[PI_ACUT_LIMF], limC = P[PI_ACUT_LIMC];
+    float delta = 0.0f;
+    if (fd != 0.0f) { float d = (Lg[i] - Bf[i]) * fd * 0.8f; delta += limF * tanh(d / limF); }
+    if (cd != 0.0f) { float d = (Lg[i] - Bc[i]) * cd * 0.8f; delta += limC * tanh(d / limC); }
+    float g = exp2(delta);
+    R[i] *= g; G[i] *= g; B[i] *= g;
+}
+
+/* ------------------------------------------------------------------ halation / aura */
+__kernel void k_hal_src(__global const float* R, __global const float* G, __global const float* B,
+                        __global float* H0, float lo, float hi) {
+    uint i = (uint)get_global_id(0);
+    float l = luma3(R[i], G[i], B[i]);
+    H0[i] = l > 0.0f ? l * smooth01(lo, hi, stopsOf(l)) : 0.0f;
+}
+
+static float hal_add(float v, float d) { return d < 0.0f ? fmin(v, fmax(v + d, 0.0f)) : v + d; }
+
+/* one halation layer: glow only where the blurred highlight is brighter than the highlight itself (around bright areas, not inside
+   them); wr, wg, wb are the layer's weights for the three channels (negative = takes light away, never below zero) */
+__kernel void k_hal_apply(__global float* R, __global float* G, __global float* B, __global const float* layer,
+                          __global const float* H0, float wr, float wg, float wb) {
+    uint i = (uint)get_global_id(0);
+    float o = layer[i] - H0[i];
+    if (o > 0.0f) {
+        R[i] = hal_add(R[i], o * wr);
+        G[i] = hal_add(G[i], o * wg);
+        B[i] = hal_add(B[i], o * wb);
+    }
+}
+
+/* glow added with the strength at P[off] and the tint at P[off+1..3] (aura and bloom share this kernel) */
+__kernel void k_aura_apply(__global float* R, __global float* G, __global float* B, __global const float* layer,
+                           __constant float* P, int off) {
+    uint i = (uint)get_global_id(0);
+    float a = layer[i] * P[off];
+    R[i] += a * P[off + 1];
+    G[i] += a * P[off + 2];
+    B[i] += a * P[off + 3];
+}
+
+/* ------------------------------------------------------------------ negative colour & tone */
+__kernel void k_negcolor(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float nz = P[PI_NEG_NZ], fog = P[PI_NEG_FOG];
+    float c[3];
+    c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
+    gamutCompress(c, P[PI_NEG_GAMUT]);
+    float tilt = tanh(stopsOf(luma3(c[0], c[1], c[2])) / 3.0f);
+    for (int k = 0; k < 3; ++k) {
+        float x = stopsOf(c[k]) * P[PI_STK_SLOPE + k] + P[PI_STK_CAST + k] * tilt * nz;
+        c[k] = fromStops(x) + fog * 0.18f;
+    }
+    float xt = P[PI_STK_XT];
+    float avg = (c[0] + c[1] + c[2]) * (1.0f / 3.0f);
+    for (int k = 0; k < 3; ++k) c[k] = c[k] * (1.0f - xt) + avg * xt;
+    float r0 = c[0], g0 = c[1], b0 = c[2];
+    c[0] = P[PI_STK_MIX + 0] * r0 + P[PI_STK_MIX + 1] * g0 + P[PI_STK_MIX + 2] * b0;
+    c[1] = P[PI_STK_MIX + 3] * r0 + P[PI_STK_MIX + 4] * g0 + P[PI_STK_MIX + 5] * b0;
+    c[2] = P[PI_STK_MIX + 6] * r0 + P[PI_STK_MIX + 7] * g0 + P[PI_STK_MIX + 8] * b0;
+    if (P[PI_STK_MONO] > 0.5f) {
+        float Lm = P[PI_STK_MONOW] * c[0] + P[PI_STK_MONOW + 1] * c[1] + P[PI_STK_MONOW + 2] * c[2];
+        c[0] = Lm; c[1] = Lm; c[2] = Lm;
+    } else {
+        float L = luma3(c[0], c[1], c[2]);
+        float sat = P[PI_STK_SAT];
+        for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * sat;
+        float bleach = P[PI_STK_BLEACH];
+        if (bleach > 0.0f) {
+            float Lb = fromStops(stopsOf(fmax(L, 1e-6f)) * 1.35f);
+            for (int k = 0; k < 3; ++k) c[k] = lerpf(c[k], Lb, 0.45f * bleach);
+        }
+    }
+    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+}
+
+/* ------------------------------------------------------------------ grain */
+__kernel void k_noise(__global float* out, uint seedStatic, uint seedFrame, float a, float b) {
+    uint i = (uint)get_global_id(0);
+    out[i] = a == 0.0f ? b * gaussHash(seedFrame, i) : a * gaussHash(seedStatic, i) + b * gaussHash(seedFrame, i);
+}
+
+__kernel void k_scale(__global float* a, float g) {
+    uint i = (uint)get_global_id(0);
+    a[i] *= g;
+}
+
+__kernel void k_grain_apply(__global float* R, __global float* G, __global float* B,
+                            __global const float* nL, __global const float* nR, __global const float* nG,
+                            __global const float* nB, __global const float* sL, __global const float* sC,
+                            __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float c[3];
+    c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
+    float v = clampf(1.0f / (1.0f + exp(-(0.6f * stopsOf(luma3(c[0], c[1], c[2])) - 0.2f))), 0.0f, 1.0f);
+    float zg = v < 0.5f ? lerpf(P[PI_GR_TONE0], P[PI_GR_TONE1], v / 0.5f) : lerpf(P[PI_GR_TONE1], P[PI_GR_TONE2], (v - 0.5f) / 0.5f);
+    float amp = P[PI_GR_AMP] * zg;
+    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB];
+    int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f;
+    for (int k = 0; k < 3; ++k) {
+        float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
+        float n = (nL[i] * (1.0f - sat) + nc * sat) * norm;
+        if (gb != 0.0f) n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f - gb);
+        float st = amp * P[PI_GR_CH0 + k] * n;
+        if (hasStreak) {
+            float a = P[PI_GR_STREAK];
+            st += a * sL[i] + a * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
+        }
+        c[k] *= exp2(st);
+    }
+    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+}
+
+/* one work-item per dust particle: x, y, radius, bright flag */
+__kernel void k_dust(__global float* R, __global float* G, __global float* B, __global const float* parts,
+                     __constant float* P) {
+    uint n = (uint)get_global_id(0);
+    int x0 = (int)parts[4 * n], y0 = (int)parts[4 * n + 1];
+    float rad = parts[4 * n + 2];
+    int bright = parts[4 * n + 3] > 0.5f;
+    int W = (int)P[PI_W], H = (int)P[PI_H];
+    float strength = P[PI_DUST_STR];
+    int r = (int)ceil(rad) + 1;
+    int ya = y0 - r < 0 ? 0 : y0 - r, yb = y0 + r > H - 1 ? H - 1 : y0 + r;
+    int xa = x0 - r < 0 ? 0 : x0 - r, xb = x0 + r > W - 1 ? W - 1 : x0 + r;
+    for (int y = ya; y <= yb; ++y)
+        for (int x = xa; x <= xb; ++x) {
+            float d = sqrt((float)((x - x0) * (x - x0) + (y - y0) * (y - y0)));
+            float w = clampf(1.0f - (d - rad * 0.5f) / (rad * 0.8f + 0.5f), 0.0f, 1.0f) * strength;
+            if (w <= 0.0f) continue;
+            uint i = (uint)(y * W + x);
+            if (bright) { float add = w * 0.18f * 8.0f; R[i] += add; G[i] += add; B[i] += add; }
+            else { float m = 1.0f - 0.85f * w; R[i] *= m; G[i] *= m; B[i] *= m; }
+        }
+}
+
+/* ------------------------------------------------------------------ lab */
+__kernel void k_lab(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float c[3];
+    c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
+    float Lx = stopsOf(luma3(c[0], c[1], c[2]));
+    float split = P[PI_LAB_SPLIT_I];
+    for (int k = 0; k < 3; ++k) {
+        float x = stopsOf(c[k]) + P[PI_LAB_L0 + k];
+        x += P[PI_LAB_PUSH] * 0.45f * (1.0f - smooth01(-5.0f, 1.0f, x));
+        x *= (x > 0.0f ? 1.0f + P[PI_LAB_CONTRAST] * 0.30f : 1.0f + P[PI_LAB_CONTRAST] * 0.10f);
+        if (split > 0.0f) {
+            float t = Lx - P[PI_LAB_SPLIT_PIVOT];
+            float at = fabs(t);
+            float tt = at <= P[PI_LAB_SPLIT_DEAD] ? 0.0f : clampf((at - P[PI_LAB_SPLIT_DEAD]) / 4.0f, 0.0f, 1.0f);
+            float sh = t < 0.0f ? tt : 0.0f, hi = t > 0.0f ? tt : 0.0f;
+            x += split * (sh * P[PI_LAB_SPLIT_SH] - hi * P[PI_LAB_SPLIT_HI]) * P[PI_LAB_DV0 + k] * 0.9f;
+        }
+        c[k] = fromStops(x);
+    }
+    float mx = fmax(c[0], fmax(c[1], c[2])), mn = fmin(c[0], fmin(c[1], c[2]));
+    float chroma = mx > 1e-6f ? clampf((mx - mn) / mx, 0.0f, 1.0f) : 0.0f;
+    float L = luma3(c[0], c[1], c[2]);
+    float rich = P[PI_LAB_RICH], vib = P[PI_LAB_VIB];
+    float satGain = 1.0f + rich * 0.7f * (1.0f - chroma) * (1.0f - chroma);
+    float skin = 0.0f;
+    if (c[0] > c[1] && c[1] > c[2] && (c[0] - c[2]) > 1e-6f) {
+        float r = (c[1] - c[2]) / (c[0] - c[2]);
+        skin = smooth01(0.15f, 0.35f, r) * (1.0f - smooth01(0.55f, 0.75f, r));
+    }
+    if (vib >= 0.0f) satGain += vib * 0.9f * (1.0f - chroma) * (1.0f - 0.6f * skin);
+    else satGain += vib;
+    if (satGain < 0.0f) satGain = 0.0f;
+    float dens = exp2(P[PI_LAB_DENS] * chroma * 0.6f);
+    R[i] = (L + (c[0] - L) * satGain) * dens;
+    G[i] = (L + (c[1] - L) * satGain) * dens;
+    B[i] = (L + (c[2] - L) * satGain) * dens;
+}
+
+/* ------------------------------------------------------------------ output (HG / negative / print + display) */
+__kernel void k_output(__global const float* R, __global const float* G, __global const float* B,
+                       __global const float* A, __global float* dst,
+                       __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int mode = (int)P[PI_MODE], sp = (int)P[PI_SRC];
+    float c0 = R[i], c1 = G[i], c2 = B[i];
+    int Wd = (int)P[PI_W], yy = (int)i / Wd, xx = (int)i - yy * Wd;
+    size_t o = (size_t)yy * (size_t)(int)P[PI_DST_ROW] + 4 * (size_t)xx;
+    dst[o + 3] = A[i];
+    if (mode == 3) {
+        dst[o] = srcEncode(sp, c0, P); dst[o + 1] = srcEncode(sp, c1, P); dst[o + 2] = srcEncode(sp, c2, P);
+        return;
+    }
+    if (mode == 1) {
+        dst[o] = lin2di(c0); dst[o + 1] = lin2di(c1); dst[o + 2] = lin2di(c2);
+        return;
+    }
+    float tone = P[PI_PR_TONE], black = P[PI_PR_BLACK], rolloff = P[PI_PR_ROLLOFF];
+    int tele = P[PI_PR_TELE] > 0.5f;
+    float s = tanh(stopsOf(luma3(c0, c1, c2)) / 3.0f) * P[PI_PR_TILT];
+    float cast0 = 0.25f * s, cast1 = s > 0.0f ? 0.06f * s : 0.0f, cast2 = -0.25f * s;
+    float y0 = printY(tone, black, rolloff, tele, stopsOf(c0) + cast0);
+    float y1 = printY(tone, black, rolloff, tele, stopsOf(c1) + cast1);
+    float y2 = printY(tone, black, rolloff, tele, stopsOf(c2) + cast2);
+    float L = luma3(y0, y1, y2), ps = P[PI_PR_SAT];
+    y0 = L + (y0 - L) * ps; y1 = L + (y1 - L) * ps; y2 = L + (y2 - L) * ps;
+
+    int disp = (int)P[PI_DISPLAY];
+    if (disp == 0) {
+        dst[o] = y0; dst[o + 1] = y1; dst[o + 2] = y2;
+        return;
+    }
+    float l0 = pow(y0 > 0.0f ? y0 : 0.0f, 2.4f), l1 = pow(y1 > 0.0f ? y1 : 0.0f, 2.4f), l2 = pow(y2 > 0.0f ? y2 : 0.0f, 2.4f);
+    float hdr = P[PI_HDR];
+    if (disp == 3 && hdr > 0.0f) {
+        l0 *= 1.0f + hdr * 4.0f * l0 * l0 * l0 * l0;
+        l1 *= 1.0f + hdr * 4.0f * l1 * l1 * l1 * l1;
+        l2 *= 1.0f + hdr * 4.0f * l2 * l2 * l2 * l2;
+    }
+    float o0 = P[PI_TODISP + 0] * l0 + P[PI_TODISP + 1] * l1 + P[PI_TODISP + 2] * l2;
+    float o1 = P[PI_TODISP + 3] * l0 + P[PI_TODISP + 4] * l1 + P[PI_TODISP + 5] * l2;
+    float o2 = P[PI_TODISP + 6] * l0 + P[PI_TODISP + 7] * l1 + P[PI_TODISP + 8] * l2;
+    o0 = o0 > 0.0f ? o0 : 0.0f; o1 = o1 > 0.0f ? o1 : 0.0f; o2 = o2 > 0.0f ? o2 : 0.0f;
+    if (disp == 1) { dst[o] = srgb_enc(o0); dst[o + 1] = srgb_enc(o1); dst[o + 2] = srgb_enc(o2); }
+    else if (disp == 2) {
+        dst[o] = pow(o0, 1.0f / 2.6f); dst[o + 1] = pow(o1, 1.0f / 2.6f); dst[o + 2] = pow(o2, 1.0f / 2.6f);
+    } else {
+        dst[o] = pq_enc(o0 * 203.0f); dst[o + 1] = pq_enc(o1 * 203.0f); dst[o + 2] = pq_enc(o2 * 203.0f);
+    }
+}

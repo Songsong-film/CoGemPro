@@ -1,0 +1,76 @@
+// CoGem Pro - parameter block shared by engine and OFX wrapper
+#pragma once
+#include <cstdint>
+
+namespace film {
+
+enum Mode { MODE_FULL = 0, MODE_NEG_ONLY = 1, MODE_PRINT_ONLY = 2, MODE_HG_ONLY = 3 };
+
+struct Params {
+    // ---- global
+    int   mode = MODE_FULL;
+    int   srcSpace = 0;        // see Color.h SourceSpace
+    int   display = 0;         // see Color.h DisplaySpace
+    bool  useGpu = true;       // try the OpenCL path first, CPU is the automatic fallback
+    double time = 0;           // frame number
+    uint32_t instanceSeed = 0; // per-instance random start for grain / dust
+
+    // ---- camera
+    float camExposure = 0, camTemp = 0, camTint = 0;
+
+    // ---- negative color & tone
+    int   negStock = 0;
+    float gamutComp = 0.5f;
+
+    // ---- halation / aura
+    bool  halEnable = true;
+    int   halGauge = 2;        // 0 8mm, 1 16mm, 2 35mm, 3 65mm
+    float halRadius = 1, halStrength = 1, halSharp = 0.82f, halSat = 1;
+    float halR = 1, halG = 1, halB = 1;
+    float auraStrength = 0, auraSize = 1, auraGreen = 0.3f;
+    int   halRemjet = 0;       // 0 standard, 1 "No Remjet" (no anti-halation layer)
+    bool  bloomEnable = false; int bloomGauge = 2; float bloomStrength = 1, bloomRadius = 1;
+
+    // ---- grain / dust
+    bool  grainEnable = true;
+    int   grainGauge = 2;
+    float grainStrength = 1, grainSat = 0.5f;
+    bool  grainAutoTime = true;
+    float grainTimeOffset = 0;
+    float grainSoft = 0.5f, grainStreaks = 0, grainDesq = 1;
+    int   grainIso = 1;        // 0 ISO 50, 1 ISO 250, 2 ISO 500
+    float grainSize = 1;       // manual grain size multiplier on top of Gauge / ISO / Softness (1 = unchanged)
+    float gSh = 1, gMid = 1, gHi = 1;
+    float chan[3] = {1, 1, 1};
+    float granuleBright = 0;
+    int   dustStyle = 0;       // 0 off, 1 very light, 2 light, 3 normal, 4 heavy, 5 very heavy
+    int   hairStyle = 0, scratchStyle = 0;   // 0 off, 1 light, 2 normal, 3 heavy
+    int   damageGauge = 2;     // film damage size / frequency by format: 8mm, 16mm, 35mm, 65mm
+    float dustStrength = 1;
+
+    // ---- gate weave / flicker
+    int   weaveStyle = 0;      // 0 off, 1 35mm, 2 16mm, 3 8mm, 4 65mm
+    float weaveStrength = 1;
+    int   breathStyle = 0;     // film breath: 0 off, 1 8mm, 2 16mm, 3 35mm, 4 65mm
+    float breathStrength = 1;
+
+    // ---- lab
+    float neutralize = 0, richness = 0, vibrance = 0, colorDensity = 0;
+    float labContrast = 0, pushPull = 0, defog = 0;
+    float splitIntensity = 0, splitHue = 200, splitHi = 1, splitSh = 1, splitPivot = 0, splitDead = 0.5f;
+    bool  printerInvert = true;
+    float pLight[3] = {0, 0, 0};
+    float fineDetail = 0, fineEdge = 0.5f, fineSize = 1;
+    float coarseDetail = 0, coarseEdge = 0.5f, coarseSize = 1;
+
+    // ---- print
+    int   printSystem = 0;     // 0 cinema, 1 simple telecine
+    int   printStyle = 1;      // 0 full, 1 standard, 2 extended, 3 custom
+    float pTone = -0.3f, pColor = 0.35f, pNeutral = 0.2f, pBlack = 0.7f;
+    float teleRolloff = 0.5f, telePrintColor = 0, teleBlack = 0.3f;
+
+    // ---- display
+    float hdrUnroll = 0;
+};
+
+} // namespace film

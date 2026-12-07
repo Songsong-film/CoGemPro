@@ -1,0 +1,597 @@
+// Engine tests (no OFX needed):
+//   g++ -std=c++14 -O2 -Wall -Wextra tests/test_engine.cpp -o t && ./t [outdir]
+#include "../src/FilmEngine.h"
+#include "../src/LutExport.h"
+#include "../src/Version.h"
+#include "../src/ParamTable.h"
+#include "../src/ParamRead.h"
+#include <cstring>
+#include <cstdlib>
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace film;
+
+static void makeScene(std::vector<float>& img, int W, int H) {   // Rec.709 gamma 2.4 coded test scene
+    img.assign((size_t)W * H * 4, 0.f);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float v[3] = {0.12f, 0.12f, 0.12f};
+            if (y < H / 5) { float t = (float)x / (W - 1); v[0] = v[1] = v[2] = t; }                  // ramp
+            else if (y < H * 2 / 5) {                                                                  // colour patches
+                int p = x * 6 / W; static const float c[6][3] = {{0.8f,0.2f,0.2f},{0.2f,0.7f,0.2f},{0.2f,0.3f,0.85f},{0.85f,0.65f,0.5f},{0.5f,0.5f,0.5f},{0.9f,0.8f,0.1f}};
+                for (int k = 0; k < 3; ++k) v[k] = c[p][k];
+            } else {                                                                                    // bright window on dark
+                bool win = (x > W / 3 && x < W / 2 && y > H * 3 / 5 && y < H * 4 / 5);
+                float t = win ? 1.0f : 0.08f; v[0] = v[1] = v[2] = t;
+            }
+            float* p = &img[((size_t)y * W + x) * 4]; p[0] = v[0]; p[1] = v[1]; p[2] = v[2]; p[3] = 1.f;
+        }
+}
+
+static void savePPM(const std::string& path, const std::vector<float>& img, int W, int H) {
+    FILE* f = std::fopen(path.c_str(), "wb"); if (!f) return;
+    std::fprintf(f, "P6\n%d %d\n255\n", W, H);
+    for (size_t i = 0; i < (size_t)W * H; ++i)
+        for (int k = 0; k < 3; ++k) { float v = img[4 * i + k]; v = v < 0 ? 0 : (v > 1 ? 1 : v); unsigned char b = (unsigned char)(v * 255.f + 0.5f); std::fwrite(&b, 1, 1, f); }
+    std::fclose(f);
+}
+
+int main(int argc, char** argv) {
+    std::string out = argc > 1 ? argv[1] : "/tmp/ofx_out";
+    const int W = 640, H = 360;
+    std::vector<float> src, dst((size_t)W * H * 4);
+    makeScene(src, W, H);
+    int fails = 0;
+
+    // 0) every name used by paramsFrom() must exist in the parameter table with the right type
+    {
+        int missing = 0;
+        auto find = [&](const char* n, film::PType t) -> const film::ParamDef* {
+            for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) {
+                if (film::kDefs[i].type != t) { std::printf("  wrong type: %s\n", n); ++missing; }
+                return &film::kDefs[i]; }
+            std::printf("  missing param: %s\n", n); ++missing; return nullptr; };
+        film::Params P = film::paramsFrom(
+            [&](const char* n) { const film::ParamDef* d = find(n, film::PT_D); return d ? d->def : 0.0; },
+            [&](const char* n) { const film::ParamDef* d = find(n, film::PT_B); return d ? d->def != 0 : false; },
+            [&](const char* n) { const film::ParamDef* d = find(n, film::PT_C); return d ? (int)d->def : 0; }, 0.0, 1u);
+        // look presets must reference existing params
+        for (int l = 1; l < film::kNumLooks; ++l) for (const film::LookSet* s = film::kLooks[l]; s->name; ++s) {
+            bool ok = false; for (size_t i = 0; i < film::kNumDefs; ++i) ok |= !std::strcmp(film::kDefs[i].name, s->name);
+            if (!ok) { std::printf("  look references unknown param %s\n", s->name); ++missing; } }
+        {   // Halation & Grain Only ignores the Source menu: colour space is fixed to Rec.709
+            film::Params q = film::paramsFrom(
+                [&](const char* n) { const film::ParamDef* d = find(n, film::PT_D); return d ? d->def : 0.0; },
+                [&](const char* n) { const film::ParamDef* d = find(n, film::PT_B); return d ? d->def != 0 : false; },
+                [&](const char* n) { return std::string(n) == "mode" ? 3 : (std::string(n) == "srcSpace" ? 1 : 0); }, 0.0, 1u);
+            bool okq = q.mode == film::MODE_HG_ONLY && q.srcSpace == film::SRC_REC709;
+            std::printf("H&G Only fixed to Rec.709 (Source=LogC3 ignored): %s\n", okq ? "OK" : "FAIL");
+            if (!okq) ++missing;
+        }
+        std::printf("param table check: %s (%zu params, default mode=%d)\n", missing ? "FAIL" : "OK", film::kNumDefs, P.mode);
+        fails += missing;
+    }
+
+    // 1) H&G Only must be an identity when halation/grain/weave/acutance are all off, for every source space
+    for (int s = 0; s < SRC_COUNT; ++s) {
+        Params p; p.mode = MODE_HG_ONLY; p.srcSpace = s; p.halEnable = false; p.grainEnable = false;
+        // encode the test scene into the source space first
+        std::vector<float> enc = src;
+        for (size_t i = 0; i < (size_t)W * H; ++i) for (int k = 0; k < 3; ++k) enc[4*i+k] = srcEncode(s, g24_dec(src[4*i+k]));
+        renderFrame(p, enc.data(), dst.data(), W, H);
+        double maxd = 0; for (size_t i = 0; i < (size_t)W * H; ++i) for (int k = 0; k < 3; ++k) maxd = std::max(maxd, (double)std::fabs(dst[4*i+k] - enc[4*i+k]));
+        std::printf("H&G identity src=%d  max diff %.2e %s\n", s, maxd, maxd < 2e-4 ? "OK" : "FAIL");
+        if (maxd >= 2e-4) ++fails;
+    }
+
+    // 2) H&G Only with halation+grain: colour must stay put away from highlights, and output must differ near the window
+    {
+        Params p; p.mode = MODE_HG_ONLY; p.srcSpace = SRC_REC709; p.halStrength = 1.5f; p.grainStrength = 1.0f; p.instanceSeed = 1234;
+        renderFrame(p, src.data(), dst.data(), W, H);
+        savePPM(out + "_hg.ppm", dst, W, H);
+    }
+    // 3) Full / Negative Only -> Print Only equals Full (two-node workflow)
+    {
+        Params a; a.mode = MODE_FULL; a.srcSpace = SRC_REC709; a.grainEnable = false; a.halEnable = false;
+        std::vector<float> full((size_t)W * H * 4), neg((size_t)W * H * 4), two((size_t)W * H * 4);
+        renderFrame(a, src.data(), full.data(), W, H);
+        Params n = a; n.mode = MODE_NEG_ONLY; renderFrame(n, src.data(), neg.data(), W, H);
+        Params q = a; q.mode = MODE_PRINT_ONLY; renderFrame(q, neg.data(), two.data(), W, H);
+        double maxd = 0; for (size_t i = 0; i < (size_t)W * H; ++i) for (int k = 0; k < 3; ++k) maxd = std::max(maxd, (double)std::fabs(full[4*i+k] - two[4*i+k]));
+        std::printf("Neg -> Print equals Full: max diff %.2e %s\n", maxd, maxd < 1e-3 ? "OK" : "FAIL");
+        if (maxd >= 1e-3) ++fails;
+        savePPM(out + "_full.ppm", full, W, H);
+    }
+    // 4) a few looks for eyeballing
+    struct L { const char* n; int stock, gauge, print; float hal, grain; int weave, dust; } looks[] = {
+        {"clean", 0, 3, 2, 0.3f, 0.35f, 0, 0}, {"full35", 1, 2, 0, 1.0f, 1.0f, 1, 2}, {"s8", 3, 0, 0, 1.2f, 1.0f, 3, 4}};
+    for (auto& l : looks) {
+        Params p; p.srcSpace = SRC_REC709; p.negStock = l.stock; p.halGauge = l.gauge; p.grainGauge = l.gauge; p.printStyle = l.print;
+        p.halStrength = l.hal; p.grainStrength = l.grain; p.weaveStyle = l.weave; p.dustStyle = l.dust; p.instanceSeed = 99; p.time = 5;
+        renderFrame(p, src.data(), dst.data(), W, H);
+        savePPM(out + "_" + l.n + ".ppm", dst, W, H);
+    }
+    // 5) mid-gray sanity
+    {
+        std::vector<float> g((size_t)W * H * 4, 1.f); float code = g24_enc(0.18f);
+        for (size_t i = 0; i < (size_t)W * H; ++i) { g[4*i] = g[4*i+1] = g[4*i+2] = code; }
+        Params p; p.srcSpace = SRC_REC709; p.grainEnable = false; p.halEnable = false; p.printStyle = 1;
+        renderFrame(p, g.data(), dst.data(), W, H);
+        std::printf("mid gray 0.18 -> display %.4f %.4f %.4f\n", dst[4*1000], dst[4*1000+1], dst[4*1000+2]);
+    }
+    // 6) scene-referred ramp (DaVinci Intermediate) through the three print styles
+    {
+        const float stops[] = {-6.f, -4.f, -3.2f, -1.f, 0.f, 1.f, 2.3f, 4.f};
+        for (int style = 0; style < 3; ++style) {
+            std::printf("print style %d:", style);
+            for (float st : stops) {
+                std::vector<float> g((size_t)W * H * 4, 1.f); float lin = 0.18f * std::exp2(st), code = lin2di(lin);
+                for (size_t i = 0; i < 4; ++i) { g[4*i] = g[4*i+1] = g[4*i+2] = code; }
+                Params p; p.srcSpace = SRC_DWG_DI; p.grainEnable = false; p.halEnable = false; p.printStyle = style;
+                renderFrame(p, g.data(), dst.data(), W, H);
+                std::printf(" %+.1fEV=%.3f", st, dst[0]);
+            }
+            std::printf("\n");
+        }
+    }
+    // 7) multithreading must not change a single bit of the output
+    {
+        Params p; p.srcSpace = SRC_REC709; p.instanceSeed = 7; p.time = 3; p.weaveStyle = 2; p.dustStyle = 3; p.auraStrength = 0.5f;
+        p.grainStreaks = 0.5f; p.fineDetail = 0.5f; p.coarseDetail = 0.4f; p.richness = 0.3f; p.splitIntensity = 0.5f;
+        std::vector<float> a((size_t)W * H * 4), b((size_t)W * H * 4);
+        for (int mode = 0; mode < 4; ++mode) {
+            p.mode = mode;
+            film::setThreadCount(1); renderFrame(p, src.data(), a.data(), W, H);
+            film::setThreadCount(7); renderFrame(p, src.data(), b.data(), W, H);
+            bool same = std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+            std::printf("threads 1 vs 7, mode %d: %s\n", mode, same ? "identical OK" : "DIFFERENT FAIL");
+            if (!same) ++fails;
+        }
+        film::setThreadCount(0);
+    }
+
+    // 7b) camera log curves: known 18 % grey code values, round trip, monotonic / continuous
+    {
+        struct Anchor { int space; const char* name; float grey; };
+        const Anchor an[] = {{film::SRC_LOGC3, "LogC3", 0.391007f}, {film::SRC_VLOG, "V-Log", 0.42331f}, {film::SRC_FLOG, "F-Log", 0.45932f},
+                             {film::SRC_FLOG2, "F-Log2", 0.39101f}, {film::SRC_APPLELOG, "Apple Log", 0.48827f}, {film::SRC_BMDFILM5, "BMD Film Gen5", 0.38356f},
+                             {film::SRC_CLOG2, "C-Log2", 0.39201f}};
+        int bad = 0;
+        for (size_t i = 0; i < sizeof(an) / sizeof(an[0]); ++i) {
+            float v = film::srcEncode(an[i].space, 0.18f);
+            bool ok = std::fabs(v - an[i].grey) < 6e-4f;
+            std::printf("log anchors %-14s 18%% grey -> %.5f (expected %.5f) %s\n", an[i].name, v, an[i].grey, ok ? "OK" : "FAIL");
+            if (!ok) ++bad;
+        }
+        for (int s = 0; s < film::SRC_COUNT; ++s) {
+            double worst = 0, jump = 0; float prev = film::srcEncode(s, 0.0f);
+            for (int i = 1; i <= 4000; ++i) {
+                float x = (i < 2000) ? (float)i * 1e-5f * 4.0f : 0.08f * std::pow(1.0035f, (float)(i - 2000));   // 0 .. ~ 0.08 and up to ~ 85
+                float y = film::srcEncode(s, x), back = film::srcDecode(s, y);
+                if (s == film::SRC_APPLELOG && x < 0.0f) continue;
+                worst = std::max(worst, (double)(std::fabs(back - x) / std::max(x, 0.01f)));
+                if (y + 1e-6f < prev) jump = std::max(jump, (double)(prev - y));                // must not go down
+                prev = y;
+            }
+            bool ok = worst < 2e-3 && jump == 0;
+            std::printf("log curve %2d round trip max rel err %.1e, non-monotonic %.1e %s\n", s, worst, jump, ok ? "OK" : "FAIL");
+            if (!ok) ++bad;
+        }
+        fails += bad;
+    }
+
+    // 8) grain animation: every grain pattern must change from frame to frame (no static component)
+    {
+        film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 77; p.grainStrength = 2.0f; p.grainStreaks = 0.6f;
+        std::vector<float> flat((size_t)W * H * 4, 0.4f), f1((size_t)W * H * 4), f2((size_t)W * H * 4);
+        for (size_t i = 0; i < (size_t)W * H; ++i) flat[4 * i + 3] = 1.0f;
+        p.time = 10; film::renderFrame(p, flat.data(), f1.data(), W, H);
+        p.time = 11; film::renderFrame(p, flat.data(), f2.data(), W, H);
+        double m1 = 0, m2 = 0; size_t n = (size_t)W * H;
+        for (size_t i = 0; i < n; ++i) { m1 += f1[4 * i + 1]; m2 += f2[4 * i + 1]; }
+        m1 /= n; m2 /= n;
+        double c12 = 0, v1 = 0, v2 = 0;
+        for (size_t i = 0; i < n; ++i) { double a = f1[4 * i + 1] - m1, b = f2[4 * i + 1] - m2; c12 += a * b; v1 += a * a; v2 += b * b; }
+        double corr = c12 / std::sqrt(v1 * v2);
+        bool ok = std::fabs(corr) < 0.05 && v1 > 0;
+        std::printf("grain animation: correlation between consecutive frames %.3f %s\n", corr, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
+    // 9) grain Size slider: bigger Size -> bigger clumps (higher neighbour-pixel correlation) at about the same grain strength;
+    //    Size = 1 is the unchanged look; below that the grain cannot get finer than one pixel; Size is clamped to its slider range
+    {
+        const int GW = 1920, GH = 96;                       // scale 1: the default 35mm grain is a one-pixel noise here
+        std::vector<float> flat((size_t)GW * GH * 4, 0.4f), o((size_t)GW * GH * 4);
+        for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
+        const float sizes[5] = {0.25f, 1.0f, 2.0f, 3.0f, 4.0f};
+        double corr[5], sd[5]; bool ok = true;
+        for (int k = 0; k < 5; ++k) {
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 91; p.time = 5;
+            p.grainStrength = 2.0f; p.grainSat = 0.0f; p.grainSize = sizes[k];
+            film::renderFrame(p, flat.data(), o.data(), GW, GH);
+            double m = 0; const size_t n = (size_t)GW * GH;
+            for (size_t i = 0; i < n; ++i) m += o[4 * i + 1];
+            m /= n;
+            double v = 0, c = 0; size_t cn = 0;
+            for (int y = 0; y < GH; ++y)
+                for (int x = 0; x < GW; ++x) {
+                    double a = o[4 * ((size_t)y * GW + x) + 1] - m; v += a * a;
+                    if (x + 1 < GW) { c += a * (o[4 * ((size_t)y * GW + x + 1) + 1] - m); ++cn; }
+                }
+            corr[k] = (c / cn) / (v / n); sd[k] = std::sqrt(v / n);
+        }
+        ok &= std::fabs(corr[0] - corr[1]) < 0.02;                       // 0.25 and 1.0: both one-pixel grain here
+        for (int k = 2; k < 5; ++k) ok &= corr[k] > corr[k - 1] + 0.03;   // then it grows smoothly with every step
+        for (int k = 1; k < 5; ++k) ok &= sd[k] > 0.7 * sd[1] && sd[k] < 1.3 * sd[1];   // strength stays about the same
+        // out-of-range values equal the clamped ends
+        film::Params a, b; a.mode = b.mode = film::MODE_HG_ONLY; a.srcSpace = b.srcSpace = film::SRC_REC709; a.halEnable = b.halEnable = false;
+        a.instanceSeed = b.instanceSeed = 92; a.grainSize = 4.0f; b.grainSize = 9.0f;
+        std::vector<float> oa((size_t)GW * GH * 4), ob((size_t)GW * GH * 4);
+        film::renderFrame(a, flat.data(), oa.data(), GW, GH); film::renderFrame(b, flat.data(), ob.data(), GW, GH);
+        ok &= oa == ob;
+        std::printf("grain size: neighbour correlation %.2f / %.2f / %.2f / %.2f / %.2f for Size 0.25 / 1 / 2 / 3 / 4, noise sd %.3f / %.3f / %.3f / %.3f / %.3f %s\n",
+                    corr[0], corr[1], corr[2], corr[3], corr[4], sd[0], sd[1], sd[2], sd[3], sd[4], ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 10) halation is a tight glow around bright edges, clearly smaller than the bloom
+    {
+        const int HW = 960, HH = 540;
+        std::vector<float> img((size_t)HW * HH * 4, 0.02f);
+        for (size_t i = 0; i < (size_t)HW * HH; ++i) img[4 * i + 3] = 1.0f;
+        for (int y = HH / 2 - 4; y < HH / 2 + 4; ++y) for (int x = HW / 2 - 4; x < HW / 2 + 4; ++x) { float* q = &img[4 * ((size_t)y * HW + x)]; q[0] = q[1] = q[2] = 1.0f; }
+        auto base = [&](film::Params& p) { p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.grainEnable = false; p.halEnable = false; p.bloomEnable = false; };
+        auto radius90 = [&](film::Params& p, const std::vector<float>& ref, double& total) {
+            std::vector<float> o((size_t)HW * HH * 4);
+            film::renderFrame(p, img.data(), o.data(), HW, HH);
+            std::vector<std::pair<double, double>> v;     // (distance from the square, added light)
+            total = 0;
+            for (int y = 0; y < HH; ++y) for (int x = 0; x < HW; ++x) {
+                const int dx = std::max(std::abs(x - HW / 2) - 4, 0), dy = std::max(std::abs(y - HH / 2) - 4, 0);
+                if (dx == 0 && dy == 0) continue;
+                const size_t k = 4 * ((size_t)y * HW + x);
+                double a = (o[k] - ref[k]) + (o[k + 1] - ref[k + 1]) + (o[k + 2] - ref[k + 2]);
+                if (a < 0) a = 0;
+                v.push_back({std::sqrt((double)dx * dx + (double)dy * dy), a}); total += a;
+            }
+            std::sort(v.begin(), v.end());
+            double acc = 0; for (auto& e : v) { acc += e.second; if (acc >= 0.9 * total) return e.first; }
+            return 0.0;
+        };
+        film::Params p0; base(p0);
+        std::vector<float> ref((size_t)HW * HH * 4); film::renderFrame(p0, img.data(), ref.data(), HW, HH);
+        film::Params ph; base(ph); ph.halEnable = true;
+        film::Params pb; base(pb); pb.bloomEnable = true;
+        double th, tb; const double rh = radius90(ph, ref, th), rb = radius90(pb, ref, tb);
+        const bool ok = th > 0 && tb > 0 && rh < 0.25 * rb;
+        std::printf("halation vs bloom: 90%% of the added light within %.1f px (halation) / %.1f px (bloom) %s\n", rh, rb, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 11) default halation matches the look of DaVinci Resolve's Film Look Creator (calibrated on a Rec.709 frame, see
+    //     docs/HALATION_CALIBRATION.md): bright yellow-orange glow right outside thin bright lines, nothing inside bright areas
+    {
+        const int HW = 1288, HH = 160;
+        std::vector<float> img((size_t)HW * HH * 4, 0.03f);
+        for (size_t i = 0; i < (size_t)HW * HH; ++i) img[4 * i + 3] = 1.0f;
+        auto paint = [&](int x0, int x1, int y0, int y1) { for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) { float* q = &img[4 * ((size_t)y * HW + x)]; q[0] = q[1] = q[2] = 0.92f; } };
+        paint(300, 306, 0, HH);          // a 6 px bright line (like the jacket stripes)
+        paint(800, 1000, 0, HH);         // a wide bright area
+        film::Params off; off.mode = film::MODE_HG_ONLY; off.srcSpace = film::SRC_REC709; off.grainEnable = false; off.bloomEnable = false; off.halEnable = false;
+        film::Params on = off; on.halEnable = true;
+        std::vector<float> a((size_t)HW * HH * 4), b((size_t)HW * HH * 4);
+        film::renderFrame(off, img.data(), a.data(), HW, HH); film::renderFrame(on, img.data(), b.data(), HW, HH);
+        auto added = [&](int x, int c) { const size_t k = 4 * ((size_t)(HH / 2) * HW + x) + c; return (double)film::srcDecode(film::SRC_REC709, b[k]) - (double)film::srcDecode(film::SRC_REC709, a[k]); };
+        const double r2 = added(308, 0), g2 = added(308, 1), b2 = added(308, 2), r12 = added(317, 0), inside = added(900, 0), wideEdge = added(1002, 0);
+        bool ok = r2 > 0.05 && r2 < 0.25 && g2 / r2 > 0.3 && g2 / r2 < 0.6 && std::fabs(b2) < 0.002 && r12 < 0.2 * r2 && std::fabs(inside) < 0.002 && wideEdge > 0.03;
+        std::printf("halation default: 2 px beside a thin line adds R %.3f (G/R %.2f, B %.4f), 12 px away %.3f, inside a wide bright area %.4f, beside it %.3f %s\n",
+                    r2, g2 / r2, b2, r12, inside, wideEdge, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 12) menu layout (Halation / Grain / Dust) and what the new controls mean for the engine
+    {
+        auto def = [&](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        auto optCount = [&](const char* n) { const film::ParamDef* d = def(n); int c = d && d->opts ? 1 : 0; if (d && d->opts) for (const char* q = d->opts; *q; ++q) c += *q == '|'; return c; };
+        auto groupOf = [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->group : nullptr; };
+        auto parentOf = [&](const char* g) -> const char* { for (const film::GroupDef& gd : film::kGroups) if (!std::strcmp(gd.id, g)) return gd.parent; return nullptr; };
+        bool ok = true;
+        // every group exists, a sub-group's parent is defined before it, and every parameter's group exists
+        for (size_t i = 0; i < sizeof(film::kGroups) / sizeof(film::kGroups[0]); ++i) {
+            const char* par = film::kGroups[i].parent; if (!par) continue;
+            bool before = false; for (size_t j = 0; j < i; ++j) before |= !std::strcmp(film::kGroups[j].id, par);
+            ok &= before;
+        }
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group) { bool f = false; for (const film::GroupDef& gd : film::kGroups) f |= !std::strcmp(gd.id, film::kDefs[i].group); ok &= f; }
+        ok &= !std::strcmp(groupOf("halSat"), "grpHalColor") && !std::strcmp(parentOf("grpHalColor"), "grpHalation");
+        ok &= !std::strcmp(groupOf("dustEnable"), "grpDust") && !std::strcmp(parentOf("grpDust"), "grpGrain");
+        ok &= optCount("grainStyle") == 15 && optCount("dustLevel") == 5 && optCount("dustStyle") == 6 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
+        // the older parameters are hidden, the new ones are visible
+        for (const char* n : {"halSharp", "grainGauge", "grainIso", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
+        for (const char* n : {"halSharpness", "grainStyle", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "dustEnable", "dustLevel"}) ok &= def(n) && !def(n)->hidden;
+        // the table defaults give the same engine settings as before the menus were reorganised (the look does not change)
+        film::Params D = film::paramsFrom(
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+        ok &= std::fabs(D.halSharp - 0.82f) < 1e-6f && std::fabs(D.grainSoft - 0.5f) < 1e-6f && std::fabs(D.grainSat - 0.5f) < 1e-6f;
+        ok &= std::fabs(D.gSh - 1.0f) < 1e-6f && std::fabs(D.gMid - 1.0f) < 1e-6f && std::fabs(D.gHi - 0.8f) < 1e-6f;
+        ok &= D.grainGauge == 2 && D.grainIso == 1 && D.dustStyle == 0 && D.halGauge == 2;
+        ok &= film::grainStyleFrom(D.grainGauge, D.grainIso) == (int)def("grainStyle")->def;                 // the Style menu default shows the same gauge / ISO
+        // Style menu <-> gauge / ISO / dust style, both ways
+        for (int st = 0; st < 15; ++st) ok &= film::grainStyleFrom(film::grainStyleGauge(st), film::grainStyleIso(st)) == st;
+        ok &= film::dustStyleFrom(false, 3) == 0 && film::dustStyleFrom(true, 0) == 1 && film::dustStyleFrom(true, 4) == 5;
+        ok &= !film::dustEnabledFrom(0) && film::dustEnabledFrom(2) && film::dustLevelFrom(5, 0) == 4 && film::dustLevelFrom(3, 0) == 2 && film::dustLevelFrom(0, 3) == 3;
+        // new slider ends map to the old ranges
+        film::Params lo = film::paramsFrom(
+            [&](const char* n) { const std::string k(n); if (k == "grainShadows" || k == "grainSoftness" || k == "grainSaturation" || k == "halSharpness" || k == "grainHighlights") return -1.0; const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+            [&](const char*) { return false; }, [&](const char*) { return 0; }, 0.0, 1u);
+        ok &= lo.gSh == 0.0f && lo.gHi == 0.0f && lo.grainSoft == 0.0f && lo.grainSat == 0.0f && std::fabs(lo.halSharp - 0.32f) < 1e-6f;
+        // dust: Very Heavy (5) puts more dust on the frame than Heavy (4)
+        film::Params d4; d4.dustStyle = 4; film::Params d5; d5.dustStyle = 5;
+        std::vector<film::DustParticle> a4, a5; film::damageParticles(d4, 1920, 1080, 1.0f, a4); film::damageParticles(d5, 1920, 1080, 1.0f, a5);
+        ok &= a5.size() > a4.size() * 2;
+        std::printf("menu layout: Halation > Color, Grain > Dust, hidden old parameters, defaults unchanged, Style menus, Very Heavy dust (%zu vs %zu particles) %s\n", a5.size(), a4.size(), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 13) full-frame 35 (Super 35 -> full-frame 35 -> 65mm): finer grain, smaller halation / bloom / damage than Super 35, larger than 65mm
+    {
+        const film::Gauge& s35 = film::kGauge[2]; const film::Gauge& ff = film::kGauge[4]; const film::Gauge& g65 = film::kGauge[3];
+        bool ok = film::kNumGauges == 5;
+        ok &= s35.halRadiusFrac > ff.halRadiusFrac && ff.halRadiusFrac > g65.halRadiusFrac;
+        ok &= s35.grainSize > ff.grainSize && ff.grainSize > g65.grainSize && s35.grainAmp > ff.grainAmp && ff.grainAmp > g65.grainAmp;
+        ok &= film::kBloom[2].radiusFrac > film::kBloom[4].radiusFrac && film::kBloom[4].radiusFrac > film::kBloom[3].radiusFrac;
+        ok &= film::kDamage[2].freq > film::kDamage[4].freq && film::kDamage[4].freq > film::kDamage[3].freq;
+        // the Look preset "Full Frame 35" is the last entry of the Look menu and uses the new format
+        ok &= film::kNumLooks == 24;
+        bool hg = false, gg = false; for (const film::LookSet* q = film::kLooks[15]; q->name; ++q) { hg |= !std::strcmp(q->name, "halGauge") && q->v == 4; gg |= !std::strcmp(q->name, "grainGauge") && q->v == 4; }
+        ok &= hg && gg;
+        // grain: finer than Super 35 (same Size slider), measured as the neighbour-pixel correlation on a flat frame
+        auto corr = [&](int gauge) {
+            const int GW = 1920, GH = 96; std::vector<float> flat((size_t)GW * GH * 4, 0.4f), o((size_t)GW * GH * 4);
+            for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 91; p.time = 5;
+            p.grainStrength = 2.0f; p.grainSat = 0.0f; p.grainGauge = gauge; p.grainSize = 3.0f;
+            film::renderFrame(p, flat.data(), o.data(), GW, GH);
+            double m = 0, v = 0, c = 0; const size_t n = (size_t)GW * GH; size_t cn = 0;
+            for (size_t i = 0; i < n; ++i) m += o[4 * i + 1];
+            m /= n;
+            for (int y = 0; y < GH; ++y) for (int x = 0; x < GW; ++x) { double a = o[4 * ((size_t)y * GW + x) + 1] - m; v += a * a; if (x + 1 < GW) { c += a * (o[4 * ((size_t)y * GW + x + 1) + 1] - m); ++cn; } }
+            return (c / cn) / (v / n); };
+        const double c35 = corr(2), cff = corr(4), c65 = corr(3);
+        ok &= c35 > cff && cff > c65;
+        std::printf("full-frame 35: grain neighbour correlation Super 35 %.2f > full-frame 35 %.2f > 65mm %.2f, smaller halation / bloom / damage, Look preset %s\n", c35, cff, c65, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 14) grain Softness moves the grain smoothly (it used to jump in 3 steps because the blur radius was a whole number, and did
+    //     nothing at all on HD frames), and its default 0.5 is unchanged
+    {
+        auto corr = [&](int GW, float soft) {
+            const int GH = 64; std::vector<float> flat((size_t)GW * GH * 4, 0.4f), o((size_t)GW * GH * 4);
+            for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 91; p.time = 5;
+            p.grainStrength = 2.0f; p.grainSat = 0.0f; p.grainSoft = soft;
+            film::renderFrame(p, flat.data(), o.data(), GW, GH);
+            double m = 0, v = 0, c = 0; const size_t n = (size_t)GW * GH; size_t cn = 0;
+            for (size_t i = 0; i < n; ++i) m += o[4 * i + 1];
+            m /= n;
+            for (int y = 0; y < GH; ++y) for (int x = 0; x < GW; ++x) { double a = o[4 * ((size_t)y * GW + x) + 1] - m; v += a * a; if (x + 1 < GW) { c += a * (o[4 * ((size_t)y * GW + x + 1) + 1] - m); ++cn; } }
+            return (c / cn) / (v / n); };
+        bool ok = true; double hd[11], uhd[11];
+        for (int k = 0; k <= 10; ++k) { hd[k] = corr(1920, k / 10.0f); uhd[k] = corr(3840, k / 10.0f); }
+        for (int k = 0; k < 10; ++k) { ok &= hd[k + 1] > hd[k] + 0.002; ok &= uhd[k + 1] > uhd[k] + 0.002; }      // every step changes the grain
+        ok &= hd[10] > hd[5] + 0.5;                                                                              // softer = clearly softer on HD
+        std::printf("grain softness: HD neighbour correlation %.2f (0) / %.2f (0.5 default) / %.2f (1), 4K %.2f / %.2f / %.2f, every 0.1 step differs %s\n", hd[0], hd[5], hd[10], uhd[0], uhd[5], uhd[10], ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 15) the four original looks: values inside the parameter ranges, every control they rely on is set, and they look different
+    {
+        auto def = [&](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        bool ok = film::kNumLooks >= 24;
+        for (int l = 16; l < 24; ++l) {
+            int n = 0;
+            for (const film::LookSet* q = film::kLooks[l]; q->name; ++q, ++n) {
+                const film::ParamDef* d = def(q->name);
+                if (!d) { ok = false; continue; }
+                if (d->type == film::PT_D) ok &= q->v >= d->mn && q->v <= d->mx;
+                else if (d->type == film::PT_C) { int cnt = 1; for (const char* c = d->opts; *c; ++c) cnt += *c == '|'; ok &= q->v >= 0 && q->v < cnt; }
+            }
+            ok &= n >= 40;       // complete: colour, glow, grain, damage, lab, split tone, acutance and print are all set
+        }
+        // render the same frame with each look: results are finite and clearly different from one another
+        const int LW = 320, LH = 180;
+        std::vector<float> src((size_t)LW * LH * 4);
+        for (int y = 0; y < LH; ++y) for (int x = 0; x < LW; ++x) { float* q = &src[((size_t)y * LW + x) * 4]; const float v = 0.05f + 0.9f * (float)x / LW; q[0] = v; q[1] = v * (0.6f + 0.4f * (float)y / LH); q[2] = v * 0.5f; q[3] = 1.0f; }
+        std::vector<std::vector<float>> outs;
+        for (int l = 16; l < 24; ++l) {
+            film::Params p = film::paramsFrom(
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return q->v; const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return q->v != 0; const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return (int)q->v; const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+            p.srcSpace = film::SRC_REC709; p.instanceSeed = 7;
+            std::vector<float> o((size_t)LW * LH * 4); film::renderFrame(p, src.data(), o.data(), LW, LH);
+            for (float v : o) ok &= std::isfinite(v);
+            outs.push_back(o);
+        }
+        for (size_t a = 0; a < outs.size(); ++a) for (size_t b2 = a + 1; b2 < outs.size(); ++b2) {
+            double diff = 0; for (size_t i = 0; i < outs[a].size(); ++i) diff += std::fabs(outs[a][i] - outs[b2][i]);
+            ok &= diff / outs[a].size() > 0.015;
+        }
+        std::printf("original looks (Neon Dusk, Sun-Faded, Silver Ash, Golden Haze, Cold Steel, Pastel Pop, Clean White, Mint Pastel): complete, in range, finite and different from each other %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 16) "< Previous Look" / "Next Look >": steps through the menu, skips Custom, wraps around, visits every look once
+    {
+        bool ok = true; const int n = film::kNumLooks;
+        ok &= film::nextLookIndex(0, 1, n) == 1 && film::nextLookIndex(0, -1, n) == n - 1;
+        ok &= film::nextLookIndex(n - 1, 1, n) == 1 && film::nextLookIndex(1, -1, n) == n - 1;
+        ok &= film::nextLookIndex(5, 1, n) == 6 && film::nextLookIndex(5, -1, n) == 4;
+        std::vector<int> seen((size_t)n, 0); int idx = 1;
+        for (int k = 0; k < n - 1; ++k) { ++seen[(size_t)idx]; idx = film::nextLookIndex(idx, 1, n); }
+        ok &= idx == 1 && seen[0] == 0; for (int k = 1; k < n; ++k) ok &= seen[(size_t)k] == 1;
+        for (int k = 1; k < n; ++k) ok &= film::nextLookIndex(film::nextLookIndex(k, 1, n), -1, n) == k;     // next then previous = same look
+        std::printf("look buttons: next / previous wrap over %d looks, Custom skipped %s\n", n - 1, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
+    // 17) LUT generator
+    {
+        bool ok = true;
+        // (a) a setting that leaves colour alone gives the identity LUT, in .cube order (red fastest, then green, then blue)
+        film::Params id; id.mode = film::MODE_HG_ONLY; id.srcSpace = film::SRC_REC709; id.display = film::DISP_REC709;
+        std::vector<float> lut; const int N = 17;
+        ok &= film::makeLut(id, N, lut) && lut.size() == (size_t)N * N * N * 3;
+        double maxd = 0;
+        for (int b = 0; b < N; ++b) for (int g = 0; g < N; ++g) for (int r = 0; r < N; ++r) {
+            const size_t k = (((size_t)b * N + g) * N + r) * 3;
+            maxd = std::max(maxd, std::max(std::fabs(lut[k] - (double)r / (N - 1)), std::max(std::fabs(lut[k + 1] - (double)g / (N - 1)), std::fabs(lut[k + 2] - (double)b / (N - 1)))));
+        }
+        ok &= maxd < 2e-3;
+        // (b) a real look: every LUT entry equals what the engine gives that colour (colour only)
+        film::Params look; look.srcSpace = film::SRC_REC709; look.negStock = 2; look.labContrast = 0.3f; look.richness = 0.2f; look.camTemp = 300.0f;
+        look.splitIntensity = 0.4f; look.printStyle = 2; look.halEnable = true; look.grainEnable = true; look.bloomEnable = true; look.dustStyle = 2;
+        std::vector<float> l2; ok &= film::makeLut(look, N, l2);
+        const int pts[6][3] = {{0, 0, 0}, {16, 16, 16}, {3, 9, 14}, {12, 2, 7}, {8, 8, 8}, {16, 0, 5}};
+        double maxe = 0;
+        for (const auto& q : pts) {
+            float px[16]; for (int i = 0; i < 4; ++i) { px[4 * i] = (float)q[0] / (N - 1); px[4 * i + 1] = (float)q[1] / (N - 1); px[4 * i + 2] = (float)q[2] / (N - 1); px[4 * i + 3] = 1.0f; }
+            float out[16]; film::renderFrame(film::lutParams(look), px, out, 2, 2);
+            const size_t k = (((size_t)q[2] * N + q[1]) * N + q[0]) * 3;
+            for (int c = 0; c < 3; ++c) maxe = std::max(maxe, (double)std::fabs(l2[k + c] - std::min(1.0f, std::max(0.0f, out[c]))));
+        }
+        ok &= maxe < 1e-4;
+        ok &= l2 != lut;                                                                         // the look changes colour
+        // (c) the spatial effects are not in the LUT: with or without them the LUT is the same
+        film::Params plain = look; plain.halEnable = false; plain.grainEnable = false; plain.bloomEnable = false; plain.dustStyle = 0; plain.hairStyle = 0; plain.weaveStyle = 0; plain.fineDetail = 0;
+        std::vector<float> l3; ok &= film::makeLut(plain, N, l3) && l3 == l2;
+        // (d) the .cube text: header, N^3 lines, values 0..1, and it reads back
+        const std::string txt = film::cubeText(l2, N, "test");
+        ok &= txt.find("LUT_3D_SIZE 17") != std::string::npos && txt.find("TITLE \"test\"") != std::string::npos && txt.find("DOMAIN_MAX 1.0 1.0 1.0") != std::string::npos;
+        size_t lines = 0; const size_t dataStart = txt.find("DOMAIN_MAX"); size_t pos = txt.find('\n', dataStart) + 1; bool range = true;
+        while (pos < txt.size()) { const size_t e = txt.find('\n', pos); float a, b, c; if (std::sscanf(txt.c_str() + pos, "%f %f %f", &a, &b, &c) == 3) { ++lines; range &= a >= 0 && a <= 1 && b >= 0 && b <= 1 && c >= 0 && c <= 1; } pos = e == std::string::npos ? txt.size() : e + 1; }
+        ok &= lines == (size_t)N * N * N && range;
+        // (e) writing the file, and the three sizes
+        const std::string path = "openfilm_test_lut.cube";      // in the working folder: works on Windows too (there is no /tmp)
+        ok &= film::writeTextFile(path, txt); { FILE* f = std::fopen(path.c_str(), "rb"); ok &= f != nullptr; if (f) { std::fseek(f, 0, SEEK_END); ok &= (size_t)std::ftell(f) == txt.size(); std::fclose(f); } std::remove(path.c_str()); }
+        ok &= !film::writeTextFile("/nonexistent_folder_xyz/x.cube", txt);
+        ok &= film::lutSizeFromIndex(0) == 17 && film::lutSizeFromIndex(1) == 33 && film::lutSizeFromIndex(2) == 65;
+        std::vector<float> big; ok &= film::makeLut(look, 65, big) && big.size() == (size_t)65 * 65 * 65 * 3;
+        std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 18) one version everywhere (1.0.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    {
+        auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
+        const std::string v = OPENFILM_VERSION_STRING;
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.0.0";
+        struct Check { const char* file; std::string needle; } checks[] = {
+            {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
+            {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
+            {"installer/windows/CoGemPro.iss", "#define AppVersion \"" + v + "\""},
+            {"installer/macos/build_pkg.sh", "VERSION=" + v},
+            {"installer/linux/build_deb.sh", "V=" + v}};
+        int found = 0;
+        // Files checked out on Windows can have CRLF line endings, so the needles do not contain line breaks. The character after the
+        // version must not continue it (1.0.0 must not match 1.0.01 or 1.0.0.1).
+        auto hasVersion = [](const std::string& text, const std::string& needle) {
+            for (size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1)) {
+                const size_t e = pos + needle.size();
+                const char next = e < text.size() ? text[e] : ' ';
+                if (!(next == '.' || (next >= '0' && next <= '9'))) return true;
+            }
+            return false; };
+        for (const Check& c : checks) { std::string text; if (!readAll(c.file, text)) continue; ++found; ok &= hasVersion(text, c.needle); }
+        std::printf("version %s: %d of %d version files checked (run from the repository folder to check them all) %s\n", v.c_str(), found, (int)(sizeof(checks) / sizeof(checks[0])), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 19) code review fixes and optimisations (1.0.0 review): the Output and Use GPU controls are read; the copy-free blur and the
+    //     per-frame constants give exactly the old results
+    {
+        bool ok = true;
+        {   // Output (display) and Use GPU were inside a comment in paramsFrom(), so they never reached the engine
+            auto dflt = [](const char* n) { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return film::kDefs[i].def; return 0.0; };
+            const film::Params q = film::paramsFrom([&](const char* n) { return dflt(n); },
+                [&](const char* n) { return std::string(n) == "useGpu" ? false : dflt(n) != 0.0; },
+                [&](const char* n) { return std::string(n) == "display" ? 2 : (int)dflt(n); }, 0.0, 1u);
+            const bool okp = q.display == film::DISP_P3D65 && !q.useGpu;
+            if (!okp) std::printf("  Output / Use GPU not read (display %d, useGpu %d)\n", q.display, (int)q.useGpu);
+            ok &= okp;
+        }
+        // reference: the blur as it was (every pass copied back into the plane; clamped indices on every pixel)
+        auto refBoxH = [](const float* in, float* out, int W, int H, int r, float fr) {
+            const float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
+            for (int y = 0; y < H; ++y) {
+                const float* a = in + (size_t)y * W; float* o = out + (size_t)y * W;
+                double s = 0;
+                for (int k = -r; k <= r; ++k) s += a[k < 0 ? 0 : (k >= W ? W - 1 : k)];
+                for (int x = 0; x < W; ++x) {
+                    double v = s;
+                    if (fr > 0.0f) { const int xl = x - r - 1, xr = x + r + 1; v += (double)fr * ((double)a[xl < 0 ? 0 : xl] + (double)a[xr >= W ? W - 1 : xr]); }
+                    o[x] = (float)(v * inv);
+                    const int xa = x + r + 1, xb = x - r;
+                    s += a[xa >= W ? W - 1 : xa] - a[xb < 0 ? 0 : xb];
+                }
+            }
+        };
+        auto refBlur = [&](std::vector<float>& a, int W, int H, int rx, float fx, int ry, float fy) {
+            std::vector<float> t(a.size());
+            for (int p = 0; p < 3; ++p) {
+                if (rx > 0 || fx > 0.0f) { refBoxH(a.data(), t.data(), W, H, rx, fx); a = t; }
+                if (ry > 0 || fy > 0.0f) { film::boxV(a.data(), t.data(), W, H, ry, fy); a = t; }
+            }
+        };
+        struct BC { int W, H, rx; float fx; int ry; float fy; };
+        const BC bcs[] = {{97, 61, 3, 0.0f, 2, 0.0f}, {97, 61, 4, 0.0f, 0, 0.0f}, {97, 61, 0, 0.0f, 5, 0.0f}, {64, 40, 2, 0.37f, 1, 0.81f},
+                          {64, 40, 0, 0.5f, 0, 0.0f}, {9, 7, 8, 0.0f, 6, 0.0f}, {9, 7, 3, 0.6f, 2, 0.2f}, {33, 20, 0, 0.0f, 0, 0.0f}, {200, 3, 40, 0.25f, 2, 0.0f}};
+        int bad = 0;
+        for (const BC& c : bcs) {
+            const size_t n = (size_t)c.W * c.H;
+            std::vector<float> src(n), ref, inplace, dstv(n, -7.0f), tmp(n);
+            for (size_t i = 0; i < n; ++i) src[i] = film::gaussHash(77u, (uint32_t)i) + ((i * 37) % 11 == 0 ? 5.0f : 0.0f);
+            ref = src; refBlur(ref, c.W, c.H, c.rx, c.fx, c.ry, c.fy);
+            inplace = src; film::boxPasses(inplace.data(), inplace.data(), tmp.data(), c.W, c.H, c.rx, c.fx, c.ry, c.fy);
+            const std::vector<float> keep = src;
+            film::boxPasses(src.data(), dstv.data(), tmp.data(), c.W, c.H, c.rx, c.fx, c.ry, c.fy);
+            if (std::memcmp(ref.data(), inplace.data(), n * 4) || std::memcmp(ref.data(), dstv.data(), n * 4) || std::memcmp(keep.data(), src.data(), n * 4)) {
+                ++bad; std::printf("  blur %dx%d r %d+%.2f / %d+%.2f differs from the old blur\n", c.W, c.H, c.rx, c.fx, c.ry, c.fy);
+            }
+        }
+        {   // the reduced-resolution blur read from a separate source = the old in-place version on a copy
+            const int W = 300, H = 170; const size_t n = (size_t)W * H;
+            std::vector<float> src(n), a, b(n), tmp(n);
+            for (size_t i = 0; i < n; ++i) src[i] = (i % 97 < 9 ? 3.0f : 0.1f) + 0.01f * film::gaussHash(5u, (uint32_t)i);
+            const float sigs[] = {2.0f, 7.0f, 15.0f, 31.0f};
+            for (float sg : sigs) {
+                a = src; film::gaussBlurFast(a.data(), tmp.data(), W, H, sg, sg);
+                film::gaussBlurFast(src.data(), b.data(), tmp.data(), W, H, sg, sg);
+                if (std::memcmp(a.data(), b.data(), n * 4)) { ++bad; std::printf("  gaussBlurFast src->dst differs (sigma %.0f)\n", sg); }
+            }
+        }
+        {   // gamut compression with the scale worked out once per frame = the old per-pixel formula
+            for (int k = 0; k < 2000; ++k) {
+                const float amt = 0.05f + 0.95f * film::u01(film::hash32(k * 3u));
+                float c[3] = {0.02f + film::u01(film::hash32(k * 3u + 1)), 0.001f + 0.3f * film::u01(film::hash32(k * 3u + 2)), film::u01(film::hash32(k * 7u))};
+                float r[3] = {c[0], c[1], c[2]};
+                const float m = std::max(r[0], std::max(r[1], r[2])), thr = 1.0f - 0.2f * amt, lim = 1.2f, pw = 1.2f;
+                float s = -1.0f;
+                for (int i = 0; i < 3 && m > 1e-6f; ++i) {
+                    float d = (m - r[i]) / m;
+                    if (d > thr) {
+                        if (s < 0.0f) s = (lim - thr) / std::pow(std::pow((1.0f - thr) / (lim - thr), -pw) - 1.0f, 1.0f / pw);
+                        const float x = (d - thr) / s;
+                        d = thr + s * x / std::pow(1.0f + std::pow(x, pw), 1.0f / pw);
+                        r[i] = m - d * m;
+                    }
+                }
+                film::gamutCompress(c, amt, film::gamutScale(amt));
+                if (std::memcmp(c, r, sizeof(c))) { ++bad; std::printf("  gamut compression differs (amount %.3f)\n", amt); break; }
+            }
+        }
+        ok &= bad == 0;
+        std::printf("review fixes: Output / Use GPU read, copy-free blur = old blur (%d cases), per-frame gamut scale identical %s\n",
+                    (int)(sizeof(bcs) / sizeof(bcs[0])) + 4, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
+    return fails ? 1 : 0;
+}

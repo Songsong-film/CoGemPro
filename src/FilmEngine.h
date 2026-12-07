@@ -1,0 +1,791 @@
+// CoGem Pro - frame renderer (host independent, CPU, float)
+// Modes: Full / Negative Only / Print Only / Halation & Grain Only
+#pragma once
+#include <vector>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <algorithm>
+#include <memory>
+#include <new>
+#include <utility>
+#include "Params.h"
+#include "Color.h"
+#include "Blur.h"
+#include "Parallel.h"
+
+namespace film {
+
+// ------------------------------------------------------------------ small helpers
+inline float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+inline float smooth01(float a, float b, float x) {
+    float t = clampf((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+inline float luma3(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+inline float stopsOf(float lin) { return fastLog2(lin > 1e-6f ? lin : 1e-6f) + 2.47393119f; }
+inline float fromStops(float x) { return 0.18f * fastExp2(x); }
+
+// ------------------------------------------------------------------ random
+inline uint32_t hash32(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+    return x;
+}
+inline float u01(uint32_t h) { return (float)(h >> 8) * (1.0f / 16777216.0f); }
+inline float gaussHash(uint32_t seed, uint32_t idx) {
+    // sum of four 16-bit uniforms from two hashes (approximately gaussian, unit variance)
+    const uint32_t h1 = hash32(seed ^ hash32(idx * 2654435761u + 0x9e3779b9u));
+    const uint32_t h2 = hash32(h1 + 0x9e3779b9u);
+    const float s = (float)(h1 & 0xFFFFu) + (float)(h1 >> 16) + (float)(h2 & 0xFFFFu) + (float)(h2 >> 16);
+    return (s * (1.0f / 65536.0f) - 2.0f) * 1.7320508f;
+}
+inline float hash1f(double n) { double s = std::sin(n) * 43758.5453; return (float)(s - std::floor(s)); }
+inline float vnoise(double t, double seed) {
+    double i = std::floor(t), f = t - i;
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash1f(i * 1.7 + seed), b = hash1f((i + 1.0) * 1.7 + seed);
+    return (a + (b - a) * (float)f) * 2.0f - 1.0f;
+}
+
+// ------------------------------------------------------------------ presets (original, not measured stocks)
+struct Stock {
+    const char* name;
+    float cast[3];     // stops of highlight cast (shadows get the opposite)
+    float slope[3];    // per-channel contrast in log domain
+    float sat, fog, crosstalk, bleach;
+    bool mono;
+    float mix[9];      // 3x3 colour matrix in linear light (rows sum to 1): hue / saturation character
+    float monoW[3];    // channel weights for black & white stocks
+    float grainMul, halMul;   // how grainy / how much halation this stock is relative to the Grain / Halation settings
+};
+static const Stock kStocks[] = {
+    {"Neutral", {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 1.0f, 0.0f, 0.06f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Warm", {0.18f, 0.04f, -0.2f}, {1.0f, 1.0f, 1.0f}, 1.08f, 0.0f, 0.08f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Vivid", {0.0f, 0.0f, 0.0f}, {1.04f, 1.0f, 1.06f}, 1.25f, 0.0f, 0.03f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Vintage", {0.12f, 0.1f, -0.15f}, {0.95f, 0.95f, 0.95f}, 0.8f, 0.03f, 0.18f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Cross-Process", {0.25f, 0.12f, -0.35f}, {1.15f, 1.05f, 0.9f}, 1.35f, 0.0f, 0.0f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Bleach Bypass", {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 0.6f, 0.0f, 0.05f, 1.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"B&W", {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Kodak Portra 160", {0.06f, 0.02f, -0.08f}, {0.95f, 0.95f, 0.95f}, 0.92f, 0.0f, 0.1f, 0.0f, false, {1.02f, 0.0f, -0.02f, 0.0f, 1.0f, 0.0f, -0.02f, 0.0f, 1.02f}, {0.2126f, 0.7152f, 0.0722f}, 0.6f, 0.7f},
+    {"Kodak Portra 400", {0.08f, 0.03f, -0.1f}, {0.96f, 0.96f, 0.96f}, 0.95f, 0.0f, 0.1f, 0.0f, false, {1.025f, 0.0f, -0.025f, 0.0f, 1.0f, 0.0f, -0.025f, 0.0f, 1.025f}, {0.2126f, 0.7152f, 0.0722f}, 0.85f, 0.85f},
+    {"Kodak Portra 800", {0.1f, 0.04f, -0.1f}, {0.98f, 0.98f, 0.98f}, 0.98f, 0.0f, 0.1f, 0.0f, false, {1.025f, 0.0f, -0.025f, 0.0f, 1.0f, 0.0f, -0.025f, 0.0f, 1.025f}, {0.2126f, 0.7152f, 0.0722f}, 1.25f, 1.0f},
+    {"Kodak Ektar 100", {0.05f, 0.0f, -0.04f}, {1.05f, 1.02f, 1.06f}, 1.3f, 0.0f, 0.03f, 0.0f, false, {1.06f, -0.03f, -0.03f, -0.03f, 1.06f, -0.03f, -0.03f, -0.03f, 1.06f}, {0.2126f, 0.7152f, 0.0722f}, 0.5f, 0.7f},
+    {"Kodak Gold 200", {0.14f, 0.08f, -0.2f}, {1.0f, 1.0f, 1.0f}, 1.12f, 0.005f, 0.08f, 0.0f, false, {1.03f, 0.0f, -0.03f, 0.0f, 1.0f, 0.0f, -0.03f, 0.0f, 1.03f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Kodak Ultramax 400", {0.1f, 0.05f, -0.14f}, {1.02f, 1.02f, 1.02f}, 1.18f, 0.0f, 0.06f, 0.0f, false, {1.02f, 0.0f, -0.02f, 0.0f, 1.0f, 0.0f, -0.02f, 0.0f, 1.02f}, {0.2126f, 0.7152f, 0.0722f}, 1.1f, 1.0f},
+    {"Kodak ColorPlus 200", {0.12f, 0.1f, -0.16f}, {1.0f, 1.0f, 1.0f}, 1.0f, 0.01f, 0.12f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.2f, 1.0f},
+    {"Kodak Vision3 50D", {0.0f, 0.0f, 0.0f}, {0.97f, 0.97f, 0.97f}, 1.0f, 0.0f, 0.06f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.4f, 0.6f},
+    {"Kodak Vision3 250D", {0.02f, 0.0f, -0.03f}, {0.97f, 0.97f, 0.97f}, 1.02f, 0.0f, 0.07f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.65f, 0.8f},
+    {"Kodak Vision3 500T", {0.0f, 0.0f, -0.02f}, {0.96f, 0.96f, 0.96f}, 1.0f, 0.0f, 0.08f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Kodak Ektachrome E100", {-0.02f, 0.0f, 0.04f}, {1.1f, 1.08f, 1.12f}, 1.18f, 0.0f, 0.0f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.5f, 0.6f},
+    {"Cinestill 800T", {-0.04f, 0.0f, 0.05f}, {0.97f, 0.97f, 0.97f}, 1.05f, 0.0f, 0.08f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.1f, 2.2f},
+    {"Kodak Tri-X 400", {0.0f, 0.0f, 0.0f}, {1.15f, 1.15f, 1.15f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 1.5f, 1.0f},
+    {"Fuji Velvia 50", {-0.02f, 0.02f, 0.04f}, {1.12f, 1.1f, 1.14f}, 1.45f, 0.0f, 0.0f, 0.0f, false, {1.07f, -0.035f, -0.035f, -0.035f, 1.07f, -0.035f, -0.035f, -0.035f, 1.07f}, {0.2126f, 0.7152f, 0.0722f}, 0.45f, 0.5f},
+    {"Fuji Provia 100F", {0.0f, 0.0f, 0.02f}, {1.04f, 1.03f, 1.05f}, 1.12f, 0.0f, 0.02f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.45f, 0.6f},
+    {"Fuji Astia 100F", {0.04f, 0.0f, -0.02f}, {0.98f, 0.98f, 0.98f}, 1.0f, 0.0f, 0.06f, 0.0f, false, {1.01f, 0.0f, -0.01f, 0.0f, 1.0f, 0.0f, -0.01f, 0.0f, 1.01f}, {0.2126f, 0.7152f, 0.0722f}, 0.5f, 0.6f},
+    {"Fuji Superia 400", {-0.02f, 0.08f, -0.02f}, {1.0f, 1.0f, 1.0f}, 1.1f, 0.0f, 0.08f, 0.0f, false, {0.98f, 0.02f, 0.0f, 0.0f, 1.02f, -0.02f, 0.0f, 0.02f, 0.98f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Fuji Pro 400H", {-0.03f, 0.05f, 0.04f}, {0.93f, 0.93f, 0.93f}, 0.92f, 0.01f, 0.1f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.8f, 0.8f},
+    {"Fuji C200", {-0.02f, 0.06f, 0.0f}, {1.0f, 1.0f, 1.0f}, 1.05f, 0.0f, 0.08f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Fuji Eterna 500T", {0.0f, 0.0f, 0.02f}, {0.94f, 0.94f, 0.94f}, 0.85f, 0.0f, 0.1f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 0.9f},
+    {"Fuji Eterna Vivid", {0.0f, 0.0f, 0.0f}, {1.02f, 1.02f, 1.02f}, 1.2f, 0.0f, 0.05f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Fuji Acros 100", {0.0f, 0.0f, 0.0f}, {1.05f, 1.05f, 1.05f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.25f, 0.6f, 0.15f}, 0.35f, 0.8f},
+    {"Agfa Vista 200", {0.1f, -0.03f, -0.1f}, {1.02f, 1.0f, 1.02f}, 1.2f, 0.004f, 0.07f, 0.0f, false, {1.06f, -0.03f, -0.03f, -0.02f, 1.0f, 0.02f, -0.01f, 0.0f, 1.01f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
+    {"Agfa Vista 400", {0.1f, -0.03f, -0.12f}, {1.03f, 1.0f, 1.03f}, 1.18f, 0.004f, 0.08f, 0.0f, false, {1.06f, -0.03f, -0.03f, -0.02f, 1.0f, 0.02f, -0.01f, 0.0f, 1.01f}, {0.2126f, 0.7152f, 0.0722f}, 1.25f, 1.0f},
+    {"Agfa Optima 200", {0.04f, 0.02f, -0.05f}, {0.98f, 0.98f, 0.98f}, 1.0f, 0.0f, 0.07f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.9f, 0.9f},
+    {"Agfa Precisa CT100", {-0.02f, 0.0f, 0.04f}, {1.1f, 1.08f, 1.12f}, 1.15f, 0.0f, 0.0f, 0.0f, false, {1.04f, -0.02f, -0.02f, -0.02f, 1.04f, -0.02f, -0.02f, -0.02f, 1.04f}, {0.2126f, 0.7152f, 0.0722f}, 0.55f, 0.6f},
+    {"Agfa APX 100", {0.0f, 0.0f, 0.0f}, {1.08f, 1.08f, 1.08f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 0.55f, 0.8f},
+    {"Agfa APX 400", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 1.0f, 0.9f},
+    {"Ilford HP5 Plus 400", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.27f, 0.58f, 0.15f}, 1.1f, 0.9f},
+    {"Ilford FP4 Plus 125", {0.0f, 0.0f, 0.0f}, {1.05f, 1.05f, 1.05f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.27f, 0.58f, 0.15f}, 0.55f, 0.8f},
+    {"Ilford Pan F Plus 50", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.28f, 0.57f, 0.15f}, 0.3f, 0.7f},
+    {"Ilford Delta 100", {0.0f, 0.0f, 0.0f}, {1.06f, 1.06f, 1.06f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 0.4f, 0.8f},
+    {"Ilford Delta 3200", {0.0f, 0.0f, 0.0f}, {1.12f, 1.12f, 1.12f}, 0.0f, 0.01f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 2.2f, 1.0f},
+    {"Kodak T-Max 100", {0.0f, 0.0f, 0.0f}, {1.03f, 1.03f, 1.03f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 0.35f, 0.7f},
+    {"Kodak T-Max 400", {0.0f, 0.0f, 0.0f}, {1.05f, 1.05f, 1.05f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 0.75f, 0.85f},
+    {"Kodak Plus-X 125", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 0.6f, 0.9f},
+    {"Kodak Double-X 5222", {0.0f, 0.0f, 0.0f}, {1.15f, 1.15f, 1.15f}, 0.0f, 0.005f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 1.2f, 0.9f},
+    {"Fuji Neopan 400", {0.0f, 0.0f, 0.0f}, {1.08f, 1.08f, 1.08f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.27f, 0.58f, 0.15f}, 0.95f, 0.8f},
+};
+static const int kNumStocks = (int)(sizeof(kStocks) / sizeof(kStocks[0]));
+inline float effectiveGrainSat(const Params& P) {
+    if (P.mode == MODE_HG_ONLY) return P.grainSat;
+    const int i = P.negStock < 0 ? 0 : (P.negStock >= kNumStocks ? kNumStocks - 1 : P.negStock);
+    return kStocks[i].mono ? 0.0f : P.grainSat;
+}
+
+// film formats (the Style menus): 8mm, 16mm, Super 35, 65mm and full-frame 35 (36 x 24 mm, wider than Super 35: finer grain and a
+// smaller halation / bloom relative to the picture). New formats are only ever appended, so saved projects keep their meaning.
+static const int kNumGauges = 5;
+struct Gauge { float halRadiusFrac, halStrength, grainAmp, grainSize; };
+// Halation defaults (Strength 1, Radius 1, Sharpness 0.82, 35mm) are fitted to the halation of DaVinci Resolve's Film Look Creator
+// on two Rec.709 test frames (see docs/HALATION_CALIBRATION.md): a yellow-orange glow that sits only OUTSIDE bright areas, as a
+// band that starts a pixel or two outside the edge, strongest 2-4 px out (at 1288 px width) and gone after about 15 px.
+static const float kHalK = 1.0f;                                  // overall glow strength at Strength = 1 (the strength is in kHalLayerW)
+// Weights of the four glow layers (blur sigma = 0.5, 1, 2 and 3.5 x the halation radius), per colour channel R, G, B. Every layer only
+// adds (or, with a negative weight, takes away) light OUTSIDE bright areas. The small layer is negative: it keeps the glow off
+// the very edge, so the glow starts a little outside the edge as a band, and its colour fades from yellow-orange to red outwards.
+static const int kHalLayers = 4;
+static const float kHalLayerMult[kHalLayers] = {0.5f, 1.0f, 2.0f, 3.5f};
+static float kHalLayerW[kHalLayers][3] = {{-1.22f, -1.11f, -0.10f}, {1.06f, 1.40f, 0.49f}, {1.08f, 0.28f, -0.40f}, {0.22f, -0.13f, -0.17f}};
+// add d to v; a negative d never takes the value below zero
+inline float halAdd(float v, float d) { return d < 0.0f ? std::min(v, std::max(v + d, 0.0f)) : v + d; }
+// halRadiusFrac: halation radius as a fraction of the image width
+static const Gauge kGauge[kNumGauges] = {   // 8mm, 16mm, Super 35, 65mm, full-frame 35
+    {0.0054f, 1.60f, 0.34f, 2.4f},
+    {0.0032f, 1.25f, 0.22f, 1.6f},
+    {0.0018f, 1.00f, 0.12f, 1.1f},
+    {0.0010f, 0.80f, 0.06f, 0.8f},
+    {0.0013f, 0.90f, 0.085f, 0.94f},   // full-frame 35: between Super 35 and 65mm (36 mm wide: about 1.45 x Super 35)
+};
+
+// film damage: bigger and more frequent on small formats
+struct DamageGauge { float freq, size; };
+static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0f, 1.0f}, {0.5f, 0.7f}, {0.7f, 0.85f}};
+
+// ------------------------------------------------------------------ film damage particle list (shared by CPU and GPU paths)
+// Dust, hair and scratches are all drawn as soft discs (hair and scratches are chains of discs), so the GPU needs no extra kernels.
+struct DustParticle { int x0, y0, r; float rad; bool bright; };
+
+inline void damageParticles(const Params& P, int W, int H, float scale, std::vector<DustParticle>& out) {
+    static const float dens[6] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f};   // off, very light, light, normal, heavy, very heavy
+    const DamageGauge& dg = kDamage[P.damageGauge < 0 ? 0 : (P.damageGauge > kNumGauges - 1 ? kNumGauges - 1 : P.damageGauge)];
+    const size_t N = (size_t)W * H;
+    const int64_t frameI = (int64_t)std::floor(P.time);
+    const uint32_t base = P.grainAutoTime ? P.instanceSeed : (uint32_t)(P.grainTimeOffset * 7919.0f);
+    auto add = [&](float x, float y, float rad, bool bright) {
+        DustParticle dp;
+        dp.bright = bright; dp.x0 = (int)x; dp.y0 = (int)y; dp.r = (int)std::ceil(rad) + 1; dp.rad = rad;
+        out.push_back(dp);
+    };
+
+    if (P.dustStyle > 0) {                                           // ---- dust
+        const double expected = dens[P.dustStyle > 5 ? 5 : P.dustStyle] * dg.freq * (double)N / 2.0e6;
+        uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0xD057u);
+        int count = (int)std::floor(expected);
+        h = hash32(h + 1); if (u01(h) < (float)(expected - std::floor(expected))) ++count;
+        for (int n = 0; n < count; ++n) {
+            h = hash32(h + 0x9e3779b9u); float ux = u01(h);
+            h = hash32(h + 0x9e3779b9u); float uy = u01(h);
+            h = hash32(h + 0x9e3779b9u); float us = u01(h);
+            h = hash32(h + 0x9e3779b9u); float ub = u01(h);
+            float rad = 0.8f;
+            if (us > 0.70f && P.dustStyle >= 3) rad = 2.2f;
+            else if (us > 0.70f && P.dustStyle == 2) rad = 1.6f;
+            if (us > 0.93f && P.dustStyle >= 4) rad = 5.0f;
+            else if (us > 0.93f && P.dustStyle == 3) rad = 3.0f;
+            add(ux * W, uy * H, rad * scale * dg.size, ub < 0.75f);
+        }
+    }
+    if (P.hairStyle > 0) {                                           // ---- hair: dark curved strands
+        static const float hd[4] = {0, 0.4f, 1.0f, 2.5f};
+        const double expected = hd[P.hairStyle > 3 ? 3 : P.hairStyle] * dg.freq * (double)N / 2.0e6;
+        uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0x4A12u);
+        int count = (int)std::floor(expected);
+        h = hash32(h + 1); if (u01(h) < (float)(expected - std::floor(expected))) ++count;
+        for (int n = 0; n < count; ++n) {
+            h = hash32(h + 0x9e3779b9u); const float sx = u01(h) * W;
+            h = hash32(h + 0x9e3779b9u); const float sy = u01(h) * H;
+            h = hash32(h + 0x9e3779b9u); const float ang = u01(h) * 6.2831853f;
+            h = hash32(h + 0x9e3779b9u); const float len = (25.0f + 70.0f * u01(h)) * scale * dg.size;
+            h = hash32(h + 0x9e3779b9u); const float bend = (u01(h) - 0.5f) * 1.2f;
+            h = hash32(h + 0x9e3779b9u); const bool bright = u01(h) < 0.15f;
+            const float ex = sx + std::cos(ang) * len, ey = sy + std::sin(ang) * len;
+            const float cx = (sx + ex) * 0.5f - std::sin(ang) * len * bend, cy = (sy + ey) * 0.5f + std::cos(ang) * len * bend;
+            const int steps = (int)(len / (0.7f * scale)) + 1;
+            for (int s = 0; s <= steps; ++s) {                       // quadratic Bezier
+                const float t = (float)s / (float)steps, u = 1.0f - t;
+                add(u * u * sx + 2 * u * t * cx + t * t * ex, u * u * sy + 2 * u * t * cy + t * t * ey, 0.65f * scale * dg.size, bright);
+            }
+        }
+    }
+    if (P.scratchStyle > 0) {                                        // ---- scratches: long, nearly vertical lines
+        static const float sd[4] = {0, 0.4f, 1.2f, 3.0f};
+        const double expected = sd[P.scratchStyle > 3 ? 3 : P.scratchStyle] * dg.freq * (double)N / 2.0e6;
+        uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0x5CA7u);
+        int count = (int)std::floor(expected);
+        h = hash32(h + 1); if (u01(h) < (float)(expected - std::floor(expected))) ++count;
+        for (int n = 0; n < count; ++n) {
+            h = hash32(h + 0x9e3779b9u); const float x = u01(h) * W;
+            h = hash32(h + 0x9e3779b9u); const float frac = 0.3f + 0.7f * u01(h);
+            h = hash32(h + 0x9e3779b9u); const float y0 = u01(h) * (1.0f - frac) * H;
+            h = hash32(h + 0x9e3779b9u); const float tilt = (u01(h) - 0.5f) * 1.0f * scale;
+            h = hash32(h + 0x9e3779b9u); const bool bright = u01(h) < 0.7f;
+            const int len = (int)(frac * H);
+            for (int s = 0; s < len; ++s) add(x + tilt * (float)s / (float)len, y0 + (float)s, 0.55f * scale * dg.size, bright);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ format / profile helpers (CPU and GPU share them)
+// Film Breath: frame-to-frame density / colour changes of the emulsion; smaller formats breathe more
+inline void breathStops(const Params& P, float st[3]) {
+    st[0] = st[1] = st[2] = 0.0f;
+    if (P.breathStyle <= 0 || P.breathStrength <= 0.0f) return;
+    static const float amp[5] = {0.0f, 0.10f, 0.06f, 0.035f, 0.02f};       // off, 8mm, 16mm, 35mm, 65mm (stops)
+    const float a = amp[P.breathStyle > 4 ? 4 : P.breathStyle] * P.breathStrength;
+    const float common = a * (0.6f * std::sin(6.2831853f * (float)(P.time * 0.17)) + 0.4f * vnoise(P.time * 1.3, 11.0));
+    st[0] = common + 0.5f * a * vnoise(P.time * 0.9, 21.0);
+    st[1] = common + 0.5f * a * vnoise(P.time * 0.9, 22.0);
+    st[2] = common + 0.5f * a * vnoise(P.time * 0.9, 23.0);
+}
+
+// halation without the anti-halation layer (CineStill style "No Remjet"): much stronger and wider
+inline void halationMods(const Params& P, float& radMul, float& strMul) {
+    radMul = P.halRemjet ? 1.7f : 1.0f;
+    strMul = P.halRemjet ? 3.0f : 1.0f;
+}
+
+inline float weaveRotMul(int style) { static const float v[5] = {0.0f, 1.0f, 2.0f, 3.0f, 0.3f}; return v[style < 0 ? 0 : (style > 4 ? 4 : style)]; }
+
+// grain ISO profiles (50 / 250 / 500): amplitude and clump size
+inline float grainIsoAmp(const Params& P) { static const float v[3] = {0.60f, 1.0f, 1.45f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)]; }
+inline float grainIsoSize(const Params& P) { static const float v[3] = {0.85f, 1.0f, 1.2f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)]; }
+// manual grain size multiplier (the Size slider): scales the clump size on top of Gauge / ISO / Softness; the noise stays unit variance
+inline float grainSizeMul(const Params& P) { return P.grainSize < 0.25f ? 0.25f : (P.grainSize > 4.0f ? 4.0f : P.grainSize); }
+// Softness (0..1, default 0.5) scales the grain size by 0.5 .. 1.5 on top of Size; 0.5 is exactly the old default.
+inline float grainSoftMul(const Params& P) { return 0.5f + (P.grainSoft < 0.0f ? 0.0f : (P.grainSoft > 1.0f ? 1.0f : P.grainSoft)); }
+// Edge boost (clearer grain particles): Size > 1 ramps it in over Size 1 -> 1.5; Softness below its default adds more of it, so a
+// harder grain also works where the grain is already one pixel (the blur cannot get any smaller there). 0 at the defaults.
+inline float grainShape(const Params& P) {
+    const float t = (grainSizeMul(P) - 1.0f) * 2.0f, size = t <= 0.0f ? 0.0f : (t >= 1.0f ? 1.0f : t);
+    const float u = (0.5f - P.grainSoft) * 2.0f, hard = u <= 0.0f ? 0.0f : (u >= 1.0f ? 1.0f : u);
+    const float s = size + hard;
+    return s > 1.5f ? 1.5f : s;
+}
+inline float grainEdgeRadius(float rr) { const float r = 2.0f * rr; return r < 1.0f ? 1.0f : (r > 256.0f ? 256.0f : r); }   // radius of the blur that is subtracted
+// Box radius (real number, so the Size and Softness sliders are smooth) for the grain blur. sigBase is the blur sigma at the default
+// Softness (0.5), m = Size x Softness factor. m = 1 gives exactly the old whole-number radius; other values move the radius continuously
+// from there (never below 0 = one-pixel grain).
+inline float grainRadiusReal(float sigBase, float m) {
+    auto rr = [](float s) { return (std::sqrt(4.0f * s * s + 1.0f) - 1.0f) * 0.5f; };
+    const float r = (float)boxRadius(sigBase) + (rr(sigBase * m) - rr(sigBase));
+    return r > 0.0f ? r : 0.0f;
+}
+
+// black & white stocks have monochrome grain (no colour noise); Halation & Grain Only has no stock
+inline float effectiveGrainSat(const Params& P);   // defined after the stock table
+
+// bloom (optical diffuse glow): per-format radius / strength
+struct BloomGauge { float radiusFrac, strength; };
+static const BloomGauge kBloom[kNumGauges] = {{0.020f, 1.5f}, {0.014f, 1.2f}, {0.010f, 1.0f}, {0.007f, 0.8f}, {0.0084f, 0.9f}};   // 8mm, 16mm, Super 35, 65mm, full-frame 35
+static const float kBloomLo = -0.5f, kBloomHi = 2.5f;                  // highlight knee (stops relative to 18 % grey)
+
+// ------------------------------------------------------------------ plane utilities
+// Allocator that leaves new floats uninitialised: every plane is completely written by its first stage (decode, a blur, the
+// noise), so zero-filling it first (std::vector's default) was a wasted pass over the whole frame for each plane.
+template <class T> struct NoInitAlloc : std::allocator<T> {
+    template <class U> struct rebind { typedef NoInitAlloc<U> other; };
+    NoInitAlloc() noexcept {}
+    template <class U> NoInitAlloc(const NoInitAlloc<U>&) noexcept {}
+    template <class U> void construct(U* p) { ::new ((void*)p) U; }
+    template <class U, class... A> void construct(U* p, A&&... a) { ::new ((void*)p) U(std::forward<A>(a)...); }
+};
+typedef std::vector<float, NoInitAlloc<float> > Plane;
+
+// white noise -> blurred -> normalised to unit RMS
+inline void makeNoise(Plane& out, Plane& tmp, int W, int H, uint32_t seedStatic, uint32_t seedFrame,
+                      float rough, float sx, float sy) {
+    const size_t N = (size_t)W * H;
+    const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
+    parallelFor(N, [&](size_t i0, size_t i1) {
+        if (a == 0.0f) { for (size_t i = i0; i < i1; ++i) out[i] = b * gaussHash(seedFrame, (uint32_t)i); }
+        else for (size_t i = i0; i < i1; ++i) out[i] = a * gaussHash(seedStatic, (uint32_t)i) + b * gaussHash(seedFrame, (uint32_t)i);
+    });
+    gaussBlur(out.data(), tmp.data(), W, H, sx, sy);
+    const float g = noiseGain(sx, sy, W, H);
+    parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) out[i] *= g; });
+}
+
+// same noise, but blurred with real-valued box radii (grain with the Size slider)
+inline void makeNoiseRad(Plane& out, Plane& tmp, int W, int H, uint32_t seedStatic, uint32_t seedFrame,
+                         float rough, float rrx, float rry, float shape = 0.0f) {
+    const size_t N = (size_t)W * H;
+    const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
+    parallelFor(N, [&](size_t i0, size_t i1) {
+        if (a == 0.0f) { for (size_t i = i0; i < i1; ++i) out[i] = b * gaussHash(seedFrame, (uint32_t)i); }
+        else for (size_t i = i0; i < i1; ++i) out[i] = a * gaussHash(seedStatic, (uint32_t)i) + b * gaussHash(seedFrame, (uint32_t)i);
+    });
+    int rx, ry; float fx, fy;
+    splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
+    gaussBlurF(out.data(), tmp.data(), W, H, rx, fx, ry, fy);
+    const float g = noiseGainF(rx, fx, ry, fy);
+    parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) out[i] *= g; });
+    if (shape > 0.0f) {      // edge boost: out = (out * (1 + shape) - shape * blur2(out)) * gain
+        int sx, sy; float gx, gy;
+        splitRadius(grainEdgeRadius(rrx), W, sx, gx); splitRadius(grainEdgeRadius(rry), H, sy, gy);
+        Plane bl(N);
+        boxPasses(out.data(), bl.data(), tmp.data(), W, H, sx, gx, sy, gy);
+        const float g2 = edgeBoostGain(rx, fx, ry, fy, sx, gx, sy, gy, shape);
+        const float one = 1.0f + shape, mw = -shape;
+        parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) { float v = out[i] * one; v += bl[i] * mw; out[i] = v * g2; } });
+    }
+}
+
+// grain strength by tone: shadows / mid-tones / highlights (piecewise linear over the display-referred tone proxy)
+inline float toneGain3(float v, float sh, float mid, float hi) {
+    v = clampf(v, 0.0f, 1.0f);
+    return v < 0.5f ? lerpf(sh, mid, v / 0.5f) : lerpf(mid, hi, (v - 0.5f) / 0.5f);
+}
+
+// display-referred tone proxy in [0,1] used for tone-dependent grain
+inline float toneProxy(float lin) {
+    float x = stopsOf(lin);
+    return 1.0f / (1.0f + fastExp(-(0.6f * x - 0.2f)));
+}
+
+// curve scale of the gamut compression: depends only on the amount, so it is worked out once per frame (gamutScale)
+inline float gamutScale(float amount) {
+    const float thr = 1.0f - 0.2f * amount, lim = 1.2f, pw = 1.2f;
+    return (lim - thr) / std::pow(std::pow((1.0f - thr) / (lim - thr), -pw) - 1.0f, 1.0f / pw);
+}
+inline void gamutCompress(float* c, float amount, float s) {
+    if (amount <= 0.0f) return;
+    float m = std::max(c[0], std::max(c[1], c[2]));
+    if (m <= 1e-6f) return;
+    const float thr = 1.0f - 0.2f * amount, pw = 1.2f;
+    for (int i = 0; i < 3; ++i) {
+        float d = (m - c[i]) / m;
+        if (d > thr) {
+            float x = (d - thr) / s;
+            d = thr + s * x / std::pow(1.0f + std::pow(x, pw), 1.0f / pw);
+            c[i] = m - d * m;
+        }
+    }
+}
+inline void gamutCompress(float* c, float amount) { if (amount > 0.0f) gamutCompress(c, amount, gamutScale(amount)); }
+
+// ------------------------------------------------------------------ lab
+// per-frame part of the lab: printer lights and the split-tone direction (worked out once, not for every pixel)
+struct LabCfg { float lights[3], dv[3]; };
+inline LabCfg makeLab(const Params& P) {
+    LabCfg L;
+    for (int i = 0; i < 3; ++i) L.lights[i] = (P.printerInvert ? 1.0f : -1.0f) * P.pLight[i] / 7.0f;
+    const float hueR = P.splitHue * 0.0174533f;
+    const float d0 = 0.5f + 0.5f * std::cos(hueR), d1 = 0.5f + 0.5f * std::cos(hueR - 2.0944f), d2 = 0.5f + 0.5f * std::cos(hueR + 2.0944f);
+    const float dm = (d0 + d1 + d2) / 3.0f;
+    L.dv[0] = d0 - dm; L.dv[1] = d1 - dm; L.dv[2] = d2 - dm;
+    return L;
+}
+inline void labColor(const Params& P, const LabCfg& LC, float* c) {
+    // 1) printer lights, push/pull, contrast, split tone in log domain
+    const float* lights = LC.lights;
+    const float* dv = LC.dv;
+    const float Lx = stopsOf(luma3(c));
+    for (int i = 0; i < 3; ++i) {
+        float x = stopsOf(c[i]) + lights[i];
+        x += P.pushPull * 0.45f * (1.0f - smooth01(-5.0f, 1.0f, x));
+        x *= (x > 0 ? 1.0f + P.labContrast * 0.30f : 1.0f + P.labContrast * 0.10f);
+        if (P.splitIntensity > 0.0f) {
+            float t = Lx - P.splitPivot;
+            float at = std::fabs(t);
+            float tt = at <= P.splitDead ? 0.0f : clampf((at - P.splitDead) / 4.0f, 0.0f, 1.0f);
+            float sh = t < 0 ? tt : 0.0f, hi = t > 0 ? tt : 0.0f;
+            x += P.splitIntensity * (sh * P.splitSh - hi * P.splitHi) * dv[i] * 0.9f;
+        }
+        c[i] = fromStops(x);
+    }
+
+    // 2) richness / vibrance / colour density (linear domain, chroma-aware)
+    float mx = std::max(c[0], std::max(c[1], c[2])), mn = std::min(c[0], std::min(c[1], c[2]));
+    float chroma = mx > 1e-6f ? clampf((mx - mn) / mx, 0.0f, 1.0f) : 0.0f;
+    float L = luma3(c);
+    float satGain = 1.0f + P.richness * 0.7f * (1.0f - chroma) * (1.0f - chroma);
+    float skin = 0.0f;
+    if (c[0] > c[1] && c[1] > c[2] && (c[0] - c[2]) > 1e-6f) {
+        float r = (c[1] - c[2]) / (c[0] - c[2]);
+        skin = smooth01(0.15f, 0.35f, r) * (1.0f - smooth01(0.55f, 0.75f, r));
+    }
+    if (P.vibrance >= 0.0f) satGain += P.vibrance * 0.9f * (1.0f - chroma) * (1.0f - 0.6f * skin);
+    else satGain += P.vibrance; // negative: desaturate toward luma (mono-like)
+    if (satGain < 0.0f) satGain = 0.0f;
+    float dens = fastExp2(P.colorDensity * chroma * 0.6f);
+    for (int i = 0; i < 3; ++i) c[i] = (L + (c[i] - L) * satGain) * dens;
+}
+inline void labColor(const Params& P, float* c) { labColor(P, makeLab(P), c); }
+
+inline bool labIsIdentity(const Params& P) {
+    return P.pLight[0] == 0 && P.pLight[1] == 0 && P.pLight[2] == 0 && P.pushPull == 0 && P.labContrast == 0 &&
+           P.splitIntensity == 0 && P.richness == 0 && P.vibrance == 0 && P.colorDensity == 0;
+}
+
+// ------------------------------------------------------------------ print
+struct PrintCfg { float tone, color, neutral, black, rolloff, printLike; bool tele; };
+
+inline PrintCfg makePrint(const Params& P) {
+    PrintCfg c; c.rolloff = 0.5f; c.printLike = 0.0f; c.tele = false;
+    if (P.printSystem == 1) {
+        c.tele = true; c.tone = 1.0f; c.color = 1.0f; c.neutral = 1.0f;
+        c.black = P.teleBlack; c.rolloff = P.teleRolloff; c.printLike = P.telePrintColor;
+        return c;
+    }
+    switch (P.printStyle) {
+        case 0: c.tone = -1.0f; c.color = 0.0f; c.neutral = 0.0f; c.black = 1.0f; break;
+        case 1: c.tone = -0.3f; c.color = 0.35f; c.neutral = 0.2f; c.black = 0.7f; break;
+        case 2: c.tone = 1.0f; c.color = 1.0f; c.neutral = 1.0f; c.black = 0.0f; break;
+        default: c.tone = P.pTone; c.color = P.pColor; c.neutral = P.pNeutral; c.black = P.pBlack; break;
+    }
+    return c;
+}
+
+inline float printY(const PrintCfg& c, float x) {
+    float t01 = (c.tone + 1.0f) * 0.5f;
+    float k0 = 1.05f - 0.25f * t01;
+    float kt = k0 * (0.95f - 0.10f * t01);
+    float ks = k0 * (0.95f - 0.20f * t01);
+    if (c.tele) ks *= lerpf(1.4f, 0.55f, c.rolloff);
+    float t = smooth01(-1.0f, 1.0f, x);
+    float k = kt * (1.0f - t) + ks * t;
+    float y = 1.0f / (1.0f + fastExp(-(k * x - 0.2f)));
+    float bl = 0.02f * c.black;
+    return y * (1.0f - bl) + bl;
+}
+
+// ------------------------------------------------------------------ main entry
+// src / dst: interleaved RGBA float, W*H pixels
+inline void renderFrame(const Params& P, const float* src, float* dst, int W, int H) {
+    const size_t N = (size_t)W * H;
+    if (N == 0) return;
+    const float scale = (float)W / 1920.0f;
+    const ColorMats& CM = mats();
+
+    Plane R(N), G(N), B(N), A(N), T(N);
+    float* ch[3] = {R.data(), G.data(), B.data()};
+
+    // ---------------------------------------------------------- decode
+    parallelFor(N, [&](size_t i0_, size_t i1_) {
+    for (size_t i = i0_; i < i1_; ++i) {
+        const float* s = src + 4 * i;
+        A[i] = s[3];
+        if (P.mode == MODE_HG_ONLY) {
+            for (int c = 0; c < 3; ++c) ch[c][i] = srcDecode(P.srcSpace, s[c]);
+        } else if (P.mode == MODE_PRINT_ONLY) {
+            for (int c = 0; c < 3; ++c) ch[c][i] = di2lin(s[c]);
+        } else {
+            float v[3] = {srcDecode(P.srcSpace, s[0]), srcDecode(P.srcSpace, s[1]), srcDecode(P.srcSpace, s[2])};
+            float o[3];
+            apply(CM.toWork[P.srcSpace], v, o);
+            R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
+        }
+    }
+    });
+
+    const int64_t frameI = (int64_t)std::floor(P.time);
+
+    // the stock scales how grainy / halated the image is (not in Halation & Grain Only, which has no stock)
+    const Stock& stockRef = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+    const float stockGrainMul = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.grainMul;
+    const float stockHalMul = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.halMul;
+
+    if (P.mode != MODE_PRINT_ONLY) {
+        // ------------------------------------------------------ camera + film breath (exposure-type gains)
+        float stopsR = 0, stopsG = 0, stopsB = 0;
+        if (P.mode != MODE_HG_ONLY) {
+            stopsR = P.camExposure + P.camTemp * 0.00035f;
+            stopsB = P.camExposure - P.camTemp * 0.00035f;
+            stopsG = P.camExposure - P.camTint * 0.004f;
+        }
+        { float bs[3]; breathStops(P, bs); stopsR += bs[0]; stopsG += bs[1]; stopsB += bs[2]; }
+        if (stopsR != 0 || stopsG != 0 || stopsB != 0) {
+            float gr = std::exp2(stopsR), gg = std::exp2(stopsG), gb = std::exp2(stopsB);
+            parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { R[i] *= gr; G[i] *= gg; B[i] *= gb; } });
+        }
+
+        // ------------------------------------------------------ gate weave (bilinear resample)
+        if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {
+            static const float wamp[5] = {0.0f, 0.9f, 1.8f, 3.5f, 0.35f};
+            float A0 = wamp[P.weaveStyle] * P.weaveStrength * scale;
+            float ox = A0 * (0.7f * vnoise(P.time * 0.9, 3.1) + 0.3f * vnoise(P.time * 2.3, 5.7));
+            float oy = 0.6f * A0 * (0.7f * vnoise(P.time * 0.9, 7.7) + 0.3f * vnoise(P.time * 2.3, 9.3));
+            float rot = 0.02f * 0.0174533f * P.weaveStrength * weaveRotMul(P.weaveStyle) * vnoise(P.time * 0.7, 13.0);
+            float zoom = 1.0f + std::max(2.6f * A0 / (float)W, 2.6f * 0.6f * A0 / (float)H) + std::fabs(rot);
+            const float cx = W * 0.5f, cy = H * 0.5f, cr = std::cos(rot), sr = std::sin(rot);
+            Plane D0(N), D1(N), D2(N);
+            float* dd[3] = {D0.data(), D1.data(), D2.data()};
+            parallelFor((size_t)H, [&](size_t y0_, size_t y1_) {
+            for (int y = (int)y0_; y < (int)y1_; ++y)
+                for (int x = 0; x < W; ++x) {
+                    float dx = (x + 0.5f - cx) / zoom, dy = (y + 0.5f - cy) / zoom;
+                    float sx = cx + cr * dx - sr * dy + ox - 0.5f, sy = cy + sr * dx + cr * dy + oy - 0.5f;
+                    int x0 = (int)std::floor(sx), y0 = (int)std::floor(sy);
+                    float fx = sx - x0, fy = sy - y0;
+                    int xa = clampi(x0, 0, W - 1), xb = clampi(x0 + 1, 0, W - 1);
+                    int ya = clampi(y0, 0, H - 1), yb = clampi(y0 + 1, 0, H - 1);
+                    for (int c = 0; c < 3; ++c) {
+                        const float* p = ch[c];
+                        dd[c][(size_t)y * W + x] = lerpf(lerpf(p[(size_t)ya * W + xa], p[(size_t)ya * W + xb], fx),
+                                                         lerpf(p[(size_t)yb * W + xa], p[(size_t)yb * W + xb], fx), fy);
+                    }
+                }
+            }, 4);
+            R.swap(D0); G.swap(D1); B.swap(D2);
+            ch[0] = R.data(); ch[1] = G.data(); ch[2] = B.data();
+        }
+
+        // ------------------------------------------------------ acutance (log-luma unsharp, two scales)
+        if (P.fineDetail != 0.0f || P.coarseDetail != 0.0f) {
+            Plane Lg(N), Bf, Bc;
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c3[3] = {R[i], G[i], B[i]};
+                Lg[i] = std::log2(std::max(luma3(c3), 1e-5f));
+            }
+            });
+            if (P.fineDetail != 0.0f) { Bf.resize(N); gaussBlur(Lg.data(), Bf.data(), T.data(), W, H, 0.8f * P.fineSize * scale, 0.8f * P.fineSize * scale); }
+            if (P.coarseDetail != 0.0f) { Bc.resize(N); gaussBlurFast(Lg.data(), Bc.data(), T.data(), W, H, 8.0f * P.coarseSize * scale, 8.0f * P.coarseSize * scale); }
+            const float limF = lerpf(0.12f, 4.0f, P.fineEdge), limC = lerpf(0.12f, 4.0f, P.coarseEdge);
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float delta = 0;
+                if (P.fineDetail != 0.0f) { float d = (Lg[i] - Bf[i]) * P.fineDetail * 0.8f; delta += limF * std::tanh(d / limF); }
+                if (P.coarseDetail != 0.0f) { float d = (Lg[i] - Bc[i]) * P.coarseDetail * 0.8f; delta += limC * std::tanh(d / limC); }
+                float g = std::exp2(delta);
+                R[i] *= g; G[i] *= g; B[i] *= g;
+            }
+            });
+        }
+
+        // ------------------------------------------------------ halation + aura (additive glow in linear light)
+        const float pushHal = 1.0f + 0.25f * P.pushPull;
+        float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
+        if (P.halEnable && (P.halStrength > 0.0f || P.auraStrength > 0.0f)) {
+            const Gauge& gg = kGauge[clampi(P.halGauge, 0, kNumGauges - 1)];
+            Plane H0(N);
+            const float lo = 1.5f - 4.0f * (1.0f - P.halSharp), hi = lo + 3.0f;
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c3[3] = {R[i], G[i], B[i]};
+                float l = luma3(c3);
+                H0[i] = l > 0 ? l * smooth01(lo, hi, stopsOf(l)) : 0.0f;
+            }
+            });
+            const float sat = clampf(P.halSat, 0.0f, 2.0f);
+            const float bal[3] = {P.halR, P.halG, P.halB};
+
+            if (P.halStrength > 0.0f) {
+                const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
+                const float k = kHalK * P.halStrength * gg.halStrength * pushHal * stockHalMul * halStrMul;
+                Plane layer(N);
+                for (int j = 0; j < kHalLayers; ++j) {
+                    gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr);
+                    float wj[3];
+                    for (int c = 0; c < 3; ++c) wj[c] = k * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
+                    parallelFor(N, [&](size_t i0_, size_t i1_) {
+                    for (size_t i = i0_; i < i1_; ++i) {
+                        // glow only where the blurred highlight is brighter than the highlight itself: around bright areas, not inside them
+                        const float o = layer[i] - H0[i];
+                        if (o > 0.0f) { R[i] = halAdd(R[i], o * wj[0]); G[i] = halAdd(G[i], o * wj[1]); B[i] = halAdd(B[i], o * wj[2]); }
+                    }
+                    });
+                }
+            }
+            if (P.auraStrength > 0.0f) {
+                const float Ra = 0.045f * W * P.auraSize;
+                Plane layer(N);
+                gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, Ra, Ra);
+                const float at[3] = {1.0f, 0.10f + 0.5f * P.auraGreen, 0.03f};
+                const float k = 0.10f * P.auraStrength * pushHal * stockHalMul;
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float a = layer[i] * k;
+                    R[i] += a * lerpf(1.0f, at[0], sat) * bal[0];
+                    G[i] += a * lerpf(1.0f, at[1], sat) * bal[1];
+                    B[i] += a * lerpf(1.0f, at[2], sat) * bal[2];
+                }
+                });
+            }
+        }
+
+        // ------------------------------------------------------ bloom (neutral optical glow, wider and softer than halation)
+        if (P.bloomEnable && P.bloomStrength > 0.0f) {
+            const BloomGauge& bg = kBloom[clampi(P.bloomGauge, 0, kNumGauges - 1)];
+            Plane H0(N), l1(N), l2(N);
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c3[3] = {R[i], G[i], B[i]};
+                float l = luma3(c3);
+                H0[i] = l > 0 ? l * smooth01(kBloomLo, kBloomHi, stopsOf(l)) : 0.0f;
+            }
+            });
+            const float Rb = bg.radiusFrac * W * P.bloomRadius;
+            gaussBlurFast(H0.data(), l1.data(), T.data(), W, H, Rb, Rb);
+            gaussBlurFast(H0.data(), l2.data(), T.data(), W, H, 2.2f * Rb, 2.2f * Rb);
+            const float k = 0.06f * P.bloomStrength * bg.strength;
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) { float a = (0.6f * l1[i] + 0.4f * l2[i]) * k; R[i] += a; G[i] += a; B[i] += a; }
+            });
+        }
+
+        // ------------------------------------------------------ negative colour & tone (not in H&G Only)
+        if (P.mode != MODE_HG_ONLY) {
+            const Stock& st = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+            const float nz = 1.0f - P.neutralize;
+            const float fog = st.fog * (1.0f - P.defog);
+            const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c[3] = {R[i], G[i], B[i]};
+                gamutCompress(c, gAmt, gS);
+                float tilt = fastTanh(stopsOf(luma3(c)) / 3.0f);
+                for (int k = 0; k < 3; ++k) {
+                    float x = stopsOf(c[k]) * st.slope[k] + st.cast[k] * tilt * nz;
+                    c[k] = fromStops(x) + fog * 0.18f;
+                }
+                float avg = (c[0] + c[1] + c[2]) * (1.0f / 3.0f);
+                for (int k = 0; k < 3; ++k) c[k] = c[k] * (1.0f - st.crosstalk) + avg * st.crosstalk;
+                {
+                    const float r0 = c[0], g0 = c[1], b0 = c[2];
+                    c[0] = st.mix[0] * r0 + st.mix[1] * g0 + st.mix[2] * b0;
+                    c[1] = st.mix[3] * r0 + st.mix[4] * g0 + st.mix[5] * b0;
+                    c[2] = st.mix[6] * r0 + st.mix[7] * g0 + st.mix[8] * b0;
+                }
+                if (st.mono) {
+                    const float Lm = st.monoW[0] * c[0] + st.monoW[1] * c[1] + st.monoW[2] * c[2];
+                    c[0] = c[1] = c[2] = Lm;
+                } else {
+                    float L = luma3(c);
+                    for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * st.sat;
+                    if (st.bleach > 0.0f) {
+                        float Lb = fromStops(stopsOf(std::max(L, 1e-6f)) * 1.35f);
+                        for (int k = 0; k < 3; ++k) c[k] = lerpf(c[k], Lb, 0.45f * st.bleach);
+                    }
+                }
+                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+            }
+            });
+        }
+
+        // ------------------------------------------------------ grain (+ streaks) and dust
+        if (P.grainEnable && P.grainStrength > 0.0f) {
+            const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
+            const float sig = 0.5f * gg.grainSize * grainIsoSize(P) * scale;                    // blur sigma at the default Softness
+            const uint32_t base = P.grainAutoTime ? P.instanceSeed : (uint32_t)(P.grainTimeOffset * 7919.0f);
+            const uint32_t fseed = hash32((uint32_t)(frameI + (P.grainAutoTime ? 0 : (int64_t)P.grainTimeOffset)) ^ base);
+            const float desq = std::max(P.grainDesq, 1.0f);
+            const float sat = effectiveGrainSat(P);
+            const float gm = grainSizeMul(P) * grainSoftMul(P);
+            const float rrx = grainRadiusReal(sig, gm), rry = grainRadiusReal(sig * desq, gm), shp = grainShape(P);
+            Plane nL(N), nR, nG, nB, sL, sC;
+            makeNoiseRad(nL, T, W, H, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, rrx, rry, shp);
+            if (sat > 0.001f) {
+                nR.resize(N); nG.resize(N); nB.resize(N);
+                makeNoiseRad(nR, T, W, H, base ^ 0x2222u, fseed ^ 0xB2u, 1.0f, rrx, rry, shp);
+                makeNoiseRad(nG, T, W, H, base ^ 0x3333u, fseed ^ 0xC3u, 1.0f, rrx, rry, shp);
+                makeNoiseRad(nB, T, W, H, base ^ 0x4444u, fseed ^ 0xD4u, 1.0f, rrx, rry, shp);
+            }
+            if (P.grainStreaks > 0.0f) {
+                sL.resize(N); sC.resize(N);
+                makeNoise(sL, T, W, H, base ^ 0x5555u, fseed ^ 0xE5u, 1.0f, 18.0f * scale, 18.0f * scale);
+                makeNoise(sC, T, W, H, base ^ 0x6666u, fseed ^ 0xF6u, 1.0f, 24.0f * scale, 24.0f * scale);
+            }
+            const float norm = 1.0f / std::sqrt((1.0f - sat) * (1.0f - sat) + sat * sat);
+            const float baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
+            const float gb = P.granuleBright;
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c[3] = {R[i], G[i], B[i]};
+                float v = toneProxy(luma3(c));
+                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi);
+                for (int k = 0; k < 3; ++k) {
+                    float nc = sat > 0.001f ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
+                    float n = (nL[i] * (1.0f - sat) + nc * sat) * norm;
+                    if (gb != 0.0f) n = n > 0 ? n * (1.0f + gb) : n * (1.0f - gb);
+                    float st = amp * P.chan[k] * n;
+                    if (P.grainStreaks > 0.0f) {
+                        float a = P.grainStreaks * 0.25f;
+                        st += a * sL[i] + a * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
+                    }
+                    c[k] *= fastExp2(st);
+                }
+                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+            }
+            });
+        }
+        if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
+            std::vector<DustParticle> dust;
+            damageParticles(P, W, H, scale, dust);
+            for (size_t n = 0; n < dust.size(); ++n) {
+                const DustParticle& dp = dust[n];
+                for (int y = std::max(0, dp.y0 - dp.r); y <= std::min(H - 1, dp.y0 + dp.r); ++y)
+                    for (int x = std::max(0, dp.x0 - dp.r); x <= std::min(W - 1, dp.x0 + dp.r); ++x) {
+                        float d = std::sqrt((float)((x - dp.x0) * (x - dp.x0) + (y - dp.y0) * (y - dp.y0)));
+                        float w = clampf(1.0f - (d - dp.rad * 0.5f) / (dp.rad * 0.8f + 0.5f), 0.0f, 1.0f) * P.dustStrength;
+                        if (w <= 0) continue;
+                        size_t i = (size_t)y * W + x;
+                        if (dp.bright) { float add = w * 0.18f * 8.0f; R[i] += add; G[i] += add; B[i] += add; }
+                        else { float m = 1.0f - 0.85f * w; R[i] *= m; G[i] *= m; B[i] *= m; }
+                    }
+            }
+        }
+
+        // ------------------------------------------------------ lab (Full / Negative Only)
+        if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !labIsIdentity(P)) {
+            const LabCfg lab = makeLab(P);
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c[3] = {R[i], G[i], B[i]};
+                labColor(P, lab, c);
+                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+            }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------- output stage
+    if (P.mode == MODE_HG_ONLY) {
+        parallelFor(N, [&](size_t i0_, size_t i1_) {
+        for (size_t i = i0_; i < i1_; ++i) {
+            float* d = dst + 4 * i;
+            d[0] = srcEncode(P.srcSpace, R[i]); d[1] = srcEncode(P.srcSpace, G[i]); d[2] = srcEncode(P.srcSpace, B[i]);
+            d[3] = A[i];
+        }
+        });
+        return;
+    }
+    if (P.mode == MODE_NEG_ONLY) {
+        parallelFor(N, [&](size_t i0_, size_t i1_) {
+        for (size_t i = i0_; i < i1_; ++i) {
+            float* d = dst + 4 * i;
+            d[0] = lin2di(R[i]); d[1] = lin2di(G[i]); d[2] = lin2di(B[i]); d[3] = A[i];
+        }
+        });
+        return;
+    }
+
+    // print + display
+    const PrintCfg pc = makePrint(P);
+    const float tiltAmt = (1.0f - pc.color) * (1.0f - pc.neutral);
+    const float printSat = 0.88f + 0.12f * pc.color - 0.06f * pc.printLike;
+    const M3& toDisp = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
+    parallelFor(N, [&](size_t i0_, size_t i1_) {
+    for (size_t i = i0_; i < i1_; ++i) {
+        float c[3] = {R[i], G[i], B[i]};
+        float s = fastTanh(stopsOf(luma3(c)) / 3.0f) * tiltAmt;
+        const float cast[3] = {0.25f * s, s > 0 ? 0.06f * s : 0.0f, -0.25f * s};
+        float y[3];
+        for (int k = 0; k < 3; ++k) y[k] = printY(pc, stopsOf(c[k]) + cast[k]);
+        float L = luma3(y);
+        for (int k = 0; k < 3; ++k) y[k] = L + (y[k] - L) * printSat;
+
+        float* d = dst + 4 * i;
+        if (P.display == DISP_REC709) {
+            d[0] = y[0]; d[1] = y[1]; d[2] = y[2];
+        } else {
+            float lin[3] = {g24_dec(y[0]), g24_dec(y[1]), g24_dec(y[2])};
+            if (P.display == DISP_REC2020_PQ && P.hdrUnroll > 0.0f)
+                for (int k = 0; k < 3; ++k) lin[k] *= 1.0f + P.hdrUnroll * 4.0f * lin[k] * lin[k] * lin[k] * lin[k];
+            float o[3];
+            apply(toDisp, lin, o);
+            for (int k = 0; k < 3; ++k) {
+                float v = o[k] > 0.0f ? o[k] : 0.0f;
+                if (P.display == DISP_SRGB) d[k] = srgb_enc(v);
+                else if (P.display == DISP_P3D65) d[k] = std::pow(v, 1.0f / 2.6f);
+                else d[k] = pq_enc(v * 203.0f);
+            }
+        }
+        d[3] = A[i];
+    }
+    });
+}
+
+} // namespace film

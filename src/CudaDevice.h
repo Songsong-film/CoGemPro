@@ -1,0 +1,264 @@
+// CoGem Pro - CUDA backend. The NVIDIA driver (nvcuda / libcuda) and NVRTC are loaded at run time, so no CUDA
+// toolkit is needed to build. Kernels are translated from the OpenCL C source and compiled to PTX by NVRTC; the driver
+// JIT-compiles the PTX for the installed GPU. If anything is missing create*() returns nullptr (caller falls back).
+#pragma once
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+#include "GpuDevice.h"
+#include "gpu/KernelTranslate.h"
+
+#if defined(_WIN32)
+  #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+  #endif
+  #ifndef NOMINMAX
+  #define NOMINMAX
+  #endif
+  #include <windows.h>
+#else
+  #include <dlfcn.h>
+#endif
+
+namespace film { namespace gpu { namespace cu {
+
+typedef int CUresult; typedef int CUdevice;
+typedef struct CUctx_st* CUcontext; typedef struct CUmod_st* CUmodule; typedef struct CUfunc_st* CUfunction; typedef struct CUstream_st* CUstream;
+typedef unsigned long long CUdeviceptr;
+typedef int nvrtcResult; typedef struct _nvrtcProgram* nvrtcProgram;
+
+struct Api {
+    CUresult (*cuInit)(unsigned) = nullptr;
+    CUresult (*cuDeviceGetCount)(int*) = nullptr;
+    CUresult (*cuDeviceGet)(CUdevice*, int) = nullptr;
+    CUresult (*cuDeviceGetName)(char*, int, CUdevice) = nullptr;
+    CUresult (*cuDeviceGetAttribute)(int*, int, CUdevice) = nullptr;
+    CUresult (*cuDeviceTotalMem)(size_t*, CUdevice) = nullptr;
+    CUresult (*cuDevicePrimaryCtxRetain)(CUcontext*, CUdevice) = nullptr;
+    CUresult (*cuCtxSetCurrent)(CUcontext) = nullptr;
+    CUresult (*cuCtxGetCurrent)(CUcontext*) = nullptr;
+    CUresult (*cuCtxGetDevice)(CUdevice*) = nullptr;
+    CUresult (*cuModuleLoadData)(CUmodule*, const void*) = nullptr;
+    CUresult (*cuModuleGetFunction)(CUfunction*, CUmodule, const char*) = nullptr;
+    CUresult (*cuMemAlloc)(CUdeviceptr*, size_t) = nullptr;
+    CUresult (*cuMemFree)(CUdeviceptr) = nullptr;
+    CUresult (*cuMemcpyHtoD)(CUdeviceptr, const void*, size_t) = nullptr;
+    CUresult (*cuMemcpyDtoH)(void*, CUdeviceptr, size_t) = nullptr;
+    CUresult (*cuLaunchKernel)(CUfunction, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, CUstream, void**, void**) = nullptr;
+    CUresult (*cuStreamSynchronize)(CUstream) = nullptr;
+    CUresult (*cuCtxSynchronize)() = nullptr;
+
+    nvrtcResult (*nvrtcCreateProgram)(nvrtcProgram*, const char*, const char*, int, const char* const*, const char* const*) = nullptr;
+    nvrtcResult (*nvrtcCompileProgram)(nvrtcProgram, int, const char* const*) = nullptr;
+    nvrtcResult (*nvrtcGetPTXSize)(nvrtcProgram, size_t*) = nullptr;
+    nvrtcResult (*nvrtcGetPTX)(nvrtcProgram, char*) = nullptr;
+    nvrtcResult (*nvrtcGetProgramLogSize)(nvrtcProgram, size_t*) = nullptr;
+    nvrtcResult (*nvrtcGetProgramLog)(nvrtcProgram, char*) = nullptr;
+    nvrtcResult (*nvrtcDestroyProgram)(nvrtcProgram*) = nullptr;
+};
+
+inline void* openLib(const char* name) {
+#if defined(_WIN32)
+    return (void*)LoadLibraryExA(name, nullptr, std::strchr(name, '\\') || std::strchr(name, '/') ? 0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/ : 0);
+#else
+    return dlopen(name, RTLD_LAZY | RTLD_LOCAL);
+#endif
+}
+inline void* sym(void* lib, const char* name) {
+#if defined(_WIN32)
+    return (void*)GetProcAddress((HMODULE)lib, name);
+#else
+    return dlsym(lib, name);
+#endif
+}
+
+inline const Api* loadApi(std::string& log) {
+    static Api api; static int state = 0; static std::string why;
+    if (state == 0) {
+        state = -1;
+#if defined(_WIN32)
+        void* drv = openLib("nvcuda.dll");
+#else
+        void* drv = openLib("libcuda.so.1");
+        if (!drv) drv = openLib("libcuda.so");
+#endif
+        if (!drv) { why = "No NVIDIA CUDA driver found.\n"; }
+        else {
+#define FILM_CU(field, name) api.field = (decltype(api.field))sym(drv, name)
+            FILM_CU(cuInit, "cuInit"); FILM_CU(cuDeviceGetCount, "cuDeviceGetCount"); FILM_CU(cuDeviceGet, "cuDeviceGet");
+            FILM_CU(cuDeviceGetName, "cuDeviceGetName"); FILM_CU(cuDeviceGetAttribute, "cuDeviceGetAttribute");
+            FILM_CU(cuDeviceTotalMem, "cuDeviceTotalMem_v2"); FILM_CU(cuDevicePrimaryCtxRetain, "cuDevicePrimaryCtxRetain");
+            FILM_CU(cuCtxSetCurrent, "cuCtxSetCurrent"); FILM_CU(cuCtxGetCurrent, "cuCtxGetCurrent"); FILM_CU(cuCtxGetDevice, "cuCtxGetDevice");
+            FILM_CU(cuModuleLoadData, "cuModuleLoadData"); FILM_CU(cuModuleGetFunction, "cuModuleGetFunction");
+            FILM_CU(cuMemAlloc, "cuMemAlloc_v2"); FILM_CU(cuMemFree, "cuMemFree_v2");
+            FILM_CU(cuMemcpyHtoD, "cuMemcpyHtoD_v2"); FILM_CU(cuMemcpyDtoH, "cuMemcpyDtoH_v2");
+            FILM_CU(cuLaunchKernel, "cuLaunchKernel"); FILM_CU(cuStreamSynchronize, "cuStreamSynchronize"); FILM_CU(cuCtxSynchronize, "cuCtxSynchronize");
+            const bool drvOk = api.cuInit && api.cuDeviceGetCount && api.cuDeviceGet && api.cuDeviceGetAttribute && api.cuDevicePrimaryCtxRetain &&
+                               api.cuCtxSetCurrent && api.cuCtxGetCurrent && api.cuCtxGetDevice && api.cuModuleLoadData && api.cuModuleGetFunction &&
+                               api.cuMemAlloc && api.cuMemFree && api.cuMemcpyHtoD && api.cuMemcpyDtoH && api.cuLaunchKernel && api.cuStreamSynchronize;
+            if (!drvOk) { why = "CUDA driver is missing required entry points.\n"; }
+            else {
+                // NVRTC is not part of the display driver: look for it in the usual places
+                std::vector<std::string> names;
+#if defined(_WIN32)
+                static const char* const v[] = {"nvrtc64_130_0.dll", "nvrtc64_120_0.dll", "nvrtc64_112_0.dll", "nvrtc64_111_0.dll", "nvrtc64_110_0.dll", "nvrtc64_102_0.dll", "nvrtc64_101_0.dll"};
+                std::vector<std::string> dirs;
+                const char* cp = std::getenv("CUDA_PATH");
+                if (cp) { dirs.push_back(std::string(cp) + "\\bin"); dirs.push_back(std::string(cp) + "\\bin\\x64"); }
+                dirs.push_back("");
+                for (size_t d = 0; d < dirs.size(); ++d)
+                    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) names.push_back(dirs[d].empty() ? std::string(v[i]) : dirs[d] + "\\" + v[i]);
+#else
+                static const char* const v[] = {"libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so.11.1", "libnvrtc.so.11.0", "libnvrtc.so"};
+                const char* cp = std::getenv("CUDA_PATH");
+                if (cp) for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) names.push_back(std::string(cp) + "/lib64/" + v[i]);
+                for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) names.push_back(v[i]);
+                for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) names.push_back(std::string("/usr/local/cuda/lib64/") + v[i]);
+#endif
+                void* rt = nullptr;
+                for (size_t i = 0; i < names.size() && !rt; ++i) rt = openLib(names[i].c_str());
+                if (!rt) { why = "NVRTC (CUDA runtime compiler) not found; CUDA path unavailable (OpenCL is used instead).\n"; }
+                else {
+#define FILM_NV(name) api.name = (decltype(api.name))sym(rt, #name)
+                    FILM_NV(nvrtcCreateProgram); FILM_NV(nvrtcCompileProgram); FILM_NV(nvrtcGetPTXSize); FILM_NV(nvrtcGetPTX);
+                    FILM_NV(nvrtcGetProgramLogSize); FILM_NV(nvrtcGetProgramLog); FILM_NV(nvrtcDestroyProgram);
+                    if (api.nvrtcCreateProgram && api.nvrtcCompileProgram && api.nvrtcGetPTXSize && api.nvrtcGetPTX && api.nvrtcGetProgramLogSize &&
+                        api.nvrtcGetProgramLog && api.nvrtcDestroyProgram) state = 1;
+                    else why = "NVRTC is missing required entry points.\n";
+                }
+            }
+        }
+    }
+    if (state != 1) { log += why; return nullptr; }
+    return &api;
+}
+
+}}} // namespace film::gpu::cu
+
+namespace film { namespace gpu {
+
+class CudaDevice : public Device {
+public:
+    // own context on the best GPU (data is copied to / from the CPU)
+    static std::unique_ptr<Device> createOwn(const char* clSource, std::string& log) { return make(clSource, false, log); }
+    // the host application's (DaVinci Resolve's) current CUDA context; the host stream is supplied per render via setQueue()
+    static std::unique_ptr<Device> createHost(const char* clSource, std::string& log) { return make(clSource, true, log); }
+
+    // the CUDA context that is current on the calling thread (nullptr if none / no driver)
+    static void* currentContext() {
+        std::string l; const cu::Api* a = cu::loadApi(l);
+        cu::CUcontext c = nullptr;
+        if (a && a->cuInit(0) == 0) a->cuCtxGetCurrent(&c);
+        return (void*)c;
+    }
+
+    const char* name() const override { return name_.c_str(); }
+    void* context() const { return (void*)ctx_; }
+
+    Buf alloc(size_t bytes) override {
+        Buf b; bind();
+        cu::CUdeviceptr p = 0;
+        if (api_->cuMemAlloc(&p, bytes) == 0) { b.h = (void*)(uintptr_t)p; b.bytes = bytes; }
+        return b;
+    }
+    void release(Buf& b) override { if (b.h) { bind(); api_->cuMemFree((cu::CUdeviceptr)(uintptr_t)b.h); } b = Buf(); }
+    bool write(const Buf& b, const void* s, size_t n) override { bind(); return b.h && api_->cuMemcpyHtoD((cu::CUdeviceptr)(uintptr_t)b.h, s, n) == 0; }
+    bool read(const Buf& b, void* d, size_t n) override {
+        bind();
+        if (!sync()) return false;
+        return b.h && api_->cuMemcpyDtoH(d, (cu::CUdeviceptr)(uintptr_t)b.h, n) == 0;
+    }
+    bool sync() override { bind(); return (stream_ ? api_->cuStreamSynchronize((cu::CUstream)stream_) : api_->cuCtxSynchronize()) == 0; }
+    void setQueue(void* stream) override { stream_ = stream; }
+
+    bool launch(const char* kernel, size_t n, const std::vector<Arg>& args) override {
+        std::map<std::string, cu::CUfunction>::iterator it = fn_.find(kernel);
+        if (it == fn_.end() || n == 0) return false;
+        bind();
+        std::vector<cu::CUdeviceptr> ptrs(args.size());
+        std::vector<int> ints(args.size()); std::vector<unsigned> uints(args.size()); std::vector<float> floats(args.size());
+        std::vector<void*> params(args.size() + 1);
+        for (size_t i = 0; i < args.size(); ++i) {
+            const Arg& a = args[i];
+            if (a.kind == Arg::MEM) { if (!a.mem.h) return false; ptrs[i] = (cu::CUdeviceptr)(uintptr_t)a.mem.h; params[i] = &ptrs[i]; }
+            else if (a.kind == Arg::INT) { ints[i] = a.i; params[i] = &ints[i]; }
+            else if (a.kind == Arg::UINT) { uints[i] = a.u; params[i] = &uints[i]; }
+            else { floats[i] = a.f; params[i] = &floats[i]; }
+        }
+        unsigned count = (unsigned)n;
+        params[args.size()] = &count;                                    // film_n: work-item count (guard in every kernel)
+        const unsigned block = 256, grid = (unsigned)((n + block - 1) / block);
+        return api_->cuLaunchKernel(it->second, grid, 1, 1, block, 1, 1, 0, (cu::CUstream)stream_, params.data(), nullptr) == 0;
+    }
+
+private:
+    CudaDevice() {}
+
+    void bind() { if (!hostMode_ && api_) api_->cuCtxSetCurrent(ctx_); }
+
+    static std::unique_ptr<Device> make(const char* clSource, bool host, std::string& log) {
+        const cu::Api* api = cu::loadApi(log);
+        if (!api) return nullptr;
+        std::unique_ptr<CudaDevice> d(new CudaDevice());
+        d->api_ = api; d->hostMode_ = host;
+        if (api->cuInit(0) != 0) { log += "cuInit failed.\n"; return nullptr; }
+        cu::CUdevice dev = 0;
+        if (host) {
+            api->cuCtxGetCurrent(&d->ctx_);
+            if (!d->ctx_) { log += "No current CUDA context on this thread.\n"; return nullptr; }
+            if (api->cuCtxGetDevice(&dev) != 0) { log += "cuCtxGetDevice failed.\n"; return nullptr; }
+        } else {
+            int count = 0;
+            if (api->cuDeviceGetCount(&count) != 0 || count <= 0) { log += "No CUDA device.\n"; return nullptr; }
+            size_t best = 0; dev = 0;
+            for (int i = 0; i < count && api->cuDeviceTotalMem; ++i) {
+                cu::CUdevice di; size_t mem = 0;
+                if (api->cuDeviceGet(&di, i) == 0 && api->cuDeviceTotalMem(&mem, di) == 0 && mem > best) { best = mem; dev = di; }
+            }
+            if (api->cuDevicePrimaryCtxRetain(&d->ctx_, dev) != 0 || !d->ctx_) { log += "cuDevicePrimaryCtxRetain failed.\n"; return nullptr; }
+            api->cuCtxSetCurrent(d->ctx_);
+        }
+        char nm[128] = {0};
+        if (api->cuDeviceGetName) api->cuDeviceGetName(nm, 127, dev);
+        d->name_ = std::string("CUDA: ") + nm + (host ? " (host context)" : "");
+        int maj = 0, min = 0;
+        api->cuDeviceGetAttribute(&maj, 75, dev); api->cuDeviceGetAttribute(&min, 76, dev);
+        if (maj <= 0) { maj = 5; min = 0; }
+
+        // translate + compile (NVRTC) -> PTX -> module
+        const std::string src = translateKernels(clSource, DIALECT_CUDA);
+        cu::nvrtcProgram prog = nullptr;
+        if (api->nvrtcCreateProgram(&prog, src.c_str(), "film_kernels.cu", 0, nullptr, nullptr) != 0) { log += "nvrtcCreateProgram failed.\n"; return nullptr; }
+        const std::string arch = "--gpu-architecture=compute_" + std::to_string(maj) + std::to_string(min);
+        const char* opts[] = {arch.c_str(), "--std=c++14"};
+        const int cr = api->nvrtcCompileProgram(prog, 2, opts);
+        size_t ls = 0; api->nvrtcGetProgramLogSize(prog, &ls);
+        std::string plog(ls ? ls : 1, '\0'); if (ls) api->nvrtcGetProgramLog(prog, &plog[0]);
+        if (cr != 0) { log += "NVRTC compile failed:\n" + plog + "\n"; api->nvrtcDestroyProgram(&prog); return nullptr; }
+        size_t ps = 0; api->nvrtcGetPTXSize(prog, &ps);
+        std::string ptx(ps, '\0'); api->nvrtcGetPTX(prog, &ptx[0]);
+        api->nvrtcDestroyProgram(&prog);
+        if (!host) api->cuCtxSetCurrent(d->ctx_);
+        if (api->cuModuleLoadData(&d->mod_, ptx.c_str()) != 0) { log += "cuModuleLoadData failed (PTX JIT).\n"; return nullptr; }
+        for (size_t i = 0; i < kNumKernels; ++i) {
+            cu::CUfunction f = nullptr;
+            if (api->cuModuleGetFunction(&f, d->mod_, kKernelNames[i]) != 0 || !f) { log += std::string("Missing CUDA kernel: ") + kKernelNames[i] + "\n"; return nullptr; }
+            d->fn_[kKernelNames[i]] = f;
+        }
+        return std::unique_ptr<Device>(d.release());
+    }
+
+    const cu::Api* api_ = nullptr;
+    cu::CUcontext ctx_ = nullptr;
+    cu::CUmodule mod_ = nullptr;
+    std::map<std::string, cu::CUfunction> fn_;
+    std::string name_;
+    void* stream_ = nullptr;
+    bool hostMode_ = false;
+};
+
+}} // namespace film::gpu
