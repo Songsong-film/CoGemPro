@@ -12,9 +12,13 @@
 #include <string>
 #include <vector>
 #if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX            // windows.h's min/max macros break std::min in KernelTranslate.h
+#  endif
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #else
+#  include <dirent.h>
 #  include <dlfcn.h>
 #endif
 #include "gpu/KernelTranslate.h"
@@ -26,12 +30,25 @@ bool readAll(const char* p, std::string& s) {
     std::stringstream ss; ss << f.rdbuf(); s = ss.str();
     return true;
 }
+// NVRTC loads its companion library (nvrtc-builtins) by name when compiling; a toolkit that is not on PATH /
+// LD_LIBRARY_PATH (e.g. the pip wheel used by CI) needs it made findable: the DLL directory on Windows, a preload on Linux.
 void* openLib(const std::string& n) {
+    const size_t sl = n.find_last_of("/\\");
+    const std::string dir = sl == std::string::npos ? std::string() : n.substr(0, sl);
 #if defined(_WIN32)
-    const bool path = n.find('\\') != std::string::npos || n.find('/') != std::string::npos;
-    return (void*)LoadLibraryExA(n.c_str(), nullptr, path ? 0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/ : 0);
+    if (!dir.empty()) SetDllDirectoryA(dir.c_str());
+    void* l = (void*)LoadLibraryExA(n.c_str(), nullptr, dir.empty() ? 0 : 0x8 /*LOAD_WITH_ALTERED_SEARCH_PATH*/);
+    if (!l && !dir.empty()) SetDllDirectoryA(nullptr);
+    return l;
 #else
-    return dlopen(n.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    void* l = dlopen(n.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (l && !dir.empty())
+        if (DIR* d = opendir(dir.c_str())) {
+            while (dirent* e = readdir(d))
+                if (std::string(e->d_name).compare(0, 21, "libnvrtc-builtins.so.") == 0) dlopen((dir + "/" + e->d_name).c_str(), RTLD_LAZY | RTLD_GLOBAL);
+            closedir(d);
+        }
+    return l;
 #endif
 }
 void* sym(void* l, const char* n) {

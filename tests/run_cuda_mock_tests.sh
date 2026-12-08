@@ -13,6 +13,7 @@
 #  gen_ptx      build tool tools/gen_ptx.cpp: lowest NVRTC architecture, explicit architecture, toolkit dir, NVRTC missing (exit 3)
 set -e
 cd "$(dirname "$0")/.."
+unset CUDA_PATH        # CI exports the real NVRTC for the build; these tests must only see the fake libraries
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/cu" "$T/nv"
 gcc -shared -fPIC tests/cuda_mock/fake_cuda.c -o "$T/cu/libcuda.so.1"
