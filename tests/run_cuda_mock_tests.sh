@@ -13,7 +13,7 @@
 #  gen_ptx      build tool tools/gen_ptx.cpp: lowest NVRTC architecture, explicit architecture, toolkit dir, NVRTC missing (exit 3)
 set -e
 cd "$(dirname "$0")/.."
-unset CUDA_PATH        # CI exports the real NVRTC for the build; these tests must only see the fake libraries
+unset CUDA_PATH LD_LIBRARY_PATH   # CI exports the real NVRTC for the build; these tests must only see the fake libraries
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/cu" "$T/nv"
 gcc -shared -fPIC tests/cuda_mock/fake_cuda.c -o "$T/cu/libcuda.so.1"
@@ -35,9 +35,9 @@ g++ -std=c++14 -O1 -Wall -Wextra -Isrc tools/gen_ptx.cpp -o "$T/gp" -ldl
 IDX=src/gpu/film_idx.h
 LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/a.ptx" | grep -q "compute_52 via" && [ "$(cat "$T/a.ptx")" = "ptx" ]
 LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/b.ptx" 75 | grep -q "compute_75 via"
-! LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/c.ptx" 120 2>/dev/null
+if LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/c.ptx" 120 2>/dev/null; then echo "gen_ptx: compute_120 should fail"; exit 1; fi
 mkdir -p "$T/tk/lib64"; cp "$T/nv/libnvrtc.so.12" "$T/tk/lib64/"
 "$T/gp" $IDX $CL "$T/d.ptx" 0 "$T/tk" | grep -q "$T/tk/lib64"
-rc=0; "$T/gp" $IDX $CL "$T/e.ptx" 0 . >/dev/null 2>&1 || rc=$?; [ "$rc" = 3 ]
+rc=0; "$T/gp" $IDX $CL "$T/e.ptx" 0 . >/dev/null 2>&1 || rc=$?; [ "$rc" = 3 ] || { echo "gen_ptx: expected exit 3 without NVRTC, got $rc"; exit 1; }
 echo "gen_ptx tool OK"
 echo "CUDA MOCK TESTS OK"
