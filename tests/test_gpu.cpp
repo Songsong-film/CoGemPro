@@ -63,6 +63,17 @@ int main() {
     { Params p; p.negStock = 19; p.instanceSeed = 7; p.gSh = 1.4f; p.gMid = 0.8f; p.gHi = 0.4f; add("Tri-X (mono weights) + grain tone", p); }
     { Params p; p.negStock = 20; p.display = film::DISP_SRGB; p.instanceSeed = 9; add("Velvia 50 (colour matrix), sRGB", p); }
     { Params p; p.negStock = 18; p.srcSpace = film::SRC_LOGC3; p.instanceSeed = 12; add("Cinestill 800T (halation x2.2)", p); }
+    { Params p; p.negStock = 46; p.instanceSeed = 32; add("Kodachrome 64 (1.2.0 stock)", p); }
+    { Params p; p.negStock = 60; p.instanceSeed = 33; add("Ilford Ortho Plus 80 (orthochromatic)", p); }
+    { Params p; p.negStock = 65; p.srcSpace = film::SRC_LOGC4; p.instanceSeed = 35; add("Fuji Reala Ace (saturation compression)", p); }
+    { Params p; p.negStock = 66; p.instanceSeed = 36; add("Fuji Classic Neg (split toning)", p); }
+    { Params p; p.negStock = 20; p.camExposure = 3.0f; p.instanceSeed = 37; add("Velvia 50 +3 (chroma floor)", p); }
+    { Params p; p.negStock = 4; p.labContrast = 1.0f; p.colorDensity = 1.0f; p.instanceSeed = 38; add("Cross-Process, Lab Contrast / Density 1", p); }
+    { Params p; p.negStock = 7; p.labContrast = -1.0f; p.colorDensity = -1.0f; p.srcSpace = film::SRC_SLOG3; p.instanceSeed = 39; add("Portra 160, Lab Contrast / Density -1", p); }
+    { Params p; p.negStock = 57; p.grainStrength = 3.0f; p.grainIso = 2; p.grainGauge = 0; p.labContrast = 0.5f; p.pLight[0] = 5.0f; p.instanceSeed = 40; add("grain: mean shift, 8mm high ISO x3 + lab", p); }
+    { Params p; p.negStock = 19; p.grainStrength = 2.0f; p.granuleBright = 0.6f; p.grainStreaks = 0.5f; p.printSystem = 1; p.instanceSeed = 41; add("grain: bright grains + streaks, Tele", p); }
+    { Params p; p.mode = film::MODE_NEG_ONLY; p.negStock = 7; p.grainStrength = 3.0f; p.grainSize = 2.5f; p.instanceSeed = 42; add("grain: Negative mode, Size 2.5", p); }
+    { Params p; p.negStock = 57; p.srcSpace = film::SRC_SLOG3; p.instanceSeed = 34; add("Harman Phoenix 200 (halation x2.4)", p); }
     { Params p; p.halRemjet = 1; p.auraStrength = 1.2f; p.auraSize = 0.6f; p.bloomEnable = true; p.bloomStrength = 0.8f; p.instanceSeed = 13;
       add("No Remjet + aura + bloom", p); }
     // Camcorder mode: every style, the Output conversions, sliders at their ends and the noise / interlace switched off
@@ -106,6 +117,24 @@ int main() {
         bool good = maxd < 6e-3;
         std::printf("%-40s %dx%d  max diff %.2e  mean %.2e  %s\n", cases[ci].name, W, H, maxd, sum / cpu.size(), good ? "OK" : "FAIL");
         if (!good) ++fails;
+    }
+    // buffer pool: a steady size reuses its buffers; after a size change the old size is given back within a few frames
+    {
+        film::gpu::Renderer r(dev); Params p; p.instanceSeed = 9;
+        std::vector<float> a, b, o((size_t)320 * 180 * 4);
+        makeScene(a, 320, 180, p.srcSpace); makeScene(b, 160, 90, p.srcSpace);
+        bool ok = true;
+        for (int i = 0; i < 3; ++i) ok = ok && r.render(p, a.data(), o.data(), 320, 180);
+        const size_t big = r.pooledBytes();
+        ok = ok && r.render(p, a.data(), o.data(), 320, 180) && r.pooledBytes() == big;           // steady: nothing new kept
+        for (int i = 0; i < 6; ++i) ok = ok && r.render(p, b.data(), o.data(), 160, 90);
+        const size_t small = r.pooledBytes();
+        ok = ok && small > 0 && small * 2 < big;                                                  // 320x180 buffers released
+        for (int i = 0; i < 2; ++i) { ok = ok && r.render(p, a.data(), o.data(), 320, 180) && r.render(p, b.data(), o.data(), 160, 90); }
+        const size_t both = r.pooledBytes();
+        ok = ok && both >= big;                                                                   // alternating sizes keep both (no churn)
+        std::printf("buffer pool: 320x180 %zu B, after 6 frames at 160x90 %zu B, alternating %zu B  %s\n", big, small, both, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
     }
     std::printf(fails ? "GPU PARITY FAILED (%d)\n" : "GPU PARITY ALL OK\n", fails);
     return fails ? 1 : 0;

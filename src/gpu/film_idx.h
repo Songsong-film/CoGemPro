@@ -30,6 +30,8 @@ enum {
     PI_TODISP,                                   /* 9 floats */
     PI_HDR = PI_TODISP + 9,
     PI_CAMC_KP, PI_CAMC_PED, PI_CAMC_SAT, PI_CAMC_NA, PI_CAMC_CNA, PI_CAMC_SCAN, PI_CAMC_LINES, PI_CAMC_NAT,   /* Mode = Camcorder */
+    PI_STK_SATCOMP,                              /* stock saturation compression (1.2.0) */
+    PI_GL_X0, PI_GL_DX, PI_GL_SMAX,              /* grain mean-shift table (FilmEngine.h GrainLut; 193 x 24 per channel) */
     PI_COUNT
 };
 #endif

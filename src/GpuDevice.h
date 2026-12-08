@@ -27,7 +27,12 @@ public:
     virtual bool launch(const char* kernel, size_t globalSize, const std::vector<Arg>& args) = 0;
     virtual bool sync() { return true; }            // wait until everything queued so far has finished
     virtual void setQueue(void*) {}                 // host-provided stream / command queue for the next calls (zero-copy mode)
+    virtual bool canCompute() const { return true; } // false: buffer access only (kernels could not be compiled)
 };
+
+// The kernels precompiled to PTX by nvcc at build time (CUDA only; nullptr when the build had no nvcc). Set once by the plug-in.
+inline const char*& cudaPtxRef() { static const char* p = nullptr; return p; }
+inline void setCudaPtx(const char* ptx) { cudaPtxRef() = (ptx && *ptx) ? ptx : nullptr; }
 
 static const char* const kKernelNames[] = {
     "k_decode", "k_weave", "k_boxH", "k_boxV", "k_down", "k_up", "k_copy", "k_fill", "k_madd", "k_logluma", "k_acut_apply",

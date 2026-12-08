@@ -128,6 +128,7 @@ inline bool renderHost(const HostGpu& h, const char* source, const Params& P, vo
         if (st->dev) {
             log += std::string("device: ") + st->dev->name() + "\n";
             if (cpuOnly) log += "OPENFILM_GPU_BACKEND=cpu: frames go through the CPU engine.\n";
+            else if (!st->dev->canCompute()) log += "Kernels unavailable on this device: frames go through the CPU engine.\n";
             else if (selfTest(*st->dev, log)) st->r.reset(new Renderer(*st->dev));
             else log += "Frames go through the CPU engine instead.\n";
         }

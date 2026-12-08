@@ -1,4 +1,4 @@
-# CoGem Pro 1.1 사용 설명서
+# CoGem Pro 1.2 사용 설명서
 
 DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개)과 LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
@@ -32,9 +32,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.1.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.1.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.1.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.2.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.2.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.2.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -118,7 +118,7 @@ Mode가 **Camcorder**일 때만 쓰이는 비디오 카메라 처리입니다. �
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| Stock | 메뉴 45개 | Neutral | 네거티브 필름 종류(7장의 목록). 색 번짐, 채도, 대비, 흑백 필름의 분광 감도, 그레인과 할레이션의 기본 강도가 스톡마다 다릅니다. 실제 필름 측정값이 아닌 근사값입니다. |
+| Stock | 메뉴 67개 | Neutral | 네거티브 필름 종류(7장의 목록). 색 번짐, 채도, 대비, 흑백 필름의 분광 감도, 그레인과 할레이션의 기본 강도가 스톡마다 다릅니다. 실제 필름 측정값이 아닌 근사값입니다. |
 | Gamut Comp | 0 ~ 1 | 0.5 | 색역 압축 세기. 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다. |
 
 ### Halation
@@ -179,6 +179,11 @@ Remjet 종류와 아우라.
 | Desqueeze | 1 ~ 2 | 1 | 입자를 세로 방향으로 늘립니다(1 = 그대로). 아나모픽 영상에서 입자 모양을 맞출 때 사용합니다. |
 | Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 켜면 클립마다 그레인 패턴이 달라지도록 시작 위치를 자동으로 정합니다. 끄면 Time Offset으로 직접 정합니다. |
 | Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치. 자동 오프셋이 꺼져 있을 때만 보입니다. |
+
+**그레인의 동작(1.2.0)**
+- **노출을 바꾸지 않습니다.** 실제 필름의 특성 곡선은 그레인을 포함한 넓은 면적의 평균이므로, 그레인이 있어도 화면에 보이는 평균 밝기는 그레인이 없을 때와 같아야 합니다. 그레인은 프린트 커브 앞(네거티브)에 들어가는데, 프린트 커브의 휘어짐 때문에 강한 그레인이 그림자를 밝게(최대 약 +1스톱), 하이라이트를 조금 어둡게 만들었습니다. 이제 픽셀마다 그레인 잡음의 분포에 대해 화면 빛의 기댓값을 계산해 노출을 보정하므로, 세기, 포맷, ISO, Bright grains, Streaks와 상관없이 평균 밝기가 유지됩니다(측정 오차 ±0.04스톱 이내). 보정값은 프레임마다 작은 표로 미리 계산해 속도 저하를 줄였습니다.
+- **농도에 따라 질감이 바뀝니다.** 물리 기반 그레인 모델(불리언 모델)에서는 입자가 촘촘할수록 이웃한 점의 상관이 짧아집니다. 이를 따라 밝기 그레인을 거친 장과 고운 장으로 만들고 네거티브 농도에 따라 섞습니다. 얇은 네거티브(장면의 그림자)에서는 입자 덩어리가 드러나고, 짙은 네거티브(하이라이트)에서는 더 곱습니다. 중간 회색의 그레인 크기는 이전과 거의 같습니다.
+- **해상도와 상관없이 같은 크기입니다.** 이전에는 그레인 크기가 정수 픽셀로 반올림되어, 같은 설정이라도 1080p에서는 1픽셀 잡음, 4K에서는 설계보다 1.3배 굵게 나왔습니다. 이제 화면 대비 크기가 해상도와 상관없이 같습니다. 그래서 1080p 이하에서는 이전보다 그레인이 조금 부드럽고, 8mm처럼 큰 그레인은 저해상도에서 이전보다 굵게 보일 수 있습니다(원래 설계한 크기).
 
 ### Grain > Dust
 먼지, 머리카락, 스크래치.
@@ -320,13 +325,39 @@ Look 메뉴를 바꾸거나 `< Previous Look` / `Next Look >` 버튼을 누르�
 룩의 값은 제가 정한 근사값이고 실제 필름 데이터가 아닙니다.
 
 ## 7. 필름 스톡
-Negative > Stock 메뉴(45종):
+Negative > Stock 메뉴(67종):
 - **기본 스타일**: Neutral, Warm, Vivid, Vintage, Cross-Process, Bleach Bypass, B&W
-- **Kodak**: Portra 160, Portra 400, Portra 800, Ektar 100, Gold 200, Ultramax 400, ColorPlus 200, Vision3 50D, Vision3 250D, Vision3 500T, Ektachrome E100, Tri-X 400, T-Max 100, T-Max 400, Plus-X 125, Double-X 5222
-- **Fuji**: Velvia 50, Provia 100F, Astia 100F, Superia 400, Pro 400H, C200, Eterna 500T, Eterna Vivid, Acros 100, Neopan 400
+- **Kodak**: Portra 160, Portra 400, Portra 800, Ektar 100, Gold 200, Ultramax 400, ColorPlus 200, Vision3 50D, Vision3 250D, Vision3 500T, Ektachrome E100, Tri-X 400, T-Max 100, T-Max 400, Plus-X 125, Double-X 5222, Vision3 200T¹, Kodachrome 64¹, Pro Image 100¹, Gold 100¹, T-Max P3200¹
+- **Fuji**: Velvia 50, Provia 100F, Astia 100F, Superia 400, Pro 400H, C200, Eterna 500T, Eterna Vivid, Acros 100, Neopan 400, Pro 160NS¹, Reala 100¹, Velvia 100¹, Eterna 250D¹, Reala Ace¹, Classic Neg¹
 - **Agfa**: Vista 200, Vista 400, Optima 200, Precisa CT100, APX 100, APX 400
-- **Ilford**: HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 3200
-- **그 밖**: Cinestill 800T
+- **Ilford**: HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 3200, Delta 400¹, XP2 Super 400¹, Ortho Plus 80¹
+- **Cinestill**: 800T, 50D¹, 400D¹
+- **그 밖**: Lomography Color 800¹, Lomography Metropolis¹, Harman Phoenix 200¹, Fomapan 400¹, Kentmere 400¹, Rollei Retro 400S¹
+
+¹ 1.2.0에서 추가. 기존 프로젝트의 스톡 선택이 바뀌지 않도록 메뉴 끝(46번부터)에 붙어 있어 메뉴에서는 제조사별로 모여 있지 않습니다.
+
+1.2.0 추가 스톡의 특징:
+
+| 스톡 | 특징 |
+|---|---|
+| Kodak Vision3 200T | 500T와 같은 텅스텐 영화 필름 계열, 그레인이 더 곱고 할레이션이 약함 |
+| Kodak Kodachrome 64 | 높은 대비, 진한 빨강과 따뜻한 톤, 깊은 그림자, 고운 그레인 |
+| Kodak Pro Image 100 / Gold 100 | 따뜻한 일상용 컬러 네거티브, 중간 채도 |
+| Fuji Pro 160NS | 낮은 대비와 채도, 녹색이 살짝 강한 차가운 톤 |
+| Fuji Reala 100 | 자연스러운 색, 약간 차가운 중립 톤 |
+| Fuji Velvia 100 | Velvia 50보다 마젠타가 덜한 높은 채도와 대비 |
+| Fuji Eterna 250D | 낮은 대비와 채도의 데이라이트 영화 필름 |
+| Fuji Reala Ace | 후지 디지털 카메라의 필름 시뮬레이션 REALA ACE를 참고. 단단한 하이라이트와 깊은 그림자, 자연스러운 색이고, 채도가 높은 색일수록 더 눌러 주는 **채도 압축**을 씁니다 |
+| Fuji Classic Neg | 후지 필름 시뮬레이션 CLASSIC Neg.를 참고. 오래 묵힌 일반용 네거티브처럼 그림자는 청록·초록, 하이라이트는 마젠타로 갈리고(빨강·파랑 대비를 초록보다 높여 18% 회색 기준으로 갈라짐), 대비가 단단하며 채도는 약간 낮습니다. 채도 압축도 약하게 씁니다 |
+| Cinestill 50D / 400D | 렘젯이 없는 영화 필름이라 할레이션이 강함(기본 2배) |
+| Lomography Color 800 | 높은 채도, 따뜻한 톤, 굵은 그레인 |
+| Lomography Metropolis | 낮은 채도, 높은 대비, 바랜 색 |
+| Harman Phoenix 200 | 높은 대비와 주황 기운, 굵은 그레인, 할레이션 방지층이 없어 할레이션이 매우 강함(2.4배) |
+| Ilford Delta 400 / Kentmere 400 / Fomapan 400 | 일반 흑백(전정색성) 필름. 대비와 그레인 크기만 다름 |
+| Ilford XP2 Super 400 | 컬러 현상(C-41) 흑백, 부드러운 대비와 고운 그레인 |
+| Ilford Ortho Plus 80 | 오르토크로매틱: 빨강에 거의 반응하지 않아 빨간 물체와 입술이 어둡게, 하늘은 밝게 나옴 |
+| Kodak T-Max P3200 | 고감도 흑백, 굵은 그레인 |
+| Rollei Retro 400S | 빨강 감도가 높은 흑백, 피부가 밝고 파란 하늘이 어둡게 나옴 |
 
 - 스톡마다 그레인과 할레이션의 기본 강도가 다릅니다(예: Cinestill 800T는 할레이션이 강하고 Ektar와 Velvia는 그레인이 곱습니다). Grain과 Halation의 Strength는 그 위에 곱해집니다. Halation & Grain Only 모드에서는 스톡이 적용되지 않습니다.
 - 위에서 설명했듯 **실제 필름을 측정한 데이터가 아닌 근사값**입니다.
@@ -400,8 +431,8 @@ Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 
 파라미터 **Use GPU**를 끄면 두 경로 모두 CPU 엔진으로 처리합니다(1.0.0 리뷰에서 이 체크박스와 Output 메뉴가 실제로는 읽히지 않던 문제를 고쳤습니다).
 
-- 빌드에 CUDA/OpenCL/Metal SDK가 필요 없습니다. 드라이버(`nvcuda`, `OpenCL`)와 시스템 Metal 프레임워크를 실행 시점에 찾습니다. 커널은 하나(`src/gpu/film_kernels.cl`)이고 CUDA C++와 Metal(MSL)로는 실행 시점에 자동 변환합니다.
-- **CUDA는 NVRTC(CUDA 런타임 컴파일러) DLL/so가 필요합니다.** 일반 NVIDIA 드라이버에는 포함되어 있지 않습니다. 없으면 CUDA를 건너뛰고 OpenCL로 갑니다. `nvrtc64_*.dll`, `libnvrtc.so`가 CUDA Toolkit 폴더(`CUDA_PATH`)에 있으면 자동으로 찾습니다.
+- 드라이버(`nvcuda`, `OpenCL`)와 시스템 Metal 프레임워크는 실행 시점에 찾습니다. 커널은 하나(`src/gpu/film_kernels.cl`)이고, Metal(MSL)로는 실행 시점에 자동 변환합니다. CUDA용은 빌드할 때 미리 변환해 PTX로 컴파일해 둡니다(13장).
+- **CUDA는 NVIDIA 드라이버만 있으면 됩니다.** 커널은 빌드할 때 PTX(compute_52, GTX 900 시리즈 이후 모든 NVIDIA GPU)로 미리 컴파일되어 플러그인에 들어 있고, 드라이버가 처음 실행할 때 설치된 GPU에 맞게 변환합니다. 특정 GPU용 설정은 없습니다. 공식 빌드는 CUDA 12.0으로 만들므로 드라이버 527.41(Windows) / 525.60(Linux) 이상이 필요합니다. 드라이버가 더 오래되어 PTX를 읽지 못하면 CUDA Toolkit의 NVRTC가 있을 때 실행 시점에 컴파일하고, 그것도 없으면 OpenCL(자체 장치 경로) 또는 CPU 엔진(Resolve GPU 프레임 경로)으로 처리합니다. 로그에 `Using the precompiled CUDA kernels`가 있으면 미리 컴파일된 커널로 동작 중입니다.
 - **자체 테스트**: 각 백엔드는 처음 쓰기 전에 **두 장**을 GPU와 CPU로 각각 렌더링해 비교하고, 하나라도 어긋나면 그 백엔드를 쓰지 않고 CPU로 처리합니다. 한 장은 작은 이미지(96x54), 다른 한 장은 960x540 프레임으로 줄을 여러 구간으로 나눈 블러, 해상도를 낮춰 하는 블러(할레이션 최대 반경, 블룸, 아우라, 아큐턴스), 그레인 Size 경로를 모두 켠 것입니다.
 - **로그**: `%TEMP%\CoGemPro_gpu.log`(Windows) 또는 `/tmp/CoGemPro_gpu.log`(Linux/macOS). 어떤 백엔드가 선택됐는지, 자체 테스트의 `Self-test (...)` 줄과 `FAILED` 여부, 실패 원인이 적힙니다.
 - **환경변수**: `OPENFILM_GPU_BACKEND=cuda|opencl|metal|cpu`(백엔드 강제, 진단용), `OPENFILM_DISABLE_HOST_GPU=1`(Resolve GPU 프레임 경로 끄기), `OPENFILM_THREADS=N`(CPU 스레드 수, 기본은 전체 코어).
@@ -432,7 +463,8 @@ Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 1. OpenFX SDK: `git clone https://github.com/AcademySoftwareFoundation/openfx`
 2. `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOFX_SDK_DIR=/경로/openfx`
 3. `cmake --build build --config Release` → `build/CoGemPro.ofx.bundle`
-4. Resolve의 GPU 프레임 경로는 CMake 옵션 `OPENFILM_HOST_GPU`(기본 켜짐)로 빌드됩니다. 이 부분이 빌드되지 않으면 `-DOPENFILM_HOST_GPU=OFF`로 끄면 자체 장치 경로만 남습니다.
+4. **CUDA 커널 미리 컴파일(Windows/Linux)**: 빌드 PC에 CUDA Toolkit(`nvcc`)이 있으면 설정 단계에서 커널을 CUDA로 변환(`tools/gen_cuda.cpp`)하고 PTX로 컴파일해 플러그인에 넣습니다. 아키텍처는 그 nvcc가 지원하는 가장 낮은 것(CUDA 12.x는 compute_52, 13.x는 compute_75)이며 `-DOPENFILM_PTX_ARCH=`로 바꿀 수 있습니다. nvcc가 없거나 실패하면 경고만 내고 PTX 없이 빌드합니다(이때 CUDA는 실행 PC에 NVRTC가 있어야 함). 배포용 빌드는 `-DOPENFILM_REQUIRE_CUDA_PTX=ON`으로 PTX가 없으면 실패하게 합니다(GitHub Actions는 CUDA 12.0을 설치해 이렇게 빌드). Windows에서는 Developer Command Prompt처럼 MSVC 환경에서 설정해야 nvcc가 동작합니다.
+5. Resolve의 GPU 프레임 경로는 CMake 옵션 `OPENFILM_HOST_GPU`(기본 켜짐)로 빌드됩니다. 이 부분이 빌드되지 않으면 `-DOPENFILM_HOST_GPU=OFF`로 끄면 자체 장치 경로만 남습니다.
 
 **설치 프로그램**: Windows는 Inno Setup 설치 후 `iscc installer\windows\CoGemPro.iss`, macOS는 `./installer/macos/build_pkg.sh`(배포용은 Developer ID 서명과 공증 필요), Linux는 `./installer/linux/build_deb.sh`. 세 OS를 한 번에: 이 폴더를 GitHub에 올리면 `.github/workflows/build.yml`이 각 OS에서 빌드와 테스트를 하고 설치 프로그램을 Artifacts로 올립니다. 코드 서명은 `docs/SIGNING.md`를 보세요.
 
@@ -441,8 +473,9 @@ Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_engine.cpp -o t && ./t
 g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_gpu.cpp -o tg -ldl && ./tg
 bash tests/run_dialect_tests.sh
+bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라이버)
 ```
-엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다).
+엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
 
 **속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 4가지의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
 
@@ -451,6 +484,26 @@ bash tests/run_dialect_tests.sh
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.2.0
+**버그 수정**
+- **품질 검수 결과 수정**:
+  - **채도 높은 하이라이트**: 일부 스톱(Velvia, Kodachrome, Ektar 등 17종)에서 채도가 높은 색의 한 채널이 네거티브 단계에서 0 아래로 밀려, 밝은 빨강·초록이 노랑·주황에 고정되고 순수한 파랑은 노출을 올려도 밝아지지 않았습니다. Cross-Process는 +7스톱 이상의 흰 하이라이트가 갑자기 노랗게 꺾였고, Negative 모드 출력이 -221까지 내려갔습니다. 이제 채널을 가장 밝은 채널의 작은 비율(약 1%) 이상으로 부드럽게 유지해, 정상 노출의 색은 거의 그대로이고 아주 밝은 색은 흰색으로 풀립니다.
+  - **그레인 크기의 해상도 의존**: 5장 Grain의 "그레인의 동작" 참고.
+  - **Lab Contrast의 꺾임**: 18% 회색에서 기울기가 약 20% 끊겨 부드러운 그라데이션에 선이 보일 수 있었습니다. 이제 약 반 스톱에 걸쳐 매끄럽게 이어집니다.
+  - **Color Density의 꺾임**: 회색을 지나며 색 기운이 바뀌는 스톡(Portra 4%, Velvia 7%, Cross-Process 60%)에서 회색 지점에 기울기 꺾임이 있었습니다. 이제 매끄럽습니다(Cross-Process에서 Density를 극단으로 줄 때만 1/4스톱에 걸친 완만한 굽힘이 남음).
+- **그레인 노출 보존과 농도별 질감**: 강한 그레인이 그림자를 최대 약 +1스톱 밝게 하던 문제를 고쳤고, 그레인 질감이 네거티브 농도를 따르게 했습니다(5장 Grain).
+
+**새 기능**
+- **필름 스톡 22종 추가(67종)**: 컬러 15종(Kodak Vision3 200T, Kodachrome 64, Pro Image 100, Gold 100, Fuji Pro 160NS, Reala 100, Velvia 100, Eterna 250D, Cinestill 50D, 400D, Lomography Color 800, Metropolis, Harman Phoenix 200, Fuji Reala Ace, Fuji Classic Neg), 흑백 7종(Ilford Delta 400, XP2 Super 400, Ortho Plus 80, Kodak T-Max P3200, Fomapan 400, Kentmere 400, Rollei Retro 400S). 기존 스톡과 마찬가지로 측정값이 아닌 특징 기반 근사값입니다(7장). 메뉴 끝에 붙여 기존 프로젝트의 스톡 선택은 그대로입니다.
+- **스톡 채도 압축**: 채도가 높은 색일수록 더 많이 눌러 주는 스톡 항목을 추가했습니다(CPU와 GPU 같은 식, Fuji Reala Ace와 Classic Neg가 사용). 무채색은 바뀌지 않고, 이 값이 0인 다른 스톡의 결과는 이전과 같습니다.
+
+### 1.1.2
+**버그 수정**
+- **엔비디아 GPU면 CUDA로 동작**: 이전에는 CUDA 커널을 실행 시점에 NVRTC로 컴파일해서, NVRTC가 들어 있는 CUDA Toolkit을 설치한 PC에서만 CUDA를 쓸 수 있었습니다(대부분의 PC는 OpenCL 또는 CPU로 처리됨). 이제 빌드할 때 커널을 PTX로 미리 컴파일해 넣어, NVIDIA 드라이버만 있으면 GTX 900 시리즈 이후 모든 GPU에서 CUDA로 동작합니다. 특정 GPU에 맞춘 설정은 없고 드라이버가 설치된 GPU에 맞게 변환합니다. NVRTC 경로는 PTX를 읽지 못하는 오래된 드라이버용 대체 수단으로만 남았습니다.
+- **새 GPU에서 CUDA를 쓰지 못하던 문제**: CUDA 커널은 NVRTC로 GPU 아키텍처에 맞춰 컴파일하는데, 설치된 NVRTC가 GPU보다 오래되면 컴파일이 실패해 CUDA를 쓰지 못했습니다(예: RTX 50 시리즈는 compute_120이 필요해 NVRTC 12.8 이상이 있어야 하지만, 12.0~12.7도 같은 파일명이라 그대로 선택됨). 이제 NVRTC가 지원하는 가장 높은 아키텍처로 컴파일하고 드라이버가 새 GPU용으로 변환합니다. 실제로 쓴 아키텍처는 GPU 로그에 남습니다.
+- **NVRTC가 없을 때 프레임 실패**: NVRTC는 그래픽 드라이버에 포함되지 않고 CUDA Toolkit에 들어 있습니다. Toolkit이 없는 PC에서 Resolve가 CUDA 모드로 렌더하면 프레임이 실패했습니다. 이제 드라이버만으로 Resolve의 GPU 프레임을 읽고 써서 CPU 엔진으로 처리합니다(커널 컴파일이나 GPU 자체 테스트가 실패해도 같음). 자체 컨텍스트 경로는 전처럼 OpenCL로 넘어갑니다.
+- **VRAM이 계속 쌓이던 문제**: GPU 버퍼 풀이 한 번 쓴 크기의 버퍼를 모두 계속 잡고 있어, 뷰어 해상도나 타임라인 해상도가 바뀔 때마다 VRAM 사용량이 늘었습니다(8K 한 크기에 약 1.5GB). 이제 4프레임 동안 쓰지 않은 크기의 버퍼는 반납하고, 할당에 실패하면 남는 버퍼를 모두 비운 뒤 한 번 더 시도합니다. 같은 해상도로 렌더하는 동안에는 전처럼 새로 할당하지 않습니다.
+
 ### 1.1.1
 **새 기능**
 - **Source 메뉴**: 항목을 "감마 / 색공간"으로 표기합니다(예: `Sony S-Log3 / S-Gamut3.Cine`). Sony S-Log2 / S-Gamut, Nikon N-Log / Rec.2020, DJI D-Log / D-Gamut, Leica L-Log / Rec.2020, Canon Log / Cinema Gamut을 추가했습니다(23종, 8장). 메뉴 번호는 그대로라 기존 프로젝트는 같은 소스로 열립니다.

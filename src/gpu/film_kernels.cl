@@ -429,6 +429,22 @@ __kernel void k_negcolor(__global float* R, __global float* G, __global float* B
         float L = luma3(c[0], c[1], c[2]);
         float sat = P[PI_STK_SAT];
         for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * sat;
+        float scomp = P[PI_STK_SATCOMP];
+        if (scomp > 0.0f) {
+            float mx = fmax(c[0], fmax(c[1], c[2])), mn = fmin(c[0], fmin(c[1], c[2]));
+            float s = fmin((mx - mn) / fmax(mx, 1e-4f), 2.0f);
+            float f = 1.0f / (1.0f + scomp * s);
+            for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * f;
+        }
+        {   /* chroma floor (FilmEngine.h chromaFloor) */
+            float m = fmax(c[0], fmax(c[1], c[2]));
+            if (m > 1e-8f) {
+                for (int k = 0; k < 3; ++k) {
+                    float u = c[k] / (m * 0.03f);
+                    if (u < 1.0f) c[k] = m * 0.03f * (0.3f + 0.7f * exp((u - 1.0f) / 0.7f));
+                }
+            }
+        }
         float bleach = P[PI_STK_BLEACH];
         if (bleach > 0.0f) {
             float Lb = fromStops(stopsOf(fmax(L, 1e-6f)) * 1.35f);
@@ -449,27 +465,44 @@ __kernel void k_scale(__global float* a, float g) {
     a[i] *= g;
 }
 
+/* grain: exposure-preserving shift table (FilmEngine.h GrainLut: 193 exposures x 24 grain sigmas per channel, bilinear) */
+static float grainLutAt(__global const float* lut, int k, float x, float sg, __constant float* P) {
+    float fx = clampf((x - P[PI_GL_X0]) / P[PI_GL_DX], 0.0f, 192.0f);
+    float fs = P[PI_GL_SMAX] > 0.0f ? clampf(sg / P[PI_GL_SMAX] * 23.0f, 0.0f, 23.0f) : 0.0f;
+    int ix = (int)fx, is = (int)fs;
+    ix = ix < 191 ? ix : 191; is = is < 22 ? is : 22;
+    fx -= (float)ix; fs -= (float)is;
+    int o = (k * 24 + is) * 193 + ix;
+    float a = lut[o] + (lut[o + 1] - lut[o]) * fx, b = lut[o + 193] + (lut[o + 194] - lut[o + 193]) * fx;
+    return a + (b - a) * fs;
+}
+
 __kernel void k_grain_apply(__global float* R, __global float* G, __global float* B,
-                            __global const float* nL, __global const float* nR, __global const float* nG,
+                            __global const float* nL, __global const float* nF, __global const float* nR, __global const float* nG,
                             __global const float* nB, __global const float* sL, __global const float* sC,
-                            __constant float* P) {
+                            __global const float* glut, __constant float* P) {
     uint i = (uint)get_global_id(0);
     float c[3];
     c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
-    float v = clampf(1.0f / (1.0f + exp(-(0.6f * stopsOf(luma3(c[0], c[1], c[2])) - 0.2f))), 0.0f, 1.0f);
+    float lx = stopsOf(luma3(c[0], c[1], c[2]));
+    float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
     float zg = v < 0.5f ? lerpf(P[PI_GR_TONE0], P[PI_GR_TONE1], v / 0.5f) : lerpf(P[PI_GR_TONE1], P[PI_GR_TONE2], (v - 0.5f) / 0.5f);
     float amp = P[PI_GR_AMP] * zg;
     float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB];
     int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f;
+    float dl = 0.67f + 0.18f * lx;
+    float D = 0.03f + 0.1f * log(1.0f + exp(dl / 0.1f));
+    float w = tanh(0.5756463f * D);
+    float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
+    float sa = P[PI_GR_STREAK];
+    float sh[3];
+    for (int k = 0; k < 3; ++k) sh[k] = grainLutAt(glut, k, stopsOf(c[k]), amp * P[PI_GR_CH0 + k], P);
     for (int k = 0; k < 3; ++k) {
         float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
-        float n = (nL[i] * (1.0f - sat) + nc * sat) * norm;
+        float n = (nl * (1.0f - sat) + nc * sat) * norm;
         if (gb != 0.0f) n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f - gb);
-        float st = amp * P[PI_GR_CH0 + k] * n;
-        if (hasStreak) {
-            float a = P[PI_GR_STREAK];
-            st += a * sL[i] + a * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
-        }
+        float st = amp * P[PI_GR_CH0 + k] * n + sh[k];
+        if (hasStreak) st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
         c[k] *= exp2(st);
     }
     R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
@@ -508,7 +541,10 @@ __kernel void k_lab(__global float* R, __global float* G, __global float* B, __c
     for (int k = 0; k < 3; ++k) {
         float x = stopsOf(c[k]) + P[PI_LAB_L0 + k];
         x += P[PI_LAB_PUSH] * 0.45f * (1.0f - smooth01(-5.0f, 1.0f, x));
-        x *= (x > 0.0f ? 1.0f + P[PI_LAB_CONTRAST] * 0.30f : 1.0f + P[PI_LAB_CONTRAST] * 0.10f);
+        {   /* labContrastCurve (FilmEngine.h) */
+            float ca = 1.0f + P[PI_LAB_CONTRAST] * 0.10f, cb = 1.0f + P[PI_LAB_CONTRAST] * 0.30f;
+            x = ca * x + (cb - ca) * 0.5f * (log(1.0f + exp(-fabs(x) / 0.5f)) + fmax(x, 0.0f) / 0.5f - 0.69314718f);
+        }
         if (split > 0.0f) {
             float t = Lx - P[PI_LAB_SPLIT_PIVOT];
             float at = fabs(t);
@@ -531,7 +567,7 @@ __kernel void k_lab(__global float* R, __global float* G, __global float* B, __c
     if (vib >= 0.0f) satGain += vib * 0.9f * (1.0f - chroma) * (1.0f - 0.6f * skin);
     else satGain += vib;
     if (satGain < 0.0f) satGain = 0.0f;
-    float dens = exp2(P[PI_LAB_DENS] * chroma * 0.6f);
+    float dens = exp2(P[PI_LAB_DENS] * ((sqrt(chroma * chroma + 0.0025f) - 0.05f) * 1.0526315f) * 0.6f);
     R[i] = (L + (c[0] - L) * satGain) * dens;
     G[i] = (L + (c[1] - L) * satGain) * dens;
     B[i] = (L + (c[2] - L) * satGain) * dens;

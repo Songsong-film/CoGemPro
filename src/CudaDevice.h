@@ -2,6 +2,7 @@
 // toolkit is needed to build. Kernels are translated from the OpenCL C source and compiled to PTX by NVRTC; the driver
 // JIT-compiles the PTX for the installed GPU. If anything is missing create*() returns nullptr (caller falls back).
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -63,6 +64,10 @@ struct Api {
     nvrtcResult (*nvrtcGetProgramLogSize)(nvrtcProgram, size_t*) = nullptr;
     nvrtcResult (*nvrtcGetProgramLog)(nvrtcProgram, char*) = nullptr;
     nvrtcResult (*nvrtcDestroyProgram)(nvrtcProgram*) = nullptr;
+    nvrtcResult (*nvrtcGetNumSupportedArchs)(int*) = nullptr;   // optional (NVRTC 11.2+)
+    nvrtcResult (*nvrtcGetSupportedArchs)(int*) = nullptr;      // optional (NVRTC 11.2+)
+    bool nvrtc = false;              // false: the driver works but kernels cannot be compiled (buffer access only)
+    std::string nvrtcWhy;
 };
 
 inline void* openLib(const char* name) {
@@ -132,14 +137,16 @@ inline const Api* loadApi(std::string& log) {
 #endif
                 void* rt = nullptr;
                 for (size_t i = 0; i < names.size() && !rt; ++i) rt = openLib(names[i].c_str());
-                if (!rt) { why = "NVRTC (CUDA runtime compiler) not found; CUDA path unavailable (OpenCL is used instead).\n"; }
+                state = 1;                 // the driver alone is enough to reach the host's CUDA frames
+                if (!rt) { api.nvrtcWhy = "NVRTC (CUDA runtime compiler, part of the CUDA Toolkit) not found.\n"; }
                 else {
 #define FILM_NV(name) api.name = (decltype(api.name))sym(rt, #name)
                     FILM_NV(nvrtcCreateProgram); FILM_NV(nvrtcCompileProgram); FILM_NV(nvrtcGetPTXSize); FILM_NV(nvrtcGetPTX);
                     FILM_NV(nvrtcGetProgramLogSize); FILM_NV(nvrtcGetProgramLog); FILM_NV(nvrtcDestroyProgram);
-                    if (api.nvrtcCreateProgram && api.nvrtcCompileProgram && api.nvrtcGetPTXSize && api.nvrtcGetPTX && api.nvrtcGetProgramLogSize &&
-                        api.nvrtcGetProgramLog && api.nvrtcDestroyProgram) state = 1;
-                    else why = "NVRTC is missing required entry points.\n";
+                    FILM_NV(nvrtcGetNumSupportedArchs); FILM_NV(nvrtcGetSupportedArchs);
+                    api.nvrtc = api.nvrtcCreateProgram && api.nvrtcCompileProgram && api.nvrtcGetPTXSize && api.nvrtcGetPTX &&
+                                api.nvrtcGetProgramLogSize && api.nvrtcGetProgramLog && api.nvrtcDestroyProgram;
+                    if (!api.nvrtc) api.nvrtcWhy = "NVRTC is missing required entry points.\n";
                 }
             }
         }
@@ -211,6 +218,8 @@ public:
     bool sync() override { bind(); return (stream_ ? api_->cuStreamSynchronize((cu::CUstream)stream_) : api_->cuCtxSynchronize()) == 0; }
     void setQueue(void* stream) override { stream_ = stream; }
 
+    bool canCompute() const override { return !fn_.empty(); }
+
     bool launch(const char* kernel, size_t n, const std::vector<Arg>& args) override {
         std::map<std::string, cu::CUfunction>::iterator it = fn_.find(kernel);
         if (it == fn_.end() || n == 0) return false;
@@ -234,11 +243,80 @@ public:
 private:
     CudaDevice() {}
 
+    // Architectures to compile for, best first. NVRTC can only target architectures it knows: an NVRTC older than the GPU
+    // (e.g. NVRTC 12.0-12.7 with an RTX 50-series card, compute_120, which needs 12.8+; all 12.x share one DLL name) fails for the
+    // device's own architecture. PTX for an older architecture is JIT-compiled forward by the driver, so the newest architecture
+    // NVRTC supports that is not above the device's is used, then older ones.
+    std::vector<int> archCandidates(int devArch) const {
+        std::vector<int> c;
+        int n = 0;
+        if (api_->nvrtcGetNumSupportedArchs && api_->nvrtcGetSupportedArchs && api_->nvrtcGetNumSupportedArchs(&n) == 0 && n > 0) {
+            std::vector<int> a((size_t)n);
+            if (api_->nvrtcGetSupportedArchs(a.data()) == 0)
+                for (int i = 0; i < n; ++i) if (a[(size_t)i] <= devArch) c.push_back(a[(size_t)i]);
+        }
+        if (c.empty()) {                                   // NVRTC older than 11.2: no list, try the device's own architecture, then older ones
+            static const int known[] = {120, 100, 90, 89, 87, 86, 80, 75, 72, 70, 61, 60, 53, 52};
+            c.push_back(devArch);
+            for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); ++i) if (known[i] < devArch) c.push_back(known[i]);
+        }
+        std::sort(c.begin(), c.end(), [](int x, int y) { return x > y; });
+        c.erase(std::unique(c.begin(), c.end()), c.end());
+        if (c.size() > 4) c.resize(4);                     // each failed attempt costs a compile
+        return c;
+    }
+
+    bool buildKernels(const char* clSource, int devArch, std::string& log) {
+        const std::string src = translateKernels(clSource, DIALECT_CUDA);
+        const std::vector<int> archs = archCandidates(devArch);
+        std::string ptx;
+        for (size_t k = 0; k < archs.size() && ptx.empty(); ++k) {
+            cu::nvrtcProgram prog = nullptr;
+            if (api_->nvrtcCreateProgram(&prog, src.c_str(), "film_kernels.cu", 0, nullptr, nullptr) != 0) { log += "nvrtcCreateProgram failed.\n"; return false; }
+            const std::string arch = "--gpu-architecture=compute_" + std::to_string(archs[k]);
+            const char* opts[] = {arch.c_str(), "--std=c++14"};
+            const int cr = api_->nvrtcCompileProgram(prog, 2, opts);
+            if (cr == 0) {
+                size_t ps = 0; api_->nvrtcGetPTXSize(prog, &ps);
+                ptx.assign(ps, '\0'); api_->nvrtcGetPTX(prog, &ptx[0]);
+                if (archs[k] != devArch) log += "NVRTC cannot target compute_" + std::to_string(devArch) + "; using compute_" + std::to_string(archs[k]) + " (driver JIT).\n";
+            } else {
+                size_t ls = 0; api_->nvrtcGetProgramLogSize(prog, &ls);
+                std::string plog(ls ? ls : 1, '\0'); if (ls) api_->nvrtcGetProgramLog(prog, &plog[0]);
+                log += "NVRTC compile for compute_" + std::to_string(archs[k]) + " failed" + (plog.size() > 1 ? ":\n" + plog : std::string(".")) + "\n";
+            }
+            api_->nvrtcDestroyProgram(&prog);
+        }
+        if (ptx.empty()) return false;
+        return loadModule(ptx.c_str(), log);
+    }
+
+    bool loadModule(const char* ptx, std::string& log) {
+        cu::CUcontext prev = nullptr;
+        if (hostMode_) { api_->cuCtxGetCurrent(&prev); api_->cuCtxSetCurrent(ctx_); } else bind();   // the module belongs to ctx_
+        bool ok = api_->cuModuleLoadData(&mod_, ptx) == 0;
+        if (!ok) { mod_ = nullptr; log += "cuModuleLoadData failed (PTX JIT).\n"; }
+        for (size_t i = 0; ok && i < kNumKernels; ++i) {
+            cu::CUfunction f = nullptr;
+            if (api_->cuModuleGetFunction(&f, mod_, kKernelNames[i]) != 0 || !f) { log += std::string("Missing CUDA kernel: ") + kKernelNames[i] + "\n"; ok = false; break; }
+            fn_[kKernelNames[i]] = f;
+        }
+        if (!ok) {
+            fn_.clear();
+            if (mod_ && api_->cuModuleUnload) api_->cuModuleUnload(mod_);
+            mod_ = nullptr;
+        }
+        if (hostMode_) api_->cuCtxSetCurrent(prev);
+        return ok;
+    }
+
     void bind() { if (!hostMode_ && api_) api_->cuCtxSetCurrent(ctx_); }
 
     static std::unique_ptr<Device> make(const char* clSource, bool host, std::string& log) {
         const cu::Api* api = cu::loadApi(log);
         if (!api) return nullptr;
+        const char* ptx = cudaPtxRef();
+        if (!host && !api->nvrtc && !ptx) { log += api->nvrtcWhy + "CUDA path unavailable (OpenCL is used instead).\n"; return nullptr; }
         std::unique_ptr<CudaDevice> d(new CudaDevice());
         d->api_ = api; d->hostMode_ = host;
         if (api->cuInit(0) != 0) { log += "cuInit failed.\n"; return nullptr; }
@@ -265,25 +343,21 @@ private:
         api->cuDeviceGetAttribute(&maj, 75, dev); api->cuDeviceGetAttribute(&min, 76, dev);
         if (maj <= 0) { maj = 5; min = 0; }
 
-        // translate + compile (NVRTC) -> PTX -> module
-        const std::string src = translateKernels(clSource, DIALECT_CUDA);
-        cu::nvrtcProgram prog = nullptr;
-        if (api->nvrtcCreateProgram(&prog, src.c_str(), "film_kernels.cu", 0, nullptr, nullptr) != 0) { log += "nvrtcCreateProgram failed.\n"; return nullptr; }
-        const std::string arch = "--gpu-architecture=compute_" + std::to_string(maj) + std::to_string(min);
-        const char* opts[] = {arch.c_str(), "--std=c++14"};
-        const int cr = api->nvrtcCompileProgram(prog, 2, opts);
-        size_t ls = 0; api->nvrtcGetProgramLogSize(prog, &ls);
-        std::string plog(ls ? ls : 1, '\0'); if (ls) api->nvrtcGetProgramLog(prog, &plog[0]);
-        if (cr != 0) { log += "NVRTC compile failed:\n" + plog + "\n"; api->nvrtcDestroyProgram(&prog); return nullptr; }
-        size_t ps = 0; api->nvrtcGetPTXSize(prog, &ps);
-        std::string ptx(ps, '\0'); api->nvrtcGetPTX(prog, &ptx[0]);
-        api->nvrtcDestroyProgram(&prog);
-        if (!host) api->cuCtxSetCurrent(d->ctx_);
-        if (api->cuModuleLoadData(&d->mod_, ptx.c_str()) != 0) { log += "cuModuleLoadData failed (PTX JIT).\n"; return nullptr; }
-        for (size_t i = 0; i < kNumKernels; ++i) {
-            cu::CUfunction f = nullptr;
-            if (api->cuModuleGetFunction(&f, d->mod_, kKernelNames[i]) != 0 || !f) { log += std::string("Missing CUDA kernel: ") + kKernelNames[i] + "\n"; return nullptr; }
-            d->fn_[kKernelNames[i]] = f;
+        // 1) the PTX precompiled at build time: needs only the display driver, which JIT-compiles it for this GPU
+        // 2) otherwise compile at run time with NVRTC (CUDA Toolkit)
+        // 3) otherwise, with the host's frames, a buffer-only device moves them to and from the CPU engine
+        bool built = false;
+        if (ptx) {
+            built = d->loadModule(ptx, log);
+            log += built ? "Using the precompiled CUDA kernels (PTX, JIT-compiled by the driver).\n"
+                         : "The precompiled CUDA kernels could not be loaded (display driver older than the build's CUDA Toolkit?).\n";
+        }
+        if (!built && api->nvrtc) built = d->buildKernels(clSource, maj * 10 + min, log);
+        else if (!built) log += api->nvrtcWhy;
+        if (!built) {
+            if (!host) return nullptr;
+            log += "Kernels unavailable; the host's CUDA frames are processed by the CPU engine.\n";
+            d->fn_.clear();
         }
         return std::unique_ptr<Device>(d.release());
     }

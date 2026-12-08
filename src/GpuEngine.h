@@ -84,7 +84,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_NEG_FOG] = stockRef.fog * (1.0f - P.defog);
         B[PI_NEG_GAMUT] = P.gamutComp;
         for (int c = 0; c < 3; ++c) { B[PI_STK_CAST + c] = stockRef.cast[c]; B[PI_STK_SLOPE + c] = stockRef.slope[c]; B[PI_STK_MONOW + c] = stockRef.monoW[c]; }
-        B[PI_STK_SAT] = stockRef.sat; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
+        B[PI_STK_SAT] = stockRef.sat; B[PI_STK_SATCOMP] = stockRef.satComp; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
         for (int i = 0; i < 9; ++i) B[PI_STK_MIX + i] = stockRef.mix[i];
     }
 
@@ -99,6 +99,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_GR_TONE0] = P.gSh; B[PI_GR_TONE1] = P.gMid; B[PI_GR_TONE2] = P.gHi;
         B[PI_GR_STREAK] = P.grainStreaks * 0.25f;
         B[PI_GR_HASSTREAK] = P.grainStreaks > 0.0f ? 1.0f : 0.0f;
+        { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP]); }
         B[PI_DUST_STR] = P.dustStrength;
     }
 
@@ -164,6 +165,7 @@ public:
 
     bool renderCore(const Params& P, const Buf& srcBuf, int srcRow, const Buf& dstBuf, int dstRow, int W, int H) {
         fail_ = false;
+        trimPool();
         const size_t N = (size_t)W * H;
         if (N == 0 || N > 0x7fffffffu) return false;
         const float scale = (float)W / 1920.0f;
@@ -274,8 +276,10 @@ public:
                 const float sat = effectiveGrainSat(P);
                 const float gm = grainSizeMul(P) * grainSoftMul(P);
                 const float rrx = grainRadiusReal(sig, gm), rry = grainRadiusReal(sig * desq, gm), shp = grainShape(P);
-                Lease nL(this, plane), nR(this, 0), nG(this, 0), nB(this, 0), sL(this, 0), sC(this, 0);
-                noiseRad(nL, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, rrx, rry, shp, W, H);
+                Lease nL(this, plane), nF(this, plane), nR(this, 0), nG(this, 0), nB(this, 0), sL(this, 0), sC(this, 0);
+                // luma grain: coarse + fine field (texture follows the negative density, FilmEngine.h grainFineShare)
+                noiseRad(nL, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, grainRadiusReal(sig * kGrainCoarse, gm), grainRadiusReal(sig * desq * kGrainCoarse, gm), shp, W, H);
+                noiseRad(nF, base ^ 0x7777u, fseed ^ 0xA7u, 1.0f, grainRadiusReal(sig * kGrainFine, gm), grainRadiusReal(sig * desq * kGrainFine, gm), shp, W, H);
                 if (sat > 0.001f) {
                     nR.reset(plane); nG.reset(plane); nB.reset(plane);
                     noiseRad(nR, base ^ 0x2222u, fseed ^ 0xB2u, 1.0f, rrx, rry, shp, W, H);
@@ -290,7 +294,14 @@ public:
                 // unused optional planes are bound to a real buffer (never read: flags in the parameter block)
                 const Buf& bR = nR.b.h ? nR.b : nL.b; const Buf& bG = nG.b.h ? nG.b : nL.b; const Buf& bB = nB.b.h ? nB.b : nL.b;
                 const Buf& bSL = sL.b.h ? sL.b : nL.b; const Buf& bSC = sC.b.h ? sC.b : nL.b;
-                K("k_grain_apply", N, {R.b, G.b, B.b, nL.b, bR, bG, bB, bSL, bSC, mP.b});
+                // exposure-preserving shift table (same as the CPU engine), uploaded with its position in the parameter block
+                const float lutAmp = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)].grainAmp * grainIsoAmp(P) * P.grainStrength *
+                                     (P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].grainMul);
+                const std::vector<float> key = grainLutKey(P, lutAmp, P.grainStreaks * 0.25f);
+                if (key != lutKey_) { makeGrainLut(P, lutAmp, P.grainStreaks * 0.25f, lut_); lutKey_ = key; }   // ~10 ms: only on a change
+                Lease lut(this, lut_.mu.size() * sizeof(float));
+                if (!fail_ && !dev_.write(lut.b, lut_.mu.data(), lut_.mu.size() * sizeof(float))) fail_ = true;
+                K("k_grain_apply", N, {R.b, G.b, B.b, nL.b, nF.b, bR, bG, bB, bSL, bSC, lut.b, mP.b});
             }
 
             if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
@@ -322,13 +333,38 @@ private:
     };
 
     Buf get(size_t bytes) {
-        for (size_t i = 0; i < free_.size(); ++i)
-            if (free_[i].bytes == bytes) { Buf b = free_[i]; free_.erase(free_.begin() + (std::ptrdiff_t)i); return b; }
+        for (size_t i = free_.size(); i-- > 0;)          // most recently returned first, so surplus buffers of a size can age out
+            if (free_[i].bytes == bytes) {
+                Buf b = free_[i];
+                free_.erase(free_.begin() + (std::ptrdiff_t)i); used_.erase(used_.begin() + (std::ptrdiff_t)i);
+                return b;
+            }
         Buf b = dev_.alloc(bytes);
+        if (!b.h) {                                   // out of memory: drop every idle buffer and try once more
+            releaseIdle(0);
+            b = dev_.alloc(bytes);
+        }
         if (!b.h) fail_ = true;
         return b;
     }
-    void put(Buf& b) { if (b.h) free_.push_back(b); b = Buf(); }
+    void put(Buf& b) { if (b.h) { free_.push_back(b); used_.push_back(frame_); } b = Buf(); }
+
+    // The pool keeps buffers between frames so a steady resolution allocates nothing. Sizes not used for kPoolFrames frames
+    // (the viewer switched resolution, a different timeline, a render finished) are given back to the GPU; before, every size
+    // ever seen stayed allocated (about 1.5 GB per 8K size).
+    static const unsigned kPoolFrames = 4;
+    void trimPool() { ++frame_; releaseIdle(kPoolFrames); }
+    void releaseIdle(unsigned age) {
+        size_t k = 0;
+        for (size_t i = 0; i < free_.size(); ++i) {
+            if (frame_ - used_[i] >= age) { dev_.release(free_[i]); continue; }
+            free_[k] = free_[i]; used_[k] = used_[i]; ++k;
+        }
+        free_.resize(k); used_.resize(k);
+    }
+public:
+    size_t pooledBytes() const { size_t n = 0; for (size_t i = 0; i < free_.size(); ++i) n += free_[i].bytes; return n; }   // diagnostics / tests
+private:
 
     void K(const char* name, size_t n, const std::vector<Arg>& args) {
         if (fail_) return;
@@ -422,6 +458,9 @@ private:
 
     Device& dev_;
     std::vector<Buf> free_;
+    GrainLut lut_; std::vector<float> lutKey_;   // grain mean-shift table, rebuilt only when its settings change
+    std::vector<unsigned> used_;   // frame_ at which each free buffer was last returned
+    unsigned frame_ = 0;
     bool fail_ = false;
 };
 

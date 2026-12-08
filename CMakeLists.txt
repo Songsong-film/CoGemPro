@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CoGemPro VERSION 1.1.1 LANGUAGES CXX)
+project(CoGemPro VERSION 1.2.0 LANGUAGES CXX)
 if(APPLE)
   enable_language(OBJCXX)
 endif()
@@ -33,6 +33,66 @@ set(_all "${_idx}0a${_cl}00")
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _arr "${_all}")
 file(WRITE "${CMAKE_BINARY_DIR}/gen/film_kernels_data.h" "static const char kFilmKernelsSrc[] = {${_arr}};\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KERNEL_IDX}" "${KERNEL_CL}")
+
+# ---- precompiled CUDA kernels (PTX). With them CUDA works on any NVIDIA GPU with just the display driver: the driver
+# JIT-compiles the PTX for the installed GPU. Without them (no nvcc here) the plug-in compiles the kernels at run time with
+# NVRTC, which is part of the CUDA Toolkit and missing on most PCs (OpenCL is used there). Not used on macOS.
+option(OPENFILM_CUDA_PTX "Precompile the CUDA kernels to PTX with nvcc (needs the CUDA Toolkit at build time)" ON)
+option(OPENFILM_REQUIRE_CUDA_PTX "Fail the configure step if the PTX cannot be built (release builds)" OFF)
+set(_ptx_ok FALSE)
+if(OPENFILM_CUDA_PTX AND NOT APPLE)
+  find_program(NVCC_EXE nvcc HINTS "$ENV{CUDA_PATH}/bin" "/usr/local/cuda/bin")
+  if(NVCC_EXE)
+    execute_process(COMMAND "${NVCC_EXE}" --version OUTPUT_VARIABLE _nvv ERROR_QUIET)
+    string(REGEX MATCH "release ([0-9]+)\\.([0-9]+)" _m "${_nvv}")
+    set(_nvmaj "${CMAKE_MATCH_1}")
+    # the lowest architecture this nvcc still targets; PTX runs on that generation and every newer one
+    if(_nvmaj AND _nvmaj GREATER_EQUAL 13)
+      set(_arch 75)
+    else()
+      set(_arch 52)
+    endif()
+    set(OPENFILM_PTX_ARCH "" CACHE STRING "Override compute_XX for the precompiled PTX (empty: lowest the nvcc supports)")
+    if(OPENFILM_PTX_ARCH)
+      set(_arch "${OPENFILM_PTX_ARCH}")
+    endif()
+    set(_gen "${CMAKE_BINARY_DIR}/gen")
+    file(MAKE_DIRECTORY "${_gen}")
+    try_run(_gen_run _gen_compile "${CMAKE_BINARY_DIR}/gen_cuda_build" "${CMAKE_SOURCE_DIR}/tools/gen_cuda.cpp"
+            CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_SOURCE_DIR}/src"
+            COMPILE_OUTPUT_VARIABLE _gen_log
+            ARGS "${KERNEL_IDX}" "${KERNEL_CL}" "${_gen}/film_kernels.cu")
+    if(_gen_compile AND _gen_run EQUAL 0)
+      set(_ccbin "")
+      if(MSVC)
+        # only device code is compiled: a Visual Studio newer than this nvcc knows is fine for that
+        set(_ccbin -ccbin "${CMAKE_CXX_COMPILER}" -allow-unsupported-compiler)
+      endif()
+      execute_process(COMMAND "${NVCC_EXE}" ${_ccbin} -ptx --std=c++14 "-arch=compute_${_arch}"
+                              "${_gen}/film_kernels.cu" -o "${_gen}/film_kernels.ptx"
+                      RESULT_VARIABLE _nvr OUTPUT_VARIABLE _nvo ERROR_VARIABLE _nve)
+      if(_nvr EQUAL 0 AND EXISTS "${_gen}/film_kernels.ptx")
+        file(READ "${_gen}/film_kernels.ptx" _ptx HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _parr "${_ptx}")
+        file(WRITE "${_gen}/film_kernels_ptx.h" "static const char kFilmKernelsPtx[] = {${_parr}0x00};\n")
+        set(_ptx_ok TRUE)
+        message(STATUS "CUDA kernels precompiled to PTX (compute_${_arch}, ${NVCC_EXE})")
+      else()
+        message(WARNING "nvcc could not compile the CUDA kernels; CUDA will need NVRTC at run time.\n${_nvo}\n${_nve}")
+      endif()
+    else()
+      message(WARNING "Could not build/run tools/gen_cuda.cpp; CUDA will need NVRTC at run time.\n${_gen_log}")
+    endif()
+  else()
+    message(STATUS "nvcc not found: CUDA kernels are not precompiled (CUDA then needs NVRTC at run time)")
+  endif()
+endif()
+if(NOT _ptx_ok)
+  if(OPENFILM_REQUIRE_CUDA_PTX AND NOT APPLE)
+    message(FATAL_ERROR "OPENFILM_REQUIRE_CUDA_PTX is ON but the CUDA kernels could not be precompiled (see above)")
+  endif()
+  file(WRITE "${CMAKE_BINARY_DIR}/gen/film_kernels_ptx.h" "static const char kFilmKernelsPtx[] = {0x00};\n")
+endif()
 
 find_package(Threads REQUIRED)
 

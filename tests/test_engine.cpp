@@ -204,9 +204,9 @@ int main(int argc, char** argv) {
     }
 
     // 9) grain Size slider: bigger Size -> bigger clumps (higher neighbour-pixel correlation) at about the same grain strength;
-    //    Size = 1 is the unchanged look; below that the grain cannot get finer than one pixel; Size is clamped to its slider range
+    //    the grain size follows the slider continuously from 0.25 up (1.2.0: no whole-pixel rounding); Size is clamped to its range
     {
-        const int GW = 1920, GH = 96;                       // scale 1: the default 35mm grain is a one-pixel noise here
+        const int GW = 1920, GH = 96;
         std::vector<float> flat((size_t)GW * GH * 4, 0.4f), o((size_t)GW * GH * 4);
         for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
         const float sizes[5] = {0.25f, 1.0f, 2.0f, 3.0f, 4.0f};
@@ -226,8 +226,7 @@ int main(int argc, char** argv) {
                 }
             corr[k] = (c / cn) / (v / n); sd[k] = std::sqrt(v / n);
         }
-        ok &= std::fabs(corr[0] - corr[1]) < 0.02;                       // 0.25 and 1.0: both one-pixel grain here
-        for (int k = 2; k < 5; ++k) ok &= corr[k] > corr[k - 1] + 0.03;   // then it grows smoothly with every step
+        for (int k = 1; k < 5; ++k) ok &= corr[k] > corr[k - 1] + 0.03;   // grows with every step, from the smallest Size
         for (int k = 1; k < 5; ++k) ok &= sd[k] > 0.7 * sd[1] && sd[k] < 1.3 * sd[1];   // strength stays about the same
         // out-of-range values equal the clamped ends
         film::Params a, b; a.mode = b.mode = film::MODE_HG_ONLY; a.srcSpace = b.srcSpace = film::SRC_REC709; a.halEnable = b.halEnable = false;
@@ -383,7 +382,7 @@ int main(int argc, char** argv) {
         bool ok = true; double hd[11], uhd[11];
         for (int k = 0; k <= 10; ++k) { hd[k] = corr(1920, k / 10.0f); uhd[k] = corr(3840, k / 10.0f); }
         for (int k = 0; k < 10; ++k) { ok &= hd[k + 1] > hd[k] + 0.002; ok &= uhd[k + 1] > uhd[k] + 0.002; }      // every step changes the grain
-        ok &= hd[10] > hd[5] + 0.5;                                                                              // softer = clearly softer on HD
+        ok &= hd[10] > hd[5] + 0.15;                                                                             // softer = clearly softer on HD (1.2.0: two-field luma grain, default already 0.45)
         std::printf("grain softness: HD neighbour correlation %.2f (0) / %.2f (0.5 default) / %.2f (1), 4K %.2f / %.2f / %.2f, every 0.1 step differs %s\n", hd[0], hd[5], hd[10], uhd[0], uhd[5], uhd[10], ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
@@ -482,11 +481,11 @@ int main(int argc, char** argv) {
         std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.1.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.2.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.1.1";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.2.0";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -720,6 +719,191 @@ int main(int argc, char** argv) {
         std::printf("Camcorder mode: menu + 10 controls, Gamma (Natural keeps the tone, Video darker mids), tone (black lift, white clip, monotonic) for 4 styles, film settings ignored, noise per frame, chroma bleed, Detail overshoot, interlace, LUT %s\n", ok ? "OK" : "FAIL");
         if (!ok) { std::printf("%s", why.c_str()); ++fails; }
     }
+    // ---- 21) film stock table (1.2.0 adds 22 stocks): menu = table, valid presets, B&W stays neutral, orthochromatic film is red-blind
+    {
+        bool ok = true;
+        std::string menu;
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "negStock")) menu = film::kDefs[i].opts;
+        std::vector<std::string> items; { size_t a0 = 0; for (;;) { size_t b0 = menu.find('|', a0); items.push_back(menu.substr(a0, b0 - a0)); if (b0 == std::string::npos) break; a0 = b0 + 1; } }
+        ok &= (int)items.size() == film::kNumStocks && film::kNumStocks == 67;
+        for (int i = 0; ok && i < film::kNumStocks; ++i) if (items[(size_t)i] != film::kStocks[i].name) { std::printf("  menu/table mismatch at %d\n", i); ok = false; }
+        ok &= items[44] == "Fuji Neopan 400" && items[45] == "Kodak Vision3 200T";       // old indices unchanged, new ones appended
+        for (int i = 0; i < film::kNumStocks; ++i) {
+            const film::Stock& st = film::kStocks[i];
+            for (int r = 0; r < 3; ++r) if (std::fabs(st.mix[r * 3] + st.mix[r * 3 + 1] + st.mix[r * 3 + 2] - 1.0f) > 1e-5f) { std::printf("  %s: mix row %d does not sum to 1\n", st.name, r); ok = false; }
+            if (std::fabs(st.monoW[0] + st.monoW[1] + st.monoW[2] - 1.0f) > 1e-5f) { std::printf("  %s: mono weights do not sum to 1\n", st.name); ok = false; }
+        }
+        // render every new stock on colour patches (Negative mode): finite output; B&W stocks give R = G = B
+        const int W = 64, H = 8;
+        std::vector<float> src((size_t)W * H * 4), dst(src.size());
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            float* q = &src[((size_t)y * W + x) * 4];
+            const int k = x / 16;      // red, green, blue, grey patches
+            const float lv = 0.05f + 0.8f * (float)y / (H - 1);
+            q[0] = (k == 0 || k == 3) ? lv : lv * 0.15f; q[1] = (k == 1 || k == 3) ? lv : lv * 0.15f; q[2] = (k == 2 || k == 3) ? lv : lv * 0.15f; q[3] = 1;
+        }
+        auto patch = [&](int k) { double s0 = 0; for (int y = 0; y < H; ++y) for (int x = k * 16 + 4; x < k * 16 + 12; ++x) { const float* q = &dst[((size_t)y * W + x) * 4]; s0 += q[0] + q[1] + q[2]; } return s0; };
+        double redPan = 0, redOrtho = 0, greyPan = 0, greyOrtho = 0;
+        for (int i = 45; i < film::kNumStocks; ++i) {
+            Params p; p.mode = film::MODE_NEG_ONLY; p.srcSpace = SRC_REC709; p.negStock = i; p.grainEnable = false; p.halEnable = false; p.instanceSeed = 5;   // Full mode adds the print stock's tint
+            renderFrame(p, src.data(), dst.data(), W, H);
+            bool fin = true, grey = true;
+            for (size_t k = 0; k < dst.size(); k += 4) {
+                for (int c = 0; c < 3; ++c) fin &= std::isfinite(dst[k + c]);      // Negative mode is unclamped (out-of-gamut colours < 0)
+                if (film::kStocks[i].mono) grey &= std::fabs(dst[k] - dst[k + 1]) < 1e-4f && std::fabs(dst[k + 1] - dst[k + 2]) < 1e-4f;
+            }
+            {   // the full pipeline (with the print) stays in the display range
+                Params f = p; f.mode = film::MODE_FULL;
+                std::vector<float> full(dst.size());
+                renderFrame(f, src.data(), full.data(), W, H);
+                for (size_t k = 0; k < full.size(); k += 4) for (int c = 0; c < 3; ++c) fin &= std::isfinite(full[k + c]) && full[k + c] >= 0.0f && full[k + c] <= 1.0f;
+            }
+            if (!fin || !grey) { std::printf("  %s: %s\n", film::kStocks[i].name, fin ? "B&W not neutral" : "output not finite / out of range"); ok = false; }
+            if (!std::strcmp(film::kStocks[i].name, "Ilford Delta 400")) { redPan = patch(0); greyPan = patch(3); }
+            if (!std::strcmp(film::kStocks[i].name, "Ilford Ortho Plus 80")) { redOrtho = patch(0); greyOrtho = patch(3); }
+        }
+        // saturation compression (Reala Ace): neutrals untouched, the more saturated a colour the stronger the muting;
+        // other stocks have it off, so they render exactly as before
+        {
+            const float g0 = film::satCompFactor(0.4f, 0.4f, 0.4f, 0.5f), lo = film::satCompFactor(0.5f, 0.4f, 0.35f, 0.5f), hi = film::satCompFactor(0.9f, 0.1f, 0.05f, 0.5f);
+            const bool sc = g0 == 1.0f && lo < 1.0f && hi < lo && film::satCompFactor(0.9f, 0.1f, 0.05f, 0.0f) == 1.0f;
+            int others = 0; for (int i = 0; i < film::kNumStocks; ++i) others += film::kStocks[i].satComp > 0.0f;
+            if (!sc || others != 2 || std::strcmp(film::kStocks[65].name, "Fuji Reala Ace") != 0) { std::printf("  saturation compression: factors %g %g %g, stocks using it %d\n", g0, lo, hi, others); ok = false; }
+        }
+        // Classic Neg: grey shadows lean cyan-green (R lowest), grey highlights lean magenta (G lowest)
+        {
+            const int Wc = 2; std::vector<float> gs((size_t)Wc * 4), go(gs.size());
+            const float lv[2] = {0.02f, 0.7f};
+            for (int x = 0; x < Wc; ++x) { gs[x * 4] = gs[x * 4 + 1] = gs[x * 4 + 2] = lv[x]; gs[x * 4 + 3] = 1; }
+            Params p; p.mode = film::MODE_NEG_ONLY; p.srcSpace = SRC_REC709; p.negStock = 66; p.grainEnable = false; p.halEnable = false;
+            renderFrame(p, gs.data(), go.data(), Wc, 1);
+            const bool shadowCyanGreen = go[0] < go[1] && go[0] < go[2], highMagenta = go[5] < go[4] && go[5] < go[6];
+            if (!shadowCyanGreen || !highMagenta || std::strcmp(film::kStocks[66].name, "Fuji Classic Neg") != 0) {
+                std::printf("  Classic Neg split toning: shadow %g %g %g, highlight %g %g %g\n", go[0], go[1], go[2], go[4], go[5], go[6]); ok = false; }
+        }
+        const double rp = redPan / greyPan, ro = redOrtho / greyOrtho;
+        ok &= ro < rp * 0.6;
+        std::printf("stock table: %d stocks, red/grey Delta 400 %.3f vs Ortho Plus 80 %.3f  %s\n", film::kNumStocks, rp, ro, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
+    // ---- 22) quality review fixes (1.2.0)
+    {
+        bool ok = true;
+        // a) grain radius: the 3-pass fractional box has exactly the requested variance, continuous in sigma
+        double prevR = -1;
+        for (float sg = 0.05f; sg < 40.0f; sg *= 1.07f) {
+            const float R = film::grainRadiusReal(sg, 1.0f);
+            const double r = std::floor(R), f = R - r;
+            const double v = 3.0 * (r * (r + 1.0) * (2.0 * r + 1.0) / 3.0 + 2.0 * f * (r + 1.0) * (r + 1.0)) / (2.0 * r + 1.0 + 2.0 * f);
+            if (std::fabs(v - (double)sg * sg) > 1e-3 * sg * sg || R <= prevR) { std::printf("  grain radius sigma %g -> %g (variance %g)\n", sg, R, v); ok = false; break; }
+            prevR = R;
+        }
+        // b) grain keeps its size relative to the frame: neighbour correlation at 1080p (1 px) ~ at 4K over 2 px
+        auto corrAt = [&](int GW, int lag) {
+            const int GH = 96; std::vector<float> flat((size_t)GW * GH * 4, 0.4f), o(flat.size());
+            for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 91; p.time = 5; p.grainSat = 0.0f;
+            p.grainSize = 2.0f;
+            film::renderFrame(p, flat.data(), o.data(), GW, GH);
+            double m = 0, v = 0, c = 0; const size_t n = (size_t)GW * GH; size_t cn = 0;
+            for (size_t i = 0; i < n; ++i) m += o[4 * i + 1];
+            m /= n;
+            for (int y = 0; y < GH; ++y) for (int x = 0; x < GW; ++x) { double q = o[4 * ((size_t)y * GW + x) + 1] - m; v += q * q; if (x + lag < GW) { c += q * (o[4 * ((size_t)y * GW + x + lag) + 1] - m); ++cn; } }
+            return (c / cn) / (v / n); };
+        const double c1080 = corrAt(1920, 1), c4k = corrAt(3840, 2);
+        ok &= std::fabs(c1080 - c4k) < 0.08;
+        // c) saturated colours: the negative never goes below zero (Negative mode >= encoded 0) and bright ones roll off to white
+        {
+            const int S = 161, NP = 4; const float pc[NP][3] = {{0.6f,0.1f,0.08f},{0.15f,0.3f,0.08f},{0.01f,0.01f,1},{1,0.01f,0.01f}};
+            std::vector<float> src((size_t)S * NP * 4);
+            for (int q = 0; q < NP; ++q) { float l = 0.2126f*pc[q][0] + 0.7152f*pc[q][1] + 0.0722f*pc[q][2];
+                for (int x = 0; x < S; ++x) { float g = 0.18f / l * std::exp2(-2.0f + 10.0f * x / (S - 1)); float* d = &src[((size_t)q*S + x)*4]; for (int c = 0; c < 3; ++c) d[c] = pc[q][c] * g; d[3] = 1; } }
+            std::vector<float> o(src.size());
+            const float zero = film::lin2di(0.0f);
+            int negs = 0, stuck = 0;
+            for (int st = 0; st < film::kNumStocks; ++st) {
+                Params p; p.mode = film::MODE_NEG_ONLY; p.srcSpace = film::SRC_LINEAR709; p.negStock = st; p.grainEnable = false; p.halEnable = false;
+                renderFrame(p, src.data(), o.data(), S, NP);
+                for (size_t k = 0; k < o.size(); k += 4) for (int c = 0; c < 3; ++c) negs += o[k + c] < zero - 1e-5f;
+                p.mode = film::MODE_FULL; renderFrame(p, src.data(), o.data(), S, NP);
+                for (int q = 0; q < NP; ++q) { const float* d = &o[((size_t)q*S + S - 1)*4]; if (std::min(d[0], std::min(d[1], d[2])) < 0.8f) ++stuck; }   // +8 stops
+            }
+            if (negs || stuck) { std::printf("  negative channels %d, saturated highlights not rolled off %d\n", negs, stuck); ok = false; }
+        }
+        // d) Cross-Process grey ramp: its blue used to collapse above +7 stops (0.955 -> 0.085); a dip of 0.003 just below white
+        //    remains (the stock's own saturation pulls blue down there), far below one 8-bit step
+        float xpDip = 0;
+        {
+            const int W = 1281; std::vector<float> src((size_t)W * 4), o(src.size());
+            for (int x = 0; x < W; ++x) { float v = 0.18f * std::exp2(-10.0f + 20.0f * x / (W - 1)); src[x*4] = src[x*4+1] = src[x*4+2] = v; src[x*4+3] = 1; }
+            Params p; p.srcSpace = film::SRC_LINEAR709; p.negStock = 4; p.grainEnable = false; p.halEnable = false;
+            renderFrame(p, src.data(), o.data(), W, 1);
+            for (int c = 0; c < 3; ++c) { float peak = o[c]; for (int x = 1; x < W; ++x) { peak = std::max(peak, o[x*4+c]); xpDip = std::max(xpDip, peak - o[x*4+c]); } }
+            ok &= xpDip < 0.005f;
+        }
+        // e) Lab Contrast / Color Density: no slope break at mid grey (slope ratio across +-1/16 stop)
+        auto slopeRatio = [&](int stock, float lc, float cd) {
+            const int W = 5; std::vector<float> src((size_t)W * 4), o(src.size()); const float h = 1.0f / 16.0f;
+            for (int x = 0; x < W; ++x) { float v = 0.18f * std::exp2((x - 2) * h); src[x*4] = src[x*4+1] = src[x*4+2] = v; src[x*4+3] = 1; }
+            Params p; p.srcSpace = film::SRC_LINEAR709; p.negStock = stock; p.grainEnable = false; p.halEnable = false; p.labContrast = lc; p.colorDensity = cd;
+            renderFrame(p, src.data(), o.data(), W, 1);
+            auto Y = [&](int x) { return 0.2126f*o[x*4] + 0.7152f*o[x*4+1] + 0.0722f*o[x*4+2]; };
+            return (Y(3) - Y(2)) / (Y(2) - Y(1)); };
+        // (the print curve alone gives 1.009 here; Cross-Process flips its cast through grey, so Density bends it over ~1/4 stop)
+        const float r1 = slopeRatio(19, 1, 0), r2 = slopeRatio(19, -1, 0), r3 = slopeRatio(7, 0, 1), r4 = slopeRatio(20, 0, -1), r5 = slopeRatio(4, 0, 1);
+        ok &= std::fabs(r1 - 1) < 0.03f && std::fabs(r2 - 1) < 0.03f && std::fabs(r3 - 1) < 0.02f && std::fabs(r4 - 1) < 0.02f && std::fabs(r5 - 1) < 0.15f;
+        std::printf("review fixes: exact grain radius, grain size 1080p %.3f vs 4K %.3f, no negative / stuck saturated colours (67 stocks), Cross-Process largest dip %.4f, slope ratio at mid grey %.3f %.3f %.3f %.3f (Cross-Process %.3f) %s\n",
+                    c1080, c4k, xpDip, r1, r2, r3, r4, r5, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
+    // ---- 23) grain keeps the exposure (mean displayed light) and its texture follows the negative density (1.2.0)
+    {
+        bool ok = true;
+        const int W = 1920, H = 192;             // tall enough that the blur's edge rows do not bias the mean (48 rows: +0.09 stop)
+        double worst = 0; const char* worstName = "";
+        struct Cfg { const char* name; int stock, gauge, iso, mode; float str, gb, streak; } cfgs[] = {
+            {"Portra 160 Strength 3", 7, 2, 1, 0, 3.0f, 0.0f, 0.0f}, {"Vision3 500T 8mm Strength 2", 16, 0, 1, 0, 2.0f, 0.0f, 0.0f},
+            {"Phoenix 200 high ISO Strength 3", 57, 2, 2, 0, 3.0f, 0.0f, 0.0f}, {"Tri-X Strength 2, Bright grains 0.6", 19, 1, 1, 0, 2.0f, 0.6f, 0.0f},
+            {"Portra 160 8mm, Negative mode", 7, 0, 2, 1, 3.0f, 0.0f, 0.0f}};
+        for (auto& cf : cfgs) for (int st = -4; st <= 2; st += 2) {
+            std::vector<float> src((size_t)W * H * 4), g(src.size()), n(src.size());
+            const float v = 0.18f * std::exp2((float)st);
+            for (size_t i = 0; i < (size_t)W * H; ++i) { src[i*4] = src[i*4+1] = src[i*4+2] = v; src[i*4+3] = 1; }
+            double lg = 0, ln = 0;
+            for (int f = 0; f < 2; ++f) {
+                Params p; p.srcSpace = film::SRC_LINEAR709; p.negStock = cf.stock; p.grainGauge = cf.gauge; p.grainIso = cf.iso; p.mode = cf.mode;
+                p.grainStrength = cf.str; p.granuleBright = cf.gb; p.grainStreaks = cf.streak; p.halEnable = false; p.time = 3 + f; p.instanceSeed = 7;
+                renderFrame(p, src.data(), g.data(), W, H);
+                p.grainEnable = false; renderFrame(p, src.data(), n.data(), W, H);
+                for (size_t i = 0; i < (size_t)W * H; ++i) for (int c = 0; c < 3; ++c) {
+                    auto lin = [&](float e) { return cf.mode == 1 ? (double)film::di2lin(e) : std::pow((double)std::max(e, 0.0f), 2.4); };
+                    lg += lin(g[i*4+c]); ln += lin(n[i*4+c]); }
+            }
+            const double d = std::fabs(std::log2(lg / ln));
+            if (d > worst) { worst = d; worstName = cf.name; }
+        }
+        ok &= worst < 0.05;                      // was up to +1.1 stops in the shadows (Phoenix, high ISO, Strength 3)
+        // texture: neighbour correlation over 4 px at 4K, Size 2: clumpier in the shadows (thin negative) than in the highlights
+        auto lag4 = [&](int stops) {
+            const int W4 = 3840, H4 = 32; std::vector<float> src((size_t)W4 * H4 * 4), o(src.size());
+            const float v = 0.18f * std::exp2((float)stops);
+            for (size_t i = 0; i < (size_t)W4 * H4; ++i) { src[i*4] = src[i*4+1] = src[i*4+2] = v; src[i*4+3] = 1; }
+            Params p; p.srcSpace = film::SRC_LINEAR709; p.negStock = 7; p.grainSize = 2.0f; p.grainSat = 0.0f; p.halEnable = false; p.instanceSeed = 3;
+            renderFrame(p, src.data(), o.data(), W4, H4);
+            double m = 0; for (size_t i = 0; i < (size_t)W4 * H4; ++i) m += o[i*4+1];
+            m /= (double)W4 * H4;
+            double c = 0, v2 = 0;
+            for (int y = 0; y < H4; ++y) for (int x = 0; x + 4 < W4; ++x) { double a = o[((size_t)y*W4+x)*4+1] - m, b = o[((size_t)y*W4+x+4)*4+1] - m; c += a * b; v2 += a * a; }
+            return c / v2; };
+        const double sh = lag4(-4), mid = lag4(0), hi = lag4(4);
+        ok &= sh > mid + 0.05 && mid > hi + 0.05;
+        std::printf("grain exposure: worst mean-light shift %.3f stops (%s); texture lag-4 correlation shadows %.2f > mid %.2f > highlights %.2f %s\n",
+                    worst, worstName, sh, mid, hi, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

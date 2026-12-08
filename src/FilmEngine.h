@@ -59,6 +59,7 @@ struct Stock {
     float mix[9];      // 3x3 colour matrix in linear light (rows sum to 1): hue / saturation character
     float monoW[3];    // channel weights for black & white stocks
     float grainMul, halMul;   // how grainy / how much halation this stock is relative to the Grain / Halation settings
+    float satComp = 0.0f;     // saturation compression: the more saturated a colour, the more it is muted (0 = off; 1.2.0)
 };
 static const Stock kStocks[] = {
     {"Neutral", {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 1.0f, 0.0f, 0.06f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.0f, 1.0f},
@@ -106,8 +107,51 @@ static const Stock kStocks[] = {
     {"Kodak Plus-X 125", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 0.6f, 0.9f},
     {"Kodak Double-X 5222", {0.0f, 0.0f, 0.0f}, {1.15f, 1.15f, 1.15f}, 0.0f, 0.005f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 1.2f, 0.9f},
     {"Fuji Neopan 400", {0.0f, 0.0f, 0.0f}, {1.08f, 1.08f, 1.08f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.27f, 0.58f, 0.15f}, 0.95f, 0.8f},
+    // 1.2.0 (appended: saved projects keep their stock)
+    {"Kodak Vision3 200T", {0.0f, 0.0f, -0.01f}, {0.97f, 0.97f, 0.97f}, 1.0f, 0.0f, 0.07f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.8f, 0.9f},
+    {"Kodak Kodachrome 64", {0.06f, 0.0f, -0.06f}, {1.12f, 1.08f, 1.1f}, 1.3f, 0.0f, 0.0f, 0.0f, false, {1.08f, -0.05f, -0.03f, -0.02f, 1.04f, -0.02f, -0.01f, -0.04f, 1.05f}, {0.2126f, 0.7152f, 0.0722f}, 0.5f, 0.5f},
+    {"Kodak Pro Image 100", {0.1f, 0.05f, -0.12f}, {1.0f, 1.0f, 1.0f}, 1.08f, 0.0f, 0.08f, 0.0f, false, {1.02f, 0.0f, -0.02f, 0.0f, 1.0f, 0.0f, -0.02f, 0.0f, 1.02f}, {0.2126f, 0.7152f, 0.0722f}, 0.7f, 0.85f},
+    {"Kodak Gold 100", {0.12f, 0.07f, -0.17f}, {1.0f, 1.0f, 1.0f}, 1.1f, 0.003f, 0.08f, 0.0f, false, {1.03f, 0.0f, -0.03f, 0.0f, 1.0f, 0.0f, -0.03f, 0.0f, 1.03f}, {0.2126f, 0.7152f, 0.0722f}, 0.75f, 0.9f},
+    {"Fuji Pro 160NS", {-0.02f, 0.04f, 0.03f}, {0.93f, 0.93f, 0.93f}, 0.9f, 0.0f, 0.1f, 0.0f, false, {0.99f, 0.01f, 0.0f, 0.0f, 1.01f, -0.01f, 0.0f, 0.01f, 0.99f}, {0.2126f, 0.7152f, 0.0722f}, 0.6f, 0.7f},
+    {"Fuji Reala 100", {-0.01f, 0.02f, 0.01f}, {1.0f, 1.0f, 1.0f}, 1.02f, 0.0f, 0.04f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.55f, 0.7f},
+    {"Fuji Velvia 100", {-0.01f, 0.01f, 0.03f}, {1.1f, 1.08f, 1.12f}, 1.38f, 0.0f, 0.0f, 0.0f, false, {1.06f, -0.03f, -0.03f, -0.03f, 1.06f, -0.03f, -0.03f, -0.03f, 1.06f}, {0.2126f, 0.7152f, 0.0722f}, 0.45f, 0.5f},
+    {"Fuji Eterna 250D", {0.01f, 0.0f, -0.01f}, {0.93f, 0.93f, 0.93f}, 0.85f, 0.0f, 0.1f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.75f, 0.85f},
+    {"Cinestill 50D", {0.0f, 0.0f, 0.0f}, {0.97f, 0.97f, 0.97f}, 1.0f, 0.0f, 0.06f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.4f, 2.0f},
+    {"Cinestill 400D", {0.04f, 0.01f, -0.04f}, {0.98f, 0.98f, 0.98f}, 1.05f, 0.0f, 0.07f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.95f, 2.0f},
+    {"Lomography Color 800", {0.1f, 0.03f, -0.1f}, {1.04f, 1.04f, 1.04f}, 1.2f, 0.005f, 0.06f, 0.0f, false, {1.03f, -0.01f, -0.02f, 0.0f, 1.0f, 0.0f, -0.02f, 0.0f, 1.02f}, {0.2126f, 0.7152f, 0.0722f}, 1.4f, 1.0f},
+    {"Lomography Metropolis", {0.06f, 0.02f, -0.04f}, {1.12f, 1.12f, 1.12f}, 0.55f, 0.0f, 0.12f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 1.2f, 1.0f},
+    {"Harman Phoenix 200", {0.18f, 0.04f, -0.16f}, {1.15f, 1.15f, 1.15f}, 1.15f, 0.01f, 0.12f, 0.0f, false, {1.04f, -0.02f, -0.02f, 0.0f, 1.0f, 0.0f, -0.02f, 0.0f, 1.02f}, {0.2126f, 0.7152f, 0.0722f}, 1.5f, 2.4f},
+    {"Ilford Delta 400", {0.0f, 0.0f, 0.0f}, {1.06f, 1.06f, 1.06f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 0.8f, 0.85f},
+    {"Ilford XP2 Super 400", {0.0f, 0.0f, 0.0f}, {0.95f, 0.95f, 0.95f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.25f, 0.6f, 0.15f}, 0.5f, 0.85f},
+    {"Ilford Ortho Plus 80", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.02f, 0.68f, 0.3f}, 0.4f, 0.7f},
+    {"Kodak T-Max P3200", {0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, 0.0f, 0.01f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.26f, 0.59f, 0.15f}, 2.0f, 1.0f},
+    {"Fomapan 400", {0.0f, 0.0f, 0.0f}, {1.12f, 1.12f, 1.12f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.55f, 0.15f}, 1.3f, 1.0f},
+    {"Kentmere 400", {0.0f, 0.0f, 0.0f}, {1.08f, 1.08f, 1.08f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.27f, 0.58f, 0.15f}, 1.2f, 0.9f},
+    {"Rollei Retro 400S", {0.0f, 0.0f, 0.0f}, {1.12f, 1.12f, 1.12f}, 0.0f, 0.0f, 0.0f, 0.0f, true, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.4f, 0.48f, 0.12f}, 1.0f, 0.9f},
+    {"Fuji Reala Ace", {-0.01f, 0.01f, 0.0f}, {1.04f, 1.04f, 1.04f}, 1.08f, 0.0f, 0.04f, 0.0f, false, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}, {0.2126f, 0.7152f, 0.0722f}, 0.55f, 0.7f, 0.5f},
+    {"Fuji Classic Neg", {0.0f, 0.02f, 0.0f}, {1.17f, 1.07f, 1.12f}, 0.95f, 0.004f, 0.05f, 0.0f, false, {1.02f, 0.0f, -0.02f, -0.01f, 1.02f, -0.01f, -0.01f, 0.03f, 0.98f}, {0.2126f, 0.7152f, 0.0722f}, 0.9f, 1.0f, 0.25f},
 };
 static const int kNumStocks = (int)(sizeof(kStocks) / sizeof(kStocks[0]));
+// Chroma scale for a stock's saturation compression: 1 for neutrals, falling as the colour gets more saturated (relative
+// saturation (max - min) / max, limited to 2 for out-of-gamut colours). Same formula in film_kernels.cl.
+inline float satCompFactor(float r, float g, float b, float k) {
+    const float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b));
+    const float s = std::min((mx - mn) / std::max(mx, 1e-4f), 2.0f);
+    return 1.0f / (1.0f + k * s);
+}
+// Keeps every channel of the negative above a small fraction of the brightest one. A stock's saturation / colour matrix could push
+// a channel of a saturated colour below zero; the print then held that channel at black at any exposure, so bright saturated
+// colours never rolled off towards white (pure blue did not get brighter at all) and Negative mode wrote values down to -221.
+// Ratios above t are untouched; below, they ease smoothly (C1) to a floor of t * fl. Same formula in film_kernels.cl.
+inline void chromaFloor(float* c) {
+    const float m = std::max(c[0], std::max(c[1], c[2]));
+    if (!(m > 1e-8f)) return;
+    const float t = 0.03f, fl = 0.3f;
+    for (int k = 0; k < 3; ++k) {
+        const float u = c[k] / (m * t);
+        if (u < 1.0f) c[k] = m * t * (fl + (1.0f - fl) * std::exp((u - 1.0f) / (1.0f - fl)));
+    }
+}
 inline float effectiveGrainSat(const Params& P) {
     if (P.mode == MODE_HG_ONLY) return P.grainSat;
     const int i = P.negStock < 0 ? 0 : (P.negStock >= kNumStocks ? kNumStocks - 1 : P.negStock);
@@ -330,9 +374,18 @@ inline float grainEdgeRadius(float rr) { const float r = 2.0f * rr; return r < 1
 // Softness (0.5), m = Size x Softness factor. m = 1 gives exactly the old whole-number radius; other values move the radius continuously
 // from there (never below 0 = one-pixel grain).
 inline float grainRadiusReal(float sigBase, float m) {
-    auto rr = [](float s) { return (std::sqrt(4.0f * s * s + 1.0f) - 1.0f) * 0.5f; };
-    const float r = (float)boxRadius(sigBase) + (rr(sigBase * m) - rr(sigBase));
-    return r > 0.0f ? r : 0.0f;
+    // radius R = r + f of the 3-pass box (weights f, 1 .. 1, f) whose variance is exactly sigma^2. Before, the default size was
+    // rounded to a whole radius, so the grain jumped from unblurred (1080p) to 1.3x too coarse (4K) instead of keeping its size
+    // relative to the frame.
+    const double s2 = (double)sigBase * m * sigBase * m;
+    if (!(s2 > 0.0)) return 0.0f;
+    auto var3 = [](double R) {
+        const double r = std::floor(R), f = R - r;
+        return 3.0 * (r * (r + 1.0) * (2.0 * r + 1.0) / 3.0 + 2.0 * f * (r + 1.0) * (r + 1.0)) / (2.0 * r + 1.0 + 2.0 * f);
+    };
+    double lo = 0.0, hi = 256.0;
+    for (int i = 0; i < 40; ++i) { const double mid = 0.5 * (lo + hi); if (var3(mid) < s2) lo = mid; else hi = mid; }
+    return (float)(0.5 * (lo + hi));
 }
 
 // black & white stocks have monochrome grain (no colour noise); Halation & Grain Only has no stock
@@ -439,6 +492,12 @@ inline LabCfg makeLab(const Params& P) {
     L.dv[0] = d0 - dm; L.dv[1] = d1 - dm; L.dv[2] = d2 - dm;
     return L;
 }
+// Lab Contrast in stops: gain 1 + 0.1 c below mid grey, 1 + 0.3 c above, joined smoothly over about half a stop (softplus).
+// Before, the gain switched at exactly 0, a slope break of ~20 % at mid grey that showed as a line in smooth gradients.
+inline float labContrastCurve(float x, float c) {
+    const float a = 1.0f + c * 0.10f, b = 1.0f + c * 0.30f, w = 0.5f;
+    return a * x + (b - a) * w * (std::log(1.0f + std::exp(-std::fabs(x) / w)) + std::max(x, 0.0f) / w - 0.69314718f);
+}
 inline void labColor(const Params& P, const LabCfg& LC, float* c) {
     // 1) printer lights, push/pull, contrast, split tone in log domain
     const float* lights = LC.lights;
@@ -447,7 +506,7 @@ inline void labColor(const Params& P, const LabCfg& LC, float* c) {
     for (int i = 0; i < 3; ++i) {
         float x = stopsOf(c[i]) + lights[i];
         x += P.pushPull * 0.45f * (1.0f - smooth01(-5.0f, 1.0f, x));
-        x *= (x > 0 ? 1.0f + P.labContrast * 0.30f : 1.0f + P.labContrast * 0.10f);
+        x = labContrastCurve(x, P.labContrast);
         if (P.splitIntensity > 0.0f) {
             float t = Lx - P.splitPivot;
             float at = std::fabs(t);
@@ -471,7 +530,9 @@ inline void labColor(const Params& P, const LabCfg& LC, float* c) {
     if (P.vibrance >= 0.0f) satGain += P.vibrance * 0.9f * (1.0f - chroma) * (1.0f - 0.6f * skin);
     else satGain += P.vibrance; // negative: desaturate toward luma (mono-like)
     if (satGain < 0.0f) satGain = 0.0f;
-    float dens = fastExp2(P.colorDensity * chroma * 0.6f);
+    // rounded chroma: |chroma| has a corner where a stock's cast changes sign at mid grey, which put a crease in the tone curve
+    const float chS = (std::sqrt(chroma * chroma + 0.0025f) - 0.05f) * 1.0526315f;   // / (sqrt(1 + 0.05^2) - 0.05): chroma 1 stays 1
+    float dens = fastExp2(P.colorDensity * chS * 0.6f);
     for (int i = 0; i < 3; ++i) c[i] = (L + (c[i] - L) * satGain) * dens;
 }
 inline void labColor(const Params& P, float* c) { labColor(P, makeLab(P), c); }
@@ -512,6 +573,126 @@ inline float printY(const PrintCfg& c, float x) {
     float bl = 0.02f * c.black;
     return y * (1.0f - bl) + bl;
 }
+
+// ------------------------------------------------------------------ grain: mean-preserving exposure and texture (1.2.0)
+// A film's tone curve is measured as the average over many grains (48 um microdensitometer), and physical grain models such as
+// Newson et al.'s inhomogeneous Boolean model choose the grain density so that the expected value equals the input. Grain applied
+// in stops before the print curve does not do that: the print toe is convex and the shoulder concave, so strong grain lifted the
+// shadows (up to +1 stop at Strength 3, 8mm / high ISO) and dimmed the highlights. grainMeanShift() returns the exposure offset
+// (stops) that keeps the mean displayed light of a channel equal to the grain-free value. Same code in film_kernels.cl.
+struct GrainView {
+    bool print;            // Full mode: through lab tone + print; otherwise the output is linear in exposure
+    PrintCfg pc;
+    float lights[3], push, contrast;
+};
+inline GrainView makeGrainView(const Params& P) {
+    GrainView g; g.print = P.mode == MODE_FULL; g.pc = makePrint(P);
+    for (int i = 0; i < 3; ++i) g.lights[i] = (P.printerInvert ? 1.0f : -1.0f) * P.pLight[i] / 7.0f;
+    g.push = P.pushPull; g.contrast = P.labContrast;
+    return g;
+}
+// displayed (linear) light of channel k for negative exposure x (stops), with the pixel's print cast
+inline float grainShown(const GrainView& g, int k, float x, float cast) {
+    float xl = x + g.lights[k];
+    xl += g.push * 0.45f * (1.0f - smooth01(-5.0f, 1.0f, xl));
+    xl = labContrastCurve(xl, g.contrast);
+    const float y = printY(g.pc, xl + cast);
+    return std::max(std::pow(std::max(y, 0.0f), 2.4f), 1e-20f);
+}
+// sp / sm: spread (stops) of the positive / negative half of the grain (+ streak) noise (they differ with Bright grains). The
+// expectation uses the 3-point Gauss rule of the half-normal distribution on each side (exact for the moments 0..5 of |n|;
+// the print toe is too curved for fewer points with strong grain), then secant steps on log2(mean).
+inline float grainMeanShift(const GrainView& g, int k, float x, float cast, float sp, float sm) {
+    if (!(sp > 1e-5f || sm > 1e-5f)) return 0.0f;
+    const float n1 = 0.269484f, n2 = 1.199609f, n3 = 2.545268f, w1 = 0.2516455f, w2 = 0.2236835f, w3 = 0.0246715f;   // halved weights
+    if (!g.print)
+        return -std::log2(w1 * (std::exp2(n1 * sp) + std::exp2(-n1 * sm)) + w2 * (std::exp2(n2 * sp) + std::exp2(-n2 * sm)) +
+                          w3 * (std::exp2(n3 * sp) + std::exp2(-n3 * sm)));
+    const float t = std::log2(grainShown(g, k, x, cast));
+    const float sl = std::max((std::log2(grainShown(g, k, x + 0.25f, cast)) - std::log2(grainShown(g, k, x - 0.25f, cast))) * 2.0f, 0.05f);
+    auto err = [&](float m) {
+        return std::log2(w1 * (grainShown(g, k, x + m + n1 * sp, cast) + grainShown(g, k, x + m - n1 * sm, cast)) +
+                         w2 * (grainShown(g, k, x + m + n2 * sp, cast) + grainShown(g, k, x + m - n2 * sm, cast)) +
+                         w3 * (grainShown(g, k, x + m + n3 * sp, cast) + grainShown(g, k, x + m - n3 * sm, cast))) - t;
+    };
+    // secant iterations: the first step uses the local slope, later ones the slope between the last two estimates
+    float m0 = 0.0f, e0 = err(m0), m1 = clampf(-e0 / sl, -4.0f, 2.0f);
+    for (int it = 0; it < 2; ++it) {
+        const float e1 = err(m1);
+        const float d = e1 - e0;
+        const float s = std::fabs(d) > 1e-6f ? (m1 - m0) / d : 1.0f / sl;
+        m0 = m1; e0 = e1;
+        m1 = clampf(m1 - e1 * (s > 0.0f ? s : 1.0f / sl), -4.0f, 2.0f);
+    }
+    return m1;
+}
+// The shift depends smoothly on the channel's exposure x and its grain spread, so it is tabulated once per frame (Full mode):
+// x from -14 to +10 stops in 1/8 stop, grain sigma from 0 to the frame's largest in 24 steps, per channel, bilinear lookup.
+// The print cast is taken for a neutral pixel of that exposure (the cast follows the pixel's luma; it is small).
+struct GrainLut {
+    static const int NX = 193, NS = 24;
+    float x0 = -14.0f, dx = 0.125f, smax = 0.0f;
+    std::vector<float> mu;                                    // [k][s][x]
+    bool used = false;
+    float at(int k, float x, float sg) const {
+        float fx = clampf((x - x0) / dx, 0.0f, (float)(NX - 1)), fs = smax > 0.0f ? clampf(sg / smax * (NS - 1), 0.0f, (float)(NS - 1)) : 0.0f;
+        int ix = std::min((int)fx, NX - 2), is = std::min((int)fs, NS - 2);
+        fx -= (float)ix; fs -= (float)is;
+        const float* m = &mu[((size_t)k * NS + is) * NX + ix];
+        const float a = m[0] + (m[1] - m[0]) * fx, b = m[NX] + (m[NX + 1] - m[NX]) * fx;
+        return a + (b - a) * fs;
+    }
+};
+// shift for the linear outputs (Negative / H&G Only): closed form, the same for every exposure
+inline float grainMeanShiftLinear(float sp, float sm) {
+    if (!(sp > 1e-5f || sm > 1e-5f)) return 0.0f;
+    const float n1 = 0.269484f, n2 = 1.199609f, n3 = 2.545268f, w1 = 0.2516455f, w2 = 0.2236835f, w3 = 0.0246715f;
+    return -std::log2(w1 * (std::exp2(n1 * sp) + std::exp2(-n1 * sm)) + w2 * (std::exp2(n2 * sp) + std::exp2(-n2 * sm)) +
+                      w3 * (std::exp2(n3 * sp) + std::exp2(-n3 * sm)));
+}
+// largest grain sigma of the frame (the table's sigma range)
+inline float grainLutSmax(const Params& P, float baseAmp) {
+    const float tg = std::max(P.gSh, std::max(P.gMid, P.gHi));
+    float ch = 0.0f; for (int k = 0; k < 3; ++k) ch = std::max(ch, P.chan[k]);
+    return std::max(baseAmp * tg * ch, 1e-6f);
+}
+// everything the table depends on (to reuse it while the settings do not change)
+inline std::vector<float> grainLutKey(const Params& P, float baseAmp, float streak) {
+    const PrintCfg pc = makePrint(P);
+    return {(float)P.mode, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
+            P.printerInvert ? 1.0f : 0.0f, P.pLight[0], P.pLight[1], P.pLight[2], P.pushPull, P.labContrast, P.granuleBright,
+            P.gSh, P.gMid, P.gHi, P.chan[0], P.chan[1], P.chan[2], baseAmp, streak};
+}
+// baseAmp: grain amplitude before the tone weights; streak: grainStreaks * 0.25
+inline void makeGrainLut(const Params& P, float baseAmp, float streak, GrainLut& L) {
+    L.used = true;
+    const GrainView gv = makeGrainView(P);
+    const float tilt = (1.0f - gv.pc.color) * (1.0f - gv.pc.neutral), gb = P.granuleBright;
+    L.smax = grainLutSmax(P, baseAmp);
+    L.mu.assign((size_t)3 * GrainLut::NS * GrainLut::NX, 0.0f);
+    for (int k = 0; k < 3; ++k) {
+        const float ss = streak > 0.0f ? streak * (k == 1 ? 1.0f : 1.118034f) : 0.0f;
+        for (int is = 0; is < GrainLut::NS; ++is) {
+            const float sg = L.smax * is / (GrainLut::NS - 1);
+            const float sp = std::sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = std::sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
+            for (int ix = 0; ix < GrainLut::NX; ++ix) {
+                const float x = L.x0 + L.dx * ix, ts = std::tanh(x / 3.0f) * tilt;
+                const float cast = k == 0 ? 0.25f * ts : (k == 1 ? (ts > 0 ? 0.06f * ts : 0.0f) : -0.25f * ts);
+                L.mu[((size_t)k * GrainLut::NS + is) * GrainLut::NX + ix] = gv.print ? grainMeanShift(gv, k, x, cast, sp, sm) : grainMeanShiftLinear(sp, sm);
+            }
+        }
+    }
+}
+// Texture: in a Boolean grain model the correlation between neighbouring points narrows as the grains crowd together. With
+// coverage u = 1 - 10^-D (D = negative density) the share of correlation that is lost at the half-overlap distance is
+// (q - 1) / (q + 1), q = (1 - u)^-1/2 = 10^(D/2), i.e. tanh(D ln10 / 4). The luma grain mixes a coarse and a fine field by that
+// share: thin negative (scene shadows) shows the grain clumps, dense negative (highlights) a finer texture.
+inline float grainFineShare(float lumaStops) {
+    const float dl = 0.67f + 0.18f * lumaStops;                       // colour negative: ~0.7 above base at mid grey, gamma ~0.6
+    const float D = 0.03f + 0.1f * std::log(1.0f + std::exp(dl / 0.1f));   // soft floor near base density
+    return std::tanh(0.5756463f * D);
+}
+static const float kGrainCoarse = 1.45f, kGrainFine = 0.6f;          // sizes of the two luma fields relative to the grain sigma
 
 // ------------------------------------------------------------------ display
 // y: Rec.709 display code values (gamma 2.4) -> the chosen Output
@@ -791,6 +972,11 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 } else {
                     float L = luma3(c);
                     for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * st.sat;
+                    if (st.satComp > 0.0f) {
+                        const float f = satCompFactor(c[0], c[1], c[2], st.satComp);
+                        for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * f;
+                    }
+                    chromaFloor(c);
                     if (st.bleach > 0.0f) {
                         float Lb = fromStops(stopsOf(std::max(L, 1e-6f)) * 1.35f);
                         for (int k = 0; k < 3; ++k) c[k] = lerpf(c[k], Lb, 0.45f * st.bleach);
@@ -811,8 +997,10 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float sat = effectiveGrainSat(P);
             const float gm = grainSizeMul(P) * grainSoftMul(P);
             const float rrx = grainRadiusReal(sig, gm), rry = grainRadiusReal(sig * desq, gm), shp = grainShape(P);
-            Plane nL(N), nR, nG, nB, sL, sC;
-            makeNoiseRad(nL, T, W, H, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, rrx, rry, shp);
+            Plane nL(N), nF(N), nR, nG, nB, sL, sC;
+            // luma grain: a coarse and a fine field (texture follows the negative density, see grainFineShare)
+            makeNoiseRad(nL, T, W, H, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, grainRadiusReal(sig * kGrainCoarse, gm), grainRadiusReal(sig * desq * kGrainCoarse, gm), shp);
+            makeNoiseRad(nF, T, W, H, base ^ 0x7777u, fseed ^ 0xA7u, 1.0f, grainRadiusReal(sig * kGrainFine, gm), grainRadiusReal(sig * desq * kGrainFine, gm), shp);
             if (sat > 0.001f) {
                 nR.resize(N); nG.resize(N); nB.resize(N);
                 makeNoiseRad(nR, T, W, H, base ^ 0x2222u, fseed ^ 0xB2u, 1.0f, rrx, rry, shp);
@@ -827,20 +1015,24 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float norm = 1.0f / std::sqrt((1.0f - sat) * (1.0f - sat) + sat * sat);
             const float baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
             const float gb = P.granuleBright;
+            const float sa = P.grainStreaks * 0.25f;
+            GrainLut glut; makeGrainLut(P, baseAmp, sa, glut);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
+                const float lx = stopsOf(luma3(c));
                 float v = toneProxy(luma3(c));
                 float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi);
+                const float w = grainFineShare(lx);
+                const float nl = std::sqrt(1.0f - w) * nL[i] + std::sqrt(w) * nF[i];
+                float sh[3];
+                for (int k = 0; k < 3; ++k) sh[k] = glut.at(k, stopsOf(c[k]), amp * P.chan[k]);
                 for (int k = 0; k < 3; ++k) {
                     float nc = sat > 0.001f ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
-                    float n = (nL[i] * (1.0f - sat) + nc * sat) * norm;
+                    float n = (nl * (1.0f - sat) + nc * sat) * norm;
                     if (gb != 0.0f) n = n > 0 ? n * (1.0f + gb) : n * (1.0f - gb);
-                    float st = amp * P.chan[k] * n;
-                    if (P.grainStreaks > 0.0f) {
-                        float a = P.grainStreaks * 0.25f;
-                        st += a * sL[i] + a * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
-                    }
+                    float st = amp * P.chan[k] * n + sh[k];
+                    if (P.grainStreaks > 0.0f) st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
                     c[k] *= fastExp2(st);
                 }
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
