@@ -10,6 +10,7 @@
 #  ownnonvrtc + bad PTX: the driver rejects the PTX and there is no NVRTC: no own CUDA device (OpenCL)
 #  ownbadptx    the driver rejects the PTX: NVRTC compiles the kernels instead
 #  host + PTX   host frames with precompiled kernels and no NVRTC (kernels fail to run in the fake: CPU engine)
+#  gen_ptx      build tool tools/gen_ptx.cpp: lowest NVRTC architecture, explicit architecture, toolkit dir, NVRTC missing (exit 3)
 set -e
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -28,4 +29,14 @@ LD_LIBRARY_PATH="$T/cu" "$T/t" ownptx $CL "// fake PTX" | tail -1
 LD_LIBRARY_PATH="$T/cu" "$T/t" ownnonvrtc $CL "bad PTX" | tail -1
 LD_LIBRARY_PATH="$T/cu:$T/nv" "$T/t" ownbadptx $CL "bad PTX" | tail -1
 MOCK_HOSTCTX=1 LD_LIBRARY_PATH="$T/cu" "$T/t" host $CL "// fake PTX" | tail -1
+# build tool that precompiles the PTX with NVRTC (no nvcc / host compiler involved)
+g++ -std=c++14 -O1 -Wall -Wextra -Isrc tools/gen_ptx.cpp -o "$T/gp" -ldl
+IDX=src/gpu/film_idx.h
+LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/a.ptx" | grep -q "compute_52 via" && [ "$(cat "$T/a.ptx")" = "ptx" ]
+LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/b.ptx" 75 | grep -q "compute_75 via"
+! LD_LIBRARY_PATH="$T/nv" "$T/gp" $IDX $CL "$T/c.ptx" 120 2>/dev/null
+mkdir -p "$T/tk/lib64"; cp "$T/nv/libnvrtc.so.12" "$T/tk/lib64/"
+"$T/gp" $IDX $CL "$T/d.ptx" 0 "$T/tk" | grep -q "$T/tk/lib64"
+rc=0; "$T/gp" $IDX $CL "$T/e.ptx" 0 . >/dev/null 2>&1 || rc=$?; [ "$rc" = 3 ]
+echo "gen_ptx tool OK"
 echo "CUDA MOCK TESTS OK"

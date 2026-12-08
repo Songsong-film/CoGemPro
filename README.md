@@ -463,7 +463,7 @@ Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 1. OpenFX SDK: `git clone https://github.com/AcademySoftwareFoundation/openfx`
 2. `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOFX_SDK_DIR=/경로/openfx`
 3. `cmake --build build --config Release` → `build/CoGemPro.ofx.bundle`
-4. **CUDA 커널 미리 컴파일(Windows/Linux)**: 빌드 PC에 CUDA Toolkit(`nvcc`)이 있으면 설정 단계에서 커널을 CUDA로 변환(`tools/gen_cuda.cpp`)하고 PTX로 컴파일해 플러그인에 넣습니다. 아키텍처는 그 nvcc가 지원하는 가장 낮은 것(CUDA 12.x는 compute_52, 13.x는 compute_75)이며 `-DOPENFILM_PTX_ARCH=`로 바꿀 수 있습니다. nvcc가 없거나 실패하면 경고만 내고 PTX 없이 빌드합니다(이때 CUDA는 실행 PC에 NVRTC가 있어야 함). 배포용 빌드는 `-DOPENFILM_REQUIRE_CUDA_PTX=ON`으로 PTX가 없으면 실패하게 합니다(GitHub Actions는 CUDA 12.0을 설치해 이렇게 빌드). Windows에서는 Developer Command Prompt처럼 MSVC 환경에서 설정해야 nvcc가 동작합니다.
+4. **CUDA 커널 미리 컴파일(Windows/Linux)**: 빌드 PC에 CUDA Toolkit의 NVRTC(`nvrtc64_*.dll` / `libnvrtc.so`)가 있으면 설정 단계에서 `tools/gen_ptx.cpp`가 커널을 CUDA로 변환하고 NVRTC로 PTX를 만들어 플러그인에 넣습니다. nvcc가 아니라 NVRTC를 쓰므로 호스트 컴파일러가 관여하지 않아 Visual Studio 버전(2026 포함)과 무관합니다(nvcc 12.0은 MSVC 14.5x의 STL 헤더에서 `STL1002`로 실패했음). 아키텍처는 그 NVRTC가 지원하는 가장 낮은 것(CUDA 12.x는 compute_52, 13.x는 compute_75)이며 `-DOPENFILM_PTX_ARCH=`로 바꿀 수 있습니다. NVRTC를 못 찾거나 실패하면 경고만 내고 PTX 없이 빌드합니다(이때 CUDA는 실행 PC에 NVRTC가 있어야 함). 배포용 빌드는 `-DOPENFILM_REQUIRE_CUDA_PTX=ON`으로 PTX가 없으면 실패하게 합니다(GitHub Actions는 CUDA 12.0의 nvrtc를 설치해 이렇게 빌드). CUDA_PATH 환경변수나 `/usr/local/cuda`에서 툴킷을 찾습니다.
 5. Resolve의 GPU 프레임 경로는 CMake 옵션 `OPENFILM_HOST_GPU`(기본 켜짐)로 빌드됩니다. 이 부분이 빌드되지 않으면 `-DOPENFILM_HOST_GPU=OFF`로 끄면 자체 장치 경로만 남습니다.
 
 **설치 프로그램**: Windows는 Inno Setup 설치 후 `iscc installer\windows\CoGemPro.iss`, macOS는 `./installer/macos/build_pkg.sh`(배포용은 Developer ID 서명과 공증 필요), Linux는 `./installer/linux/build_deb.sh`. 세 OS를 한 번에: 이 폴더를 GitHub에 올리면 `.github/workflows/build.yml`이 각 OS에서 빌드와 테스트를 하고 설치 프로그램을 Artifacts로 올립니다. 코드 서명은 `docs/SIGNING.md`를 보세요.
@@ -491,6 +491,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
   - **그레인 크기의 해상도 의존**: 5장 Grain의 "그레인의 동작" 참고.
   - **Lab Contrast의 꺾임**: 18% 회색에서 기울기가 약 20% 끊겨 부드러운 그라데이션에 선이 보일 수 있었습니다. 이제 약 반 스톱에 걸쳐 매끄럽게 이어집니다.
   - **Color Density의 꺾임**: 회색을 지나며 색 기운이 바뀌는 스톡(Portra 4%, Velvia 7%, Cross-Process 60%)에서 회색 지점에 기울기 꺾임이 있었습니다. 이제 매끄럽습니다(Cross-Process에서 Density를 극단으로 줄 때만 1/4스톱에 걸친 완만한 굽힘이 남음).
+- **Windows 빌드 실패(Visual Studio 2026)**: CUDA 커널을 미리 컴파일하는 단계가 nvcc 12.0 + MSVC 14.52 조합에서 표준 라이브러리 헤더 검사(`STL1002`)로 실패해 설정이 중단되었습니다. nvcc는 호스트 컴파일러의 헤더까지 읽기 때문에 `-allow-unsupported-compiler`로도 막을 수 없었습니다. 이제 PTX를 NVRTC로 만들어(`tools/gen_ptx.cpp`) 호스트 컴파일러와 무관하며, 실행 시점 경로와 같은 컴파일러·같은 소스를 씁니다. CI는 CUDA 12.0의 nvrtc 구성요소를 설치합니다.
 - **그레인 노출 보존과 농도별 질감**: 강한 그레인이 그림자를 최대 약 +1스톱 밝게 하던 문제를 고쳤고, 그레인 질감이 네거티브 농도를 따르게 했습니다(5장 Grain).
 
 **새 기능**

@@ -30,7 +30,7 @@ public:
     virtual bool canCompute() const { return true; } // false: buffer access only (kernels could not be compiled)
 };
 
-// The kernels precompiled to PTX by nvcc at build time (CUDA only; nullptr when the build had no nvcc). Set once by the plug-in.
+// The kernels precompiled to PTX by NVRTC at build time (CUDA only; nullptr when the build had no NVRTC). Set once by the plug-in.
 inline const char*& cudaPtxRef() { static const char* p = nullptr; return p; }
 inline void setCudaPtx(const char* ptx) { cudaPtxRef() = (ptx && *ptx) ? ptx : nullptr; }
 

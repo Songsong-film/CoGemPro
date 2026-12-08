@@ -35,56 +35,51 @@ file(WRITE "${CMAKE_BINARY_DIR}/gen/film_kernels_data.h" "static const char kFil
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${KERNEL_IDX}" "${KERNEL_CL}")
 
 # ---- precompiled CUDA kernels (PTX). With them CUDA works on any NVIDIA GPU with just the display driver: the driver
-# JIT-compiles the PTX for the installed GPU. Without them (no nvcc here) the plug-in compiles the kernels at run time with
-# NVRTC, which is part of the CUDA Toolkit and missing on most PCs (OpenCL is used there). Not used on macOS.
-option(OPENFILM_CUDA_PTX "Precompile the CUDA kernels to PTX with nvcc (needs the CUDA Toolkit at build time)" ON)
+# JIT-compiles the PTX for the installed GPU. Without them the plug-in compiles the kernels at run time with NVRTC, which is
+# part of the CUDA Toolkit and missing on most PCs (OpenCL is used there). Not used on macOS.
+# The PTX is made with NVRTC (tools/gen_ptx.cpp), not nvcc: nvcc also reads the host compiler's headers and refuses a Visual
+# Studio newer than itself (e.g. CUDA 12.0 with MSVC 14.5x: "STL1002 ... expected CUDA 13.4 or newer"); NVRTC needs no host compiler.
+option(OPENFILM_CUDA_PTX "Precompile the CUDA kernels to PTX with NVRTC (needs the CUDA Toolkit's nvrtc at build time)" ON)
 option(OPENFILM_REQUIRE_CUDA_PTX "Fail the configure step if the PTX cannot be built (release builds)" OFF)
+set(OPENFILM_PTX_ARCH "" CACHE STRING "Override compute_XX for the precompiled PTX (empty: lowest the NVRTC supports)")
 set(_ptx_ok FALSE)
 if(OPENFILM_CUDA_PTX AND NOT APPLE)
+  # CUDA Toolkit root, only a hint for finding the NVRTC library (CUDA_PATH and the system's usual places are tried as well)
+  set(_cudaroot "")
   find_program(NVCC_EXE nvcc HINTS "$ENV{CUDA_PATH}/bin" "/usr/local/cuda/bin")
   if(NVCC_EXE)
-    execute_process(COMMAND "${NVCC_EXE}" --version OUTPUT_VARIABLE _nvv ERROR_QUIET)
-    string(REGEX MATCH "release ([0-9]+)\\.([0-9]+)" _m "${_nvv}")
-    set(_nvmaj "${CMAKE_MATCH_1}")
-    # the lowest architecture this nvcc still targets; PTX runs on that generation and every newer one
-    if(_nvmaj AND _nvmaj GREATER_EQUAL 13)
-      set(_arch 75)
-    else()
-      set(_arch 52)
-    endif()
-    set(OPENFILM_PTX_ARCH "" CACHE STRING "Override compute_XX for the precompiled PTX (empty: lowest the nvcc supports)")
-    if(OPENFILM_PTX_ARCH)
-      set(_arch "${OPENFILM_PTX_ARCH}")
-    endif()
-    set(_gen "${CMAKE_BINARY_DIR}/gen")
-    file(MAKE_DIRECTORY "${_gen}")
-    try_run(_gen_run _gen_compile "${CMAKE_BINARY_DIR}/gen_cuda_build" "${CMAKE_SOURCE_DIR}/tools/gen_cuda.cpp"
-            CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_SOURCE_DIR}/src"
-            COMPILE_OUTPUT_VARIABLE _gen_log
-            ARGS "${KERNEL_IDX}" "${KERNEL_CL}" "${_gen}/film_kernels.cu")
-    if(_gen_compile AND _gen_run EQUAL 0)
-      set(_ccbin "")
-      if(MSVC)
-        # only device code is compiled: a Visual Studio newer than this nvcc knows is fine for that
-        set(_ccbin -ccbin "${CMAKE_CXX_COMPILER}" -allow-unsupported-compiler)
-      endif()
-      execute_process(COMMAND "${NVCC_EXE}" ${_ccbin} -ptx --std=c++14 "-arch=compute_${_arch}"
-                              "${_gen}/film_kernels.cu" -o "${_gen}/film_kernels.ptx"
-                      RESULT_VARIABLE _nvr OUTPUT_VARIABLE _nvo ERROR_VARIABLE _nve)
-      if(_nvr EQUAL 0 AND EXISTS "${_gen}/film_kernels.ptx")
-        file(READ "${_gen}/film_kernels.ptx" _ptx HEX)
-        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _parr "${_ptx}")
-        file(WRITE "${_gen}/film_kernels_ptx.h" "static const char kFilmKernelsPtx[] = {${_parr}0x00};\n")
-        set(_ptx_ok TRUE)
-        message(STATUS "CUDA kernels precompiled to PTX (compute_${_arch}, ${NVCC_EXE})")
-      else()
-        message(WARNING "nvcc could not compile the CUDA kernels; CUDA will need NVRTC at run time.\n${_nvo}\n${_nve}")
-      endif()
-    else()
-      message(WARNING "Could not build/run tools/gen_cuda.cpp; CUDA will need NVRTC at run time.\n${_gen_log}")
-    endif()
+    get_filename_component(_nvbin "${NVCC_EXE}" DIRECTORY)
+    get_filename_component(_cudaroot "${_nvbin}" DIRECTORY)
+  elseif(DEFINED ENV{CUDA_PATH})
+    set(_cudaroot "$ENV{CUDA_PATH}")
+  endif()
+  set(_ptxarch "${OPENFILM_PTX_ARCH}")
+  if(NOT _ptxarch)
+    set(_ptxarch 0)                         # 0: the lowest architecture the NVRTC supports
+  endif()
+  if(NOT _cudaroot)
+    set(_cudaroot ".")                      # not empty: an empty ARGS entry could be dropped
+  endif()
+  set(_gen "${CMAKE_BINARY_DIR}/gen")
+  file(MAKE_DIRECTORY "${_gen}")
+  file(REMOVE "${_gen}/film_kernels.ptx")
+  try_run(_gen_run _gen_compile "${CMAKE_BINARY_DIR}/gen_ptx_build" "${CMAKE_SOURCE_DIR}/tools/gen_ptx.cpp"
+          CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_SOURCE_DIR}/src"
+          LINK_LIBRARIES ${CMAKE_DL_LIBS}
+          COMPILE_OUTPUT_VARIABLE _gen_log
+          RUN_OUTPUT_VARIABLE _gen_out
+          ARGS "${KERNEL_IDX}" "${KERNEL_CL}" "${_gen}/film_kernels.ptx" "${_ptxarch}" "${_cudaroot}")
+  if(_gen_compile AND "${_gen_run}" STREQUAL "0" AND EXISTS "${_gen}/film_kernels.ptx")
+    file(READ "${_gen}/film_kernels.ptx" _ptx HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _parr "${_ptx}")
+    file(WRITE "${_gen}/film_kernels_ptx.h" "static const char kFilmKernelsPtx[] = {${_parr}0x00};\n")
+    set(_ptx_ok TRUE)
+    string(STRIP "${_gen_out}" _gen_out)
+    message(STATUS "CUDA kernels precompiled to PTX (${_gen_out})")
+  elseif(NOT _gen_compile)
+    message(WARNING "Could not build tools/gen_ptx.cpp; CUDA will need NVRTC at run time.\n${_gen_log}")
   else()
-    message(STATUS "nvcc not found: CUDA kernels are not precompiled (CUDA then needs NVRTC at run time)")
+    message(WARNING "NVRTC could not compile the CUDA kernels (exit ${_gen_run}); CUDA will need NVRTC at run time.\n${_gen_out}")
   endif()
 endif()
 if(NOT _ptx_ok)
