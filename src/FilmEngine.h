@@ -193,7 +193,7 @@ static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0
 struct DustParticle { int x0, y0, r; float rad; bool bright; };
 
 inline void damageParticles(const Params& P, int W, int H, float scale, std::vector<DustParticle>& out) {
-    static const float dens[6] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f};   // off, very light, light, normal, heavy, very heavy
+    static const float dens[7] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f, 0.5f};   // off, very light, light, normal, heavy, very heavy, minimum (appended: half of very light)
     const DamageGauge& dg = kDamage[P.damageGauge < 0 ? 0 : (P.damageGauge > kNumGauges - 1 ? kNumGauges - 1 : P.damageGauge)];
     const size_t N = (size_t)W * H;
     const int64_t frameI = (int64_t)std::floor(P.time);
@@ -205,7 +205,9 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
     };
 
     if (P.dustStyle > 0) {                                           // ---- dust
-        const double expected = dens[P.dustStyle > 5 ? 5 : P.dustStyle] * dg.freq * (double)N / 2.0e6;
+        const int ds = P.dustStyle > 6 ? 6 : P.dustStyle;
+        const int sz = ds == 6 ? 1 : ds;                             // particle sizes: Minimum is like Very Light, only fewer
+        const double expected = dens[ds] * dg.freq * (double)N / 2.0e6;
         uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0xD057u);
         int count = (int)std::floor(expected);
         h = hash32(h + 1); if (u01(h) < (float)(expected - std::floor(expected))) ++count;
@@ -215,10 +217,10 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
             h = hash32(h + 0x9e3779b9u); float us = u01(h);
             h = hash32(h + 0x9e3779b9u); float ub = u01(h);
             float rad = 0.8f;
-            if (us > 0.70f && P.dustStyle >= 3) rad = 2.2f;
-            else if (us > 0.70f && P.dustStyle == 2) rad = 1.6f;
-            if (us > 0.93f && P.dustStyle >= 4) rad = 5.0f;
-            else if (us > 0.93f && P.dustStyle == 3) rad = 3.0f;
+            if (us > 0.70f && sz >= 3) rad = 2.2f;
+            else if (us > 0.70f && sz == 2) rad = 1.6f;
+            if (us > 0.93f && sz >= 4) rad = 5.0f;
+            else if (us > 0.93f && sz == 3) rad = 3.0f;
             add(ux * W, uy * H, rad * scale * dg.size, ub < 0.75f);
         }
     }

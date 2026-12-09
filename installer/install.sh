@@ -11,4 +11,11 @@ esac
 mkdir -p "$DEST"
 rm -rf "$DEST/CoGemPro.ofx.bundle"
 cp -R "$BUNDLE" "$DEST/"
+# DaVinci Resolve caches the plug-ins' menus (OFXPluginCacheV2.xml); deleting it makes Resolve re-read them (macOS; Blackmagic
+# documents no location for Linux)
+if [ "$(uname -s)" = "Darwin" ]; then
+  U="${SUDO_USER:-$USER}"
+  H=$(dscl . -read "/Users/$U" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+  [ -n "$H" ] && rm -f "$H/Library/Application Support/Blackmagic Design/DaVinci Resolve/OFXPluginCacheV2.xml"
+fi
 echo "Installed to $DEST. Restart DaVinci Resolve."

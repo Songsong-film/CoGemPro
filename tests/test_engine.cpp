@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group) { bool f = false; for (const film::GroupDef& gd : film::kGroups) f |= !std::strcmp(gd.id, film::kDefs[i].group); ok &= f; }
         ok &= !std::strcmp(groupOf("halSat"), "grpHalColor") && !std::strcmp(parentOf("grpHalColor"), "grpHalation");
         ok &= !std::strcmp(groupOf("dustEnable"), "grpDust") && !std::strcmp(parentOf("grpDust"), "grpGrain");
-        ok &= optCount("grainStyle") == 15 && optCount("dustLevel") == 5 && optCount("dustStyle") == 6 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
+        ok &= optCount("grainStyle") == 15 && optCount("dustLevel") == 6 && optCount("dustStyle") == 7 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
         // the older parameters are hidden, the new ones are visible
         for (const char* n : {"halSharp", "grainGauge", "grainIso", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
         for (const char* n : {"halSharpness", "grainStyle", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "dustEnable", "dustLevel"}) ok &= def(n) && !def(n)->hidden;
@@ -322,8 +322,10 @@ int main(int argc, char** argv) {
         ok &= film::grainStyleFrom(D.grainGauge, D.grainIso) == (int)def("grainStyle")->def;                 // the Style menu default shows the same gauge / ISO
         // Style menu <-> gauge / ISO / dust style, both ways
         for (int st = 0; st < 15; ++st) ok &= film::grainStyleFrom(film::grainStyleGauge(st), film::grainStyleIso(st)) == st;
-        ok &= film::dustStyleFrom(false, 3) == 0 && film::dustStyleFrom(true, 0) == 1 && film::dustStyleFrom(true, 4) == 5;
-        ok &= !film::dustEnabledFrom(0) && film::dustEnabledFrom(2) && film::dustLevelFrom(5, 0) == 4 && film::dustLevelFrom(3, 0) == 2 && film::dustLevelFrom(0, 3) == 3;
+        ok &= film::dustStyleFrom(false, 3) == 0 && film::dustStyleFrom(true, 0) == 6 && film::dustStyleFrom(true, 1) == 1 && film::dustStyleFrom(true, 5) == 5;
+        ok &= !film::dustEnabledFrom(0) && film::dustEnabledFrom(2) && film::dustLevelFrom(5, 0) == 5 && film::dustLevelFrom(3, 0) == 3 && film::dustLevelFrom(0, 3) == 3 && film::dustLevelFrom(6, 0) == 0;
+        for (int l = 0; l < 6; ++l) ok &= film::dustLevelFrom(film::dustStyleFrom(true, l), -1) == l;   // menu <-> dustStyle round trip
+        ok &= !std::strncmp(def("dustLevel")->opts, "Minimum|Very Light|", 19) && def("dustLevel")->def == 3;   // Normal stays the default
         // new slider ends map to the old ranges
         film::Params lo = film::paramsFrom(
             [&](const char* n) { const std::string k(n); if (k == "grainShadows" || k == "grainSoftness" || k == "grainSaturation" || k == "halSharpness" || k == "grainHighlights") return -1.0; const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
@@ -333,6 +335,42 @@ int main(int argc, char** argv) {
         film::Params d4; d4.dustStyle = 4; film::Params d5; d5.dustStyle = 5;
         std::vector<film::DustParticle> a4, a5; film::damageParticles(d4, 1920, 1080, 1.0f, a4); film::damageParticles(d5, 1920, 1080, 1.0f, a5);
         ok &= a5.size() > a4.size() * 2;
+        // dust: Minimum (6) is about half of Very Light (1), averaged over many frames, with Very Light's particle sizes
+        {
+            size_t n1 = 0, n6 = 0; float r6 = 0;
+            for (int f = 0; f < 400; ++f) {
+                film::Params v1; v1.dustStyle = 1; v1.time = (float)f; film::Params v6 = v1; v6.dustStyle = 6;
+                std::vector<film::DustParticle> q1, q6; film::damageParticles(v1, 3840, 2160, 1.0f, q1); film::damageParticles(v6, 3840, 2160, 1.0f, q6);
+                n1 += q1.size(); n6 += q6.size();
+                for (const auto& q : q6) r6 = std::max(r6, q.rad);
+            }
+            const double ratio = (double)n6 / (double)n1;
+            ok &= ratio > 0.4 && ratio < 0.6 && r6 <= 0.8f * 1.0f + 1e-4f;
+            std::printf("dust Minimum: %zu vs Very Light %zu particles over 400 frames (ratio %.2f), max radius %.2f\n", n6, n1, ratio, r6);
+        }
+        // Looks: each shows (and renders) the same named dust amount as before Minimum was put first in the menu
+        {
+            static const char* const want[film::kNumLooks] = {nullptr, "Off", "Off", "Light", "Normal", "Heavy", "Off", "Very Light", "Off", "Off",
+                "Light", "Off", "Light", "Normal", "Very Light", "Off", "Off", "Light", "Normal", "Off", "Off", "Off", "Off", "Off"};
+            static const char* const menu[6] = {"Minimum", "Very Light", "Light", "Normal", "Heavy", "Very Heavy"};
+            static const float oldDens[6] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f};   // 1.1.x: off, very light .. very heavy
+            bool lk = true;
+            for (int l = 1; l < film::kNumLooks; ++l) {
+                int ds = 0;
+                for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, "dustStyle")) ds = (int)q->v;
+                const char* shown = film::dustEnabledFrom(ds) ? menu[film::dustLevelFrom(ds, 3)] : "Off";
+                lk &= !std::strcmp(shown, want[l]) && ds < 6;                       // same name as before, never Minimum
+                if (ds > 0) {                                                       // and the same particles as in 1.1.x
+                    film::Params a; a.dustStyle = ds; a.time = 7;
+                    std::vector<film::DustParticle> v; film::damageParticles(a, 1920, 1080, 1.0f, v);
+                    const double expected = oldDens[ds] * 1.0 * 1920.0 * 1080.0 / 2.0e6;
+                    lk &= std::fabs((double)v.size() - expected) <= 1.0;
+                }
+                if (!lk) { std::printf("  Look %d dust: %s\n", l, shown); break; }
+            }
+            ok &= lk;
+            std::printf("Look dust amounts unchanged with Minimum first in the menu %s\n", lk ? "OK" : "FAIL");
+        }
         std::printf("menu layout: Halation > Color, Grain > Dust, hidden old parameters, defaults unchanged, Style menus, Very Heavy dust (%zu vs %zu particles) %s\n", a5.size(), a4.size(), ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
@@ -481,11 +519,11 @@ int main(int argc, char** argv) {
         std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.2.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.2.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.2.0";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.2.1";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},

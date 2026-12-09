@@ -51,7 +51,7 @@ struct Params {
     float gSh = 1, gMid = 1, gHi = 1;
     float chan[3] = {1, 1, 1};
     float granuleBright = 0;
-    int   dustStyle = 0;       // 0 off, 1 very light, 2 light, 3 normal, 4 heavy, 5 very heavy
+    int   dustStyle = 0;       // 0 off, 1 very light, 2 light, 3 normal, 4 heavy, 5 very heavy, 6 minimum (appended)
     int   hairStyle = 0, scratchStyle = 0;   // 0 off, 1 light, 2 normal, 3 heavy
     int   damageGauge = 2;     // film damage size / frequency by format: 8mm, 16mm, Super 35, full-frame 35, 65mm
     float dustStrength = 1;

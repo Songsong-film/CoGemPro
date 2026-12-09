@@ -36,6 +36,7 @@ public:
         dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
+        syncDustLevel();
         updateEnabled();
     }
 
@@ -70,6 +71,14 @@ public:
         fetchBooleanParam("dustEnable")->getValue(on);
         fetchChoiceParam("dustLevel")->getValue(level);
         setChoiceIfFree("dustStyle", film::dustStyleFrom(on, level));
+    }
+    // The Dust Style menu's order changed in 1.2.0 (Minimum first); a saved project's menu index then means another entry.
+    // dustStyle, which the engine reads, kept its numbers, so on load the menu is set again from it (nothing changes if dust is off).
+    void syncDustLevel() {
+        int dust = 0, level = 0;
+        fetchChoiceParam("dustStyle")->getValue(dust);
+        fetchChoiceParam("dustLevel")->getValue(level);
+        setChoiceIfFree("dustLevel", film::dustLevelFrom(dust, level));
     }
     // after a Look preset has written the older parameters: show the same values in the menus
     void readStyleMenus() {

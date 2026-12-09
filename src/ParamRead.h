@@ -12,9 +12,15 @@ inline float clamp02(float v) { return v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v); 
 inline int grainStyleGauge(int style) { return style < 0 ? 0 : (style > 14 ? 4 : style / 3); }
 inline int grainStyleIso(int style) { return style < 0 ? 0 : (style > 14 ? 2 : style % 3); }
 inline int grainStyleFrom(int gauge, int iso) { return (gauge < 0 ? 0 : (gauge > 4 ? 4 : gauge)) * 3 + (iso < 0 ? 0 : (iso > 2 ? 2 : iso)); }
-inline int dustStyleFrom(bool enabled, int level) { return enabled ? (level < 0 ? 0 : (level > 4 ? 4 : level)) + 1 : 0; }
+// Style menu index (0 Minimum, 1 Very Light .. 5 Very Heavy) <-> dustStyle (6 Minimum, 1 Very Light .. 5 Very Heavy; 0 off).
+// dustStyle keeps its old numbers (it is what saved projects store); Minimum was added to it as 6.
+inline int dustStyleFrom(bool enabled, int level) {
+    if (!enabled) return 0;
+    const int l = level < 0 ? 0 : (level > 5 ? 5 : level);
+    return l == 0 ? 6 : l;
+}
 inline bool dustEnabledFrom(int dustStyle) { return dustStyle > 0; }
-inline int dustLevelFrom(int dustStyle, int current) { return dustStyle > 0 ? (dustStyle > 5 ? 4 : dustStyle - 1) : current; }
+inline int dustLevelFrom(int dustStyle, int current) { return dustStyle > 0 ? (dustStyle >= 6 ? 0 : dustStyle) : current; }
 
 template <class GD, class GB, class GC>
 inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {

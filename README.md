@@ -32,9 +32,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.2.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.2.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.2.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.2.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.2.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.2.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -191,7 +191,7 @@ Remjet 종류와 아우라.
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Enabled | 켜짐/꺼짐 | 꺼짐 | 먼지 켜기/끄기. 기본은 꺼짐. |
-| Style | 메뉴 5개 | Normal | 먼지의 양(Very Light ~ Very Heavy). 먼지는 프레임마다 위치가 바뀝니다. |
+| Style | 메뉴 6개 | Normal | 먼지의 양(Minimum ~ Very Heavy). Minimum은 Very Light의 절반 정도이며 크기는 Very Light와 같습니다. 먼지는 프레임마다 위치가 바뀝니다. |
 | Strength | 0 ~ 1 | 1 | 먼지, 머리카락, 스크래치의 진하기. |
 | Hair | 메뉴 4개 | Off | 머리카락 흠집(Off / Light / Normal / Heavy). |
 | Scratches | 메뉴 4개 | Off | 세로 스크래치(Off / Light / Normal / Heavy). |
@@ -484,6 +484,15 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.2.1
+**새 기능**
+- **Dust Style에 Minimum 추가**: Very Light의 절반 정도만 나오는 가장 적은 먼지 양으로, 메뉴 맨 앞에 있습니다(Minimum, Very Light, Light, Normal, Heavy, Very Heavy). 먼지 크기는 Very Light와 같습니다. 엔진은 프로젝트에 함께 저장되는 숨은 값(dustStyle)을 읽고 메뉴는 불러올 때 그 값으로 다시 맞추므로, 기존 프로젝트의 먼지는 그대로입니다(먼지를 끈 상태로 저장한 프로젝트에서 Style을 바꿔 두었다면, 다시 켤 때 한 칸 아래 항목이 보일 수 있음).
+- **Look 프리셋의 먼지 값**: 메뉴 위치가 아니라 먼지 양의 이름(Light, Normal 등)으로 적어, 메뉴 순서가 바뀌어도 각 Look은 이전과 같은 이름의 먼지 양을 보이고 같은 먼지를 그립니다(테스트로 확인). Minimum을 쓰는 Look은 없습니다.
+
+**버그 수정**
+- **메뉴가 바뀐 뒤 Resolve가 예전 메뉴를 보이던 문제**: Resolve는 플러그인의 파라미터와 메뉴를 캐시(`OFXPluginCacheV2.xml`)에 저장해 두고, 플러그인 버전(주.부 번호)이 같으면 다시 읽지 않을 수 있습니다. 그러면 메뉴 글자는 예전 순서인데 동작은 새 순서를 따라 먼지가 다르게 나옵니다. 이제 Windows·macOS 설치 프로그램(과 macOS의 `install.sh`)이 설치 후 이 캐시 파일을 지워, Resolve가 다음 실행 때 플러그인을 다시 읽습니다. 설치 중에는 Resolve를 꺼 두세요(켜져 있으면 종료할 때 캐시를 다시 쓸 수 있음). Linux는 Blackmagic이 캐시 위치를 밝히지 않아 지우지 않습니다.
+  - 수동으로 지우려면 Resolve를 끄고 다음 파일을 삭제합니다. Windows `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\OFXPluginCacheV2.xml`, macOS `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/OFXPluginCacheV2.xml`.
+
 ### 1.2.0
 **버그 수정**
 - **품질 검수 결과 수정**:
