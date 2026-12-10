@@ -496,6 +496,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 - **먼지의 밝고 어두운 방향이 반대이던 문제**: 먼지가 네거티브 투과율에 적용되어, 흰 먼지는 검게, 검은 먼지는 희게 프린트되었습니다. 그레인도 장면 밝기로 계산하는 톤별 양(Shadows / Highlights)과 노출 보존 표가 투과율에 적용되어 뒤집혀 있었습니다. 이제 둘 다 네거티브를 노광하기 전에 적용합니다.
 - **프린터 라이트 방향**: Invert Lights(기본 켜짐)를 무시해 Look-based와 반대로 움직였습니다. 이제 같은 방향이며 Invert Lights도 물리 모드에서 쓸 수 있습니다.
 - **Print Contrast**: 프린터 노출 0을 중심으로 늘려 회색 밝기까지 바뀌었습니다. 이제 회색을 중심으로 늘립니다.
+- **메뉴 그룹이 모두 닫힌 상태로 시작**: 플러그인을 처음 넣으면 모든 그룹(Camera, Negative, Halation, Grain 등)이 닫혀 있습니다. 이전에는 Camcorder, Physical Film Engine, Halation, Grain, Dust, LUT Generator 등이 열려 있었습니다. 이미 노드에 넣은 플러그인은 Resolve가 기억하는 상태를 따를 수 있습니다.
 - **룩 수정 시 Custom 표시**: 룩을 고른 뒤 다른 항목을 바꾸면 Look 메뉴가 Custom으로 바뀝니다. 룩 적용과 프로젝트 불러오기는 해당하지 않고, 룩에 속하지 않는 설정(6장)은 바꿔도 룩 이름이 유지됩니다.
 - **기타**: 모드에 맞지 않는 물리 컨트롤 비활성화, Halation & Grain Only / Camcorder에서 Film Engine 비활성화, GPU 테스트의 printf 형식 오류(정의되지 않은 동작) 수정, 그레인·먼지·할레이션을 함께 켠 물리 모드 GPU 패리티 테스트 추가.
 - 알려진 한계(변경 없음): 물리 모드는 스톡의 채도 압축(satComp: Reala Ace, Classic Neg)과 하이라이트/그림자로 갈리는 색 편향을 쓰지 않고, 색 편향을 곡선 전체의 이동으로 근사합니다.

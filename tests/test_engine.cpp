@@ -641,6 +641,13 @@ int main(int argc, char** argv) {
         std::printf("Look -> Custom on user edits: look parameters and their menus yes, setup / Camcorder / LUT / hidden no %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // every parameter group starts closed
+    {
+        bool ok = true;
+        for (size_t i = 0; i < sizeof(film::kGroups) / sizeof(film::kGroups[0]); ++i) ok &= !film::kGroups[i].open;
+        std::printf("parameter groups closed when the plug-in is added %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // 18) one version everywhere (1.3.2): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };

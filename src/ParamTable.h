@@ -20,14 +20,16 @@ struct ParamDef {
 
 struct GroupDef { const char* id; const char* label; bool open; const char* parent = nullptr; };   // parent: sub-group of another group
 
+// every group starts closed when the plug-in is added (1.3.2; before, Camcorder, Physical, Halation, Grain, Dust and the
+// LUT Generator were open)
 static const GroupDef kGroups[] = {
-    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", true}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", true},
-    {"grpHalation", "Halation", true}, {"grpHalColor", "Color", true, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
+    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", false}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", false},
+    {"grpHalation", "Halation", false}, {"grpHalColor", "Color", false, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
     {"grpBloom", "Bloom", false},
-    {"grpGrain", "Grain", true}, {"grpDust", "Dust", true, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
+    {"grpGrain", "Grain", false}, {"grpDust", "Dust", false, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
     {"grpWeave", "Weave & Breath", false}, {"grpLab", "Lab", false},
     {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpDisplay", "Display", false},
-    {"grpLut", "LUT Generator", true},
+    {"grpLut", "LUT Generator", false},
 };
 
 #define GAUGES "8mm|16mm|35mm|ff35mm|65mm"
