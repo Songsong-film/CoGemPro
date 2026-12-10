@@ -622,6 +622,25 @@ int main(int argc, char** argv) {
         std::printf("Physical density (1.3.2): 2383 anchors, scan polarity, Negative -> Print, printer lights, dust, grain %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Look menu -> Custom: which user edits leave the chosen Look (CoGemPro.cpp changedParam)
+    {
+        bool ok = true;
+        for (int l = 1; l < film::kNumLooks; ++l)                       // everything a Look sets: shown -> Custom, hidden -> not editable
+            for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) {
+                const film::ParamDef* d = nullptr;
+                for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, q->name)) d = &film::kDefs[i];
+                ok &= d && (d->hidden ? !film::editMakesLookCustom(q->name) : film::editMakesLookCustom(q->name));
+            }
+        static const char* const custom[] = {"grainStyle", "dustEnable", "dustLevel", "halStrength", "grainSize", "pLightR", "printerInvert",
+                                             "negStock", "physicalExposure", "physicalPrintStock", "gamutComp", "pTone", "chanG"};
+        static const char* const keep[] = {"mode", "engineMode", "srcSpace", "useGpu", "display", "hdrUnroll", "lookPreset", "lookPrev",
+                                           "lookNext", "lutSize", "lutPath", "lutGenerate", "lutStatus", "grainAutoTime", "grainTimeOffset",
+                                           "camcStyle", "camcNoise", "grainGauge", "dustStyle", "noSuchParam"};
+        for (const char* n : custom) ok &= film::editMakesLookCustom(n);
+        for (const char* n : keep) ok &= !film::editMakesLookCustom(n);
+        std::printf("Look -> Custom on user edits: look parameters and their menus yes, setup / Camcorder / LUT / hidden no %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // 18) one version everywhere (1.3.2): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
