@@ -376,14 +376,14 @@ int main(int argc, char** argv) {
             static const char* const want[film::kNumLooks] = {nullptr, "Off", "Off", "Light", "Normal", "Heavy", "Off", "Very Light", "Off", "Off",
                 "Light", "Off", "Light", "Normal", "Very Light", "Off", "Off", "Light", "Normal", "Off", "Off", "Off", "Off", "Off"};
             static const char* const menu[6] = {"Minimum", "Very Light", "Light", "Normal", "Heavy", "Very Heavy"};
-            static const float oldDens[6] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f};   // 1.1.x: off, very light .. very heavy
+            static const float oldDens[6] = {0, 0.5f, 2.0f, 5.0f, 15.0f, 40.0f};   // off, very light .. very heavy (1.4.0: half of the 1.1.x 1, 4, 10, 30, 80)
             bool lk = true;
             for (int l = 1; l < film::kNumLooks; ++l) {
                 int ds = 0;
                 for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, "dustStyle")) ds = (int)q->v;
                 const char* shown = film::dustEnabledFrom(ds) ? menu[film::dustLevelFrom(ds, 3)] : "Off";
                 lk &= !std::strcmp(shown, want[l]) && ds < 6;                       // same name as before, never Minimum
-                if (ds > 0) {                                                       // and the same particles as in 1.1.x
+                if (ds > 0) {                                                       // and the 1.4.0 particle count (half of 1.1.x)
                     film::Params a; a.dustStyle = ds; a.time = 7;
                     std::vector<film::DustParticle> v; film::damageParticles(a, 1920, 1080, 1.0f, v);
                     const double expected = oldDens[ds] * 1.0 * 1920.0 * 1080.0 / 2.0e6;
@@ -766,6 +766,65 @@ int main(int argc, char** argv) {
         std::printf("Physical density (1.4.0): datasheet stocks, Kodak 2383 print, tables %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // 1.4.0: Camcorder after Print, Dust and the other film-damage amounts halved, every Look on the Physical density engine
+    {
+        bool ok = true;
+        auto gpos = [&](const char* id) { for (size_t i = 0; i < sizeof(film::kGroups) / sizeof(film::kGroups[0]); ++i) if (!std::strcmp(film::kGroups[i].id, id)) return (int)i; return -1; };
+        auto firstDef = [&](const char* id) { for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, id)) return (int)i; return -1; };
+        auto lastDef = [&](const char* id) { int r = -1; for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, id)) r = (int)i; return r; };
+        ok &= gpos("grpCamc") == gpos("grpPrint") + 1 && gpos("grpDisplay") == gpos("grpCamc") + 1;               // Print, Camcorder, Display
+        ok &= firstDef("grpCamc") == lastDef("grpPrint") + 1 && firstDef("grpDisplay") > lastDef("grpCamc");        // the order Resolve shows (first use)
+        // hair and scratches: half of the earlier amounts (Normal: 0.5 / 0.6 strands per 2 MP instead of 1.0 / 1.2). A scratch is one disc per row
+        // over 30..100 % of the height (65 % on average), a hair strand about 87 discs, so the disc total gives the strand count.
+        {
+            const double N = 1920.0 * 1080.0; double nh = 0, ns = 0; const int F = 2000;
+            for (int f = 0; f < F; ++f) {
+                film::Params h; h.hairStyle = 2; h.time = (float)f; h.instanceSeed = 5; std::vector<film::DustParticle> v; film::damageParticles(h, 1920, 1080, 1.0f, v); nh += (double)v.size();
+                film::Params c; c.scratchStyle = 2; c.time = (float)f; c.instanceSeed = 5; std::vector<film::DustParticle> w; film::damageParticles(c, 1920, 1080, 1.0f, w); ns += (double)w.size();
+            }
+            const double hairWant = 0.5 * N / 2.0e6 * F * 86.7, scrWant = 0.6 * N / 2.0e6 * F * 0.65 * 1080.0;
+            ok &= std::fabs(nh / hairWant - 1.0) < 0.12 && std::fabs(ns / scrWant - 1.0) < 0.12;
+            std::printf("  hair Normal %.0f discs (want %.0f), scratches Normal %.0f (want %.0f) over %d frames\n", nh, hairWant, ns, scrWant, F);
+        }
+        // every Look runs on the Physical density engine
+        for (int l = 1; l < film::kNumLooks; ++l) {
+            bool has = false; for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) has |= !std::strcmp(q->name, "engineMode") && q->v == 1.0;
+            ok &= has;
+        }
+        // each Look rendered on the physical engine: a grey ramp stays finite, in range and rising, black is not lifted past a faded print
+        {
+            auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+            double worstBlack = 0, worstWhite = 1; int worstL = 0;
+            for (int l = 1; l < film::kNumLooks; ++l) {
+                auto get = [&](const char* n, double fallback, bool* found) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) { *found = true; return q->v; } *found = false; return fallback; };
+                film::Params p = film::paramsFrom(
+                    [&](const char* n) { bool f; const film::ParamDef* d = def(n); return get(n, d ? d->def : 0.0, &f); },
+                    [&](const char* n) { bool f; const film::ParamDef* d = def(n); return get(n, d ? d->def : 0.0, &f) != 0.0; },
+                    [&](const char* n) { bool f; const film::ParamDef* d = def(n); return (int)get(n, d ? d->def : 0.0, &f); }, 0.0, 1u);
+                p.srcSpace = film::SRC_LINEAR709; p.halEnable = false; p.bloomEnable = false; p.grainEnable = false; p.dustStyle = 0; p.hairStyle = 0; p.scratchStyle = 0;
+                p.auraStrength = 0; p.weaveStyle = 0; p.breathStyle = 0; p.fineDetail = 0; p.coarseDetail = 0;
+                ok &= film::usesPhysicalFilm(p);
+                const int RW = 21; std::vector<float> in((size_t)RW * 4), out((size_t)RW * 4);
+                for (int i = 0; i < RW; ++i) { const float v = 0.18f * std::exp2(-7.0f + 11.0f * i / (RW - 1)); in[4 * i] = in[4 * i + 1] = in[4 * i + 2] = v; in[4 * i + 3] = 1.0f; }
+                film::renderFrame(p, in.data(), out.data(), RW, 1);
+                float prev = -1.0f; bool good = true;
+                for (int i = 0; i < RW; ++i) {
+                    const float y = 0.2126f * out[4 * i] + 0.7152f * out[4 * i + 1] + 0.0722f * out[4 * i + 2];
+                    for (int k = 0; k < 3; ++k) good &= std::isfinite(out[4 * i + k]) && out[4 * i + k] >= 0.0f && out[4 * i + k] <= 1.0001f;
+                    good &= y >= prev - 2e-3f; prev = y;
+                }
+                const float yb = out[1], yw = out[4 * (RW - 1) + 1];
+                if (yb > worstBlack) { worstBlack = yb; worstL = l; }
+                worstWhite = std::min(worstWhite, (double)yw);
+                good &= yb < 0.30f && yw > 0.70f;
+                if (!good) std::printf("  Look %d physical ramp: black %.3f white %.3f\n", l, yb, yw);
+                ok &= good;
+            }
+            std::printf("  every Look on the physical engine: grey ramp rising and in range, darkest black %.3f (Look %d), dimmest white %.3f\n", worstBlack, worstL, worstWhite);
+        }
+        std::printf("1.4.0: Camcorder follows Print, Look engine, dust amounts %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // Look menu -> Custom: which user edits leave the chosen Look (CoGemPro.cpp changedParam)
     {
         bool ok = true;
@@ -773,7 +832,7 @@ int main(int argc, char** argv) {
             for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) {
                 const film::ParamDef* d = nullptr;
                 for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, q->name)) d = &film::kDefs[i];
-                ok &= d && (d->hidden ? !film::editMakesLookCustom(q->name) : film::editMakesLookCustom(q->name));
+                ok &= d && (d->hidden || !std::strcmp(q->name, "engineMode") ? !film::editMakesLookCustom(q->name) : film::editMakesLookCustom(q->name));   // Film Engine is setup (a Look sets it to Physical)
             }
         static const char* const custom[] = {"grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "dustEnable", "dustLevel", "halStrength", "grainSize", "pLightR", "printerInvert",
                                              "negStock", "physicalExposure", "physicalPrintStock", "gamutComp", "pTone", "chanG"};

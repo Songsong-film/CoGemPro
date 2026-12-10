@@ -23,12 +23,12 @@ struct GroupDef { const char* id; const char* label; bool open; const char* pare
 // every group starts closed when the plug-in is added (1.3.2; before, Camcorder, Physical, Halation, Grain, Dust and the
 // LUT Generator were open)
 static const GroupDef kGroups[] = {
-    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", false}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", false},
+    {"grpCamera", "Camera", false}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", false},
     {"grpHalation", "Halation", false}, {"grpHalColor", "Color", false, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
     {"grpBloom", "Bloom", false},
     {"grpGrain", "Grain", false}, {"grpDust", "Dust", false, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
     {"grpWeave", "Weave & Breath", false}, {"grpLab", "Lab", false},
-    {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpDisplay", "Display", false},
+    {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpCamc", "Camcorder", false}, {"grpDisplay", "Display", false},
     {"grpLut", "LUT Generator", false},
 };
 
@@ -62,17 +62,6 @@ static const ParamDef kDefs[] = {
     {PT_D, "camExposure", "Exposure", "grpCamera", 0, -4, 4, nullptr},
     {PT_D, "camTemperature", "Temp (K)", "grpCamera", 0, -2000, 2000, nullptr},
     {PT_D, "camTint", "Tint", "grpCamera", 0, -100, 100, nullptr},
-    // ---- Camcorder (used by Mode = Camcorder; Camera above still sets exposure and white balance)
-    {PT_C, "camcStyle", "Style", "grpCamc", 1, 0, 0, "Hi8|MiniDV|VHS-C|HDV"},
-    {PT_C, "camcGamma", "Gamma", "grpCamc", 0, 0, 0, "Video|Natural"},
-    {PT_D, "camcSoft", "Softness", "grpCamc", 1, 0, 2, nullptr},
-    {PT_D, "camcDetail", "Detail", "grpCamc", 1, 0, 2, nullptr},
-    {PT_D, "camcChroma", "Chroma Bleed", "grpCamc", 1, 0, 2, nullptr},
-    {PT_D, "camcNoise", "Noise", "grpCamc", 1, 0, 3, nullptr},
-    {PT_D, "camcSat", "Saturation", "grpCamc", 1, 0, 2, nullptr},
-    {PT_D, "camcKnee", "Highlight Clip", "grpCamc", 0.5, 0, 1, nullptr},
-    {PT_D, "camcBlack", "Black Lift", "grpCamc", 1, 0, 3, nullptr},
-    {PT_D, "camcScan", "Interlace", "grpCamc", 0.25, 0, 1, nullptr},
 
     // ---- negative colour & tone
     {PT_C, "negStock", "Stock", "grpNegative", 0, 0, 0,
@@ -198,6 +187,18 @@ static const ParamDef kDefs[] = {
     {PT_D, "telePrintColor", "Print Color", "grpPrint", 0, 0, 1, nullptr},
     {PT_D, "teleBlack", "Tele Black", "grpPrint", 0.3, 0, 1, nullptr},
 
+    // ---- Camcorder (used by Mode = Camcorder; Camera above still sets exposure and white balance)
+    {PT_C, "camcStyle", "Style", "grpCamc", 1, 0, 0, "Hi8|MiniDV|VHS-C|HDV"},
+    {PT_C, "camcGamma", "Gamma", "grpCamc", 0, 0, 0, "Video|Natural"},
+    {PT_D, "camcSoft", "Softness", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcDetail", "Detail", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcChroma", "Chroma Bleed", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcNoise", "Noise", "grpCamc", 1, 0, 3, nullptr},
+    {PT_D, "camcSat", "Saturation", "grpCamc", 1, 0, 2, nullptr},
+    {PT_D, "camcKnee", "Highlight Clip", "grpCamc", 0.5, 0, 1, nullptr},
+    {PT_D, "camcBlack", "Black Lift", "grpCamc", 1, 0, 3, nullptr},
+    {PT_D, "camcScan", "Interlace", "grpCamc", 0.25, 0, 1, nullptr},
+
     // ---- display
     {PT_C, "display", "Output", "grpDisplay", 0, 0, 0, "Rec.709|sRGB|P3-D65|Rec.2020 PQ"},
     {PT_D, "hdrUnroll", "HDR Unroll", "grpDisplay", 0, 0, 1, nullptr},
@@ -221,67 +222,72 @@ inline int nextLookIndex(int idx, int dir, int n) {
 enum DustStyleValue { DUST_OFF = 0, DUST_VERY_LIGHT = 1, DUST_LIGHT = 2, DUST_NORMAL = 3, DUST_HEAVY = 4, DUST_VERY_HEAVY = 5, DUST_MINIMUM = 6 };
 
 // ---- looks (Look Preset menu): name, value pairs applied when the menu changes
+// 1.4.0: every Look runs on the Physical density engine (it sets Film Engine to Physical density). The film Looks keep the stock, the
+// printer-lights etc. as they are. The original Looks were built on Lab, Split Tone and Print controls that the physical engine does
+// not use, so they set the physical controls instead (exposure, contrast, printer lights, preflash, bleach bypass; fitted to what
+// their Lab / Print settings did to a ColorChecker and a grey ramp, see tools/lookfit): Push/Pull is 0 in them because in the physical
+// engine it is a development control. Their Lab / Split Tone values stay in for the Look-based engine.
 struct LookSet { const char* name; double v; };
 static const LookSet kLookClean[] = {
     {"negStock", 0}, {"halEnable", 1}, {"halGauge", 4}, {"halStrength", 0.3}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 4}, {"grainStrength", 0.35}, {"weaveStyle", 0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 2}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 2}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookIdeal35[] = {
     {"negStock", 0}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.7}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 0.6}, {"weaveStyle", 0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookFull35[] = {
     {"negStock", 1}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 1.0}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 1.0}, {"weaveStyle", 1}, {"weaveStrength", 0.8},
-    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLook16mm[] = {
     {"negStock", 1}, {"halEnable", 1}, {"halGauge", 1}, {"halStrength", 1.1}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 1}, {"grainStrength", 1.0}, {"weaveStyle", 2}, {"weaveStrength", 1.0},
-    {"dustStyle", DUST_NORMAL}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_NORMAL}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLook8mm[] = {
     {"negStock", 3}, {"halEnable", 1}, {"halGauge", 0}, {"halStrength", 1.2}, {"auraStrength", 0.4},
     {"grainEnable", 1}, {"grainGauge", 0}, {"grainStrength", 1.0}, {"weaveStyle", 3}, {"weaveStrength", 1.0},
-    {"breathStyle", 1}, {"breathStrength", 1.0}, {"dustStyle", DUST_HEAVY}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"breathStyle", 1}, {"breathStrength", 1.0}, {"dustStyle", DUST_HEAVY}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookPortra400[] = {
     {"negStock", 8}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.8}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 0.9}, {"weaveStyle", 0}, {"weaveStrength", 1.0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookVision3500T[] = {
     {"negStock", 16}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 1.0}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 1.0}, {"weaveStyle", 1}, {"weaveStrength", 0.5},
-    {"dustStyle", DUST_VERY_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_VERY_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookVelvia50[] = {
     {"negStock", 20}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.6}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookCinestill800T[] = {
     {"negStock", 18}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 1.3}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookTriX400[] = {
     {"negStock", 19}, {"halEnable", 1}, {"halGauge", 1}, {"halStrength", 0.6}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 1}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0},
-    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookEterna500T[] = {
     {"negStock", 26}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.9}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainStrength", 0.9}, {"weaveStyle", 1}, {"weaveStrength", 0.5},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookHP5[] = {
     {"negStock", 35}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.7}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 2}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0}, {"breathStyle", 0},
-    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_LIGHT}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookDoubleX[] = {
     {"negStock", 43}, {"halEnable", 1}, {"halGauge", 1}, {"halStrength", 0.8}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 1}, {"grainIso", 2}, {"grainStrength", 1.0}, {"weaveStyle", 2}, {"weaveStrength", 0.8}, {"breathStyle", 2},
-    {"dustStyle", DUST_NORMAL}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"dustStyle", DUST_NORMAL}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookVista200[] = {
     {"negStock", 29}, {"halEnable", 1}, {"halGauge", 2}, {"halStrength", 0.9}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 1}, {"grainStrength", 1.0}, {"weaveStyle", 0}, {"weaveStrength", 1.0}, {"breathStyle", 0},
-    {"dustStyle", DUST_VERY_LIGHT}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_VERY_LIGHT}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 static const LookSet kLookFullFrame35[] = {
     {"negStock", 0}, {"halEnable", 1}, {"halGauge", 3}, {"halStrength", 0.8}, {"auraStrength", 0},
     {"grainEnable", 1}, {"grainGauge", 3}, {"grainIso", 1}, {"grainStrength", 0.8}, {"weaveStyle", 0},
-    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"dustStyle", DUST_OFF}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {nullptr, 0}};
 // ---- original looks (not modelled on a film stock). Each one sets everything it relies on, so switching between them is predictable.
 // Neon Dusk: night city. Teal shadows, magenta highlights, saturated colour, pink halation and a wide bloom around lights.
 static const LookSet kLookNeonDusk[] = {
@@ -290,9 +296,10 @@ static const LookSet kLookNeonDusk[] = {
     {"bloomEnable", 1}, {"bloomGauge", 2}, {"bloomStrength", 1.0}, {"bloomRadius", 1.3}, {"auraStrength", 0.5},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 2}, {"grainStrength", 0.8}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.0}, {"richness", 0.3}, {"vibrance", 0.3}, {"colorDensity", 0.1}, {"labContrast", 0.25}, {"pushPull", 0.4}, {"defog", 0.0},
+    {"neutralize", 0.0}, {"richness", 0.3}, {"vibrance", 0.3}, {"colorDensity", 0.1}, {"labContrast", 0.25}, {"pushPull", 0}, {"defog", 0.0},
     {"splitIntensity", 0.7}, {"splitHue", 160}, {"splitHi", 0.8}, {"splitSh", 1.0}, {"splitPivot", -1.0}, {"splitDead", 0.3},
-    {"fineDetail", 0.2}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"fineDetail", 0.2}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", -0.11}, {"physicalNegContrast", 1}, {"physicalPrintExposure", -0.11}, {"physicalPrintContrast", 1.03}, {"pLightR", 0.48}, {"pLightG", -0.21}, {"pLightB", 0.36}, {"physicalPreflash", 0}, {"physicalPrintBleach", 0}, {"physicalNegBleach", 0}, {nullptr, 0}};
 // Sun-Faded: a print left in the sun. Lifted, milky blacks, low contrast, muted warm colour, 16mm grain, a little dust.
 static const LookSet kLookSunFaded[] = {
     {"camExposure", 0.2}, {"camTemperature", 450}, {"camTint", 8}, {"negStock", 3},
@@ -300,9 +307,10 @@ static const LookSet kLookSunFaded[] = {
     {"bloomEnable", 1}, {"bloomGauge", 1}, {"bloomStrength", 0.5}, {"bloomRadius", 1.5}, {"auraStrength", 0.2},
     {"grainEnable", 1}, {"grainGauge", 1}, {"grainIso", 1}, {"grainStrength", 0.9}, {"weaveStyle", 2}, {"weaveStrength", 0.5}, {"breathStyle", 0},
     {"dustStyle", DUST_LIGHT}, {"hairStyle", 1}, {"scratchStyle", 0},
-    {"neutralize", 0.0}, {"richness", -0.3}, {"vibrance", -0.1}, {"colorDensity", -0.25}, {"labContrast", -0.35}, {"pushPull", -0.3}, {"defog", 0.4},
+    {"neutralize", 0.0}, {"richness", -0.3}, {"vibrance", -0.1}, {"colorDensity", -0.25}, {"labContrast", -0.35}, {"pushPull", 0}, {"defog", 0.4},
     {"splitIntensity", 0.25}, {"splitHue", 205}, {"splitHi", 1.0}, {"splitSh", 1.0}, {"splitPivot", 0.0}, {"splitDead", 0.5},
-    {"fineDetail", -0.2}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {nullptr, 0}};
+    {"fineDetail", -0.2}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", 0.47}, {"physicalNegContrast", 0.87}, {"physicalPrintExposure", 0.31}, {"physicalPrintContrast", 0.83}, {"pLightR", -0.79}, {"pLightG", -0.9}, {"pLightB", -0.81}, {"physicalPreflash", 0.17}, {"physicalPrintBleach", 0.03}, {"physicalNegBleach", 0.07}, {nullptr, 0}};
 // Silver Ash: gritty and drained. Bleach-bypass colour, hard contrast, dense shadows, coarse grain, rough edges.
 static const LookSet kLookSilverAsh[] = {
     {"camExposure", -0.15}, {"camTemperature", 0}, {"camTint", 0}, {"negStock", 5},
@@ -310,9 +318,10 @@ static const LookSet kLookSilverAsh[] = {
     {"bloomEnable", 0}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 1}, {"grainIso", 2}, {"grainStrength", 1.3}, {"weaveStyle", 1}, {"weaveStrength", 0.4}, {"breathStyle", 0},
     {"dustStyle", DUST_NORMAL}, {"hairStyle", 1}, {"scratchStyle", 1},
-    {"neutralize", 0.0}, {"richness", -0.15}, {"vibrance", 0.0}, {"colorDensity", 0.25}, {"labContrast", 0.45}, {"pushPull", -0.4}, {"defog", 0.0},
+    {"neutralize", 0.0}, {"richness", -0.15}, {"vibrance", 0.0}, {"colorDensity", 0.25}, {"labContrast", 0.45}, {"pushPull", 0}, {"defog", 0.0},
     {"splitIntensity", 0.2}, {"splitHue", 210}, {"splitHi", 0.8}, {"splitSh", 1.0}, {"splitPivot", 0.0}, {"splitDead", 0.5},
-    {"fineDetail", 0.3}, {"coarseDetail", 0.4}, {"printSystem", 0}, {"printStyle", 0}, {nullptr, 0}};
+    {"fineDetail", 0.3}, {"coarseDetail", 0.4}, {"printSystem", 0}, {"printStyle", 0}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", -0.2}, {"physicalNegContrast", 1.16}, {"physicalPrintExposure", -0.21}, {"physicalPrintContrast", 1.05}, {"pLightR", 0.24}, {"pLightG", 0.25}, {"pLightB", 0.17}, {"physicalPreflash", 0.4}, {"physicalPrintBleach", 0}, {"physicalNegBleach", 0.09}, {nullptr, 0}};
 // Golden Haze: dreamy golden hour. Warm light, soft glow, amber halation, gentle contrast, fine grain.
 static const LookSet kLookGoldenHaze[] = {
     {"camExposure", 0.1}, {"camTemperature", 500}, {"camTint", 12}, {"negStock", 1},
@@ -320,9 +329,10 @@ static const LookSet kLookGoldenHaze[] = {
     {"bloomEnable", 1}, {"bloomGauge", 1}, {"bloomStrength", 1.5}, {"bloomRadius", 1.8}, {"auraStrength", 0.6},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 0}, {"grainStrength", 0.5}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.0}, {"richness", 0.2}, {"vibrance", 0.2}, {"colorDensity", -0.1}, {"labContrast", -0.15}, {"pushPull", 0.0}, {"defog", 0.1},
+    {"neutralize", 0.0}, {"richness", 0.2}, {"vibrance", 0.2}, {"colorDensity", -0.1}, {"labContrast", -0.15}, {"pushPull", 0}, {"defog", 0.1},
     {"splitIntensity", 0.35}, {"splitHue", 215}, {"splitHi", 1.0}, {"splitSh", 0.8}, {"splitPivot", 0.0}, {"splitDead", 0.5},
-    {"fineDetail", -0.15}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"fineDetail", -0.15}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", 0.08}, {"physicalNegContrast", 1.02}, {"physicalPrintExposure", 0.05}, {"physicalPrintContrast", 0.99}, {"pLightR", -0.14}, {"pLightG", -0.26}, {"pLightB", -0.34}, {"physicalPreflash", 0.01}, {"physicalPrintBleach", 0}, {"physicalNegBleach", 0}, {nullptr, 0}};
 // Cold Steel: icy and clean. Cool, drained colour with a blue-cyan shade in the shadows, crisp contrast, a pale blue-white glow.
 static const LookSet kLookColdSteel[] = {
     {"camExposure", -0.1}, {"camTemperature", -600}, {"camTint", -6}, {"negStock", 0},
@@ -330,9 +340,10 @@ static const LookSet kLookColdSteel[] = {
     {"bloomEnable", 1}, {"bloomGauge", 4}, {"bloomStrength", 0.5}, {"bloomRadius", 0.8}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 1}, {"grainStrength", 0.7}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.1}, {"richness", -0.25}, {"vibrance", -0.2}, {"colorDensity", 0.15}, {"labContrast", 0.25}, {"pushPull", -0.2}, {"defog", 0.0},
+    {"neutralize", 0.1}, {"richness", -0.25}, {"vibrance", -0.2}, {"colorDensity", 0.15}, {"labContrast", 0.25}, {"pushPull", 0}, {"defog", 0.0},
     {"splitIntensity", 0.3}, {"splitHue", 195}, {"splitHi", 0.3}, {"splitSh", 1.2}, {"splitPivot", 0.0}, {"splitDead", 0.5},
-    {"fineDetail", 0.3}, {"coarseDetail", 0.1}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"fineDetail", 0.3}, {"coarseDetail", 0.1}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", -0.11}, {"physicalNegContrast", 1.03}, {"physicalPrintExposure", -0.05}, {"physicalPrintContrast", 0.94}, {"pLightR", 0.43}, {"pLightG", 0.33}, {"pLightB", 0.27}, {"physicalPreflash", 0.27}, {"physicalPrintBleach", 0.07}, {"physicalNegBleach", 0.18}, {nullptr, 0}};
 // Pastel Pop: bright, airy and sweet. Lifted exposure, light milky blacks, soft pastel colour with pink highlights and mint shadows.
 static const LookSet kLookPastelPop[] = {
     {"camExposure", 0.35}, {"camTemperature", 120}, {"camTint", 12}, {"negStock", 2},
@@ -340,9 +351,10 @@ static const LookSet kLookPastelPop[] = {
     {"bloomEnable", 1}, {"bloomGauge", 1}, {"bloomStrength", 1.0}, {"bloomRadius", 1.6}, {"auraStrength", 0.3},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 0}, {"grainStrength", 0.45}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.0}, {"richness", 0.35}, {"vibrance", 0.4}, {"colorDensity", -0.2}, {"labContrast", -0.2}, {"pushPull", 0.6}, {"defog", 0.2},
+    {"neutralize", 0.0}, {"richness", 0.35}, {"vibrance", 0.4}, {"colorDensity", -0.2}, {"labContrast", -0.2}, {"pushPull", 0}, {"defog", 0.2},
     {"splitIntensity", 0.3}, {"splitHue", 165}, {"splitHi", 1.0}, {"splitSh", 0.8}, {"splitPivot", 0.5}, {"splitDead", 0.5},
-    {"fineDetail", -0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {nullptr, 0}};
+    {"fineDetail", -0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", 0.42}, {"physicalNegContrast", 0.92}, {"physicalPrintExposure", 0.34}, {"physicalPrintContrast", 0.83}, {"pLightR", -0.48}, {"pLightG", -0.74}, {"pLightB", -0.49}, {"physicalPreflash", 0.37}, {"physicalPrintBleach", 0.02}, {"physicalNegBleach", 0}, {nullptr, 0}};
 // Clean White: white-based and tidy. Bright, neutral whites, gentle contrast, almost no grain or glow, fine and crisp.
 static const LookSet kLookCleanWhite[] = {
     {"camExposure", 0.2}, {"camTemperature", -70}, {"camTint", 0}, {"negStock", 0},
@@ -350,9 +362,10 @@ static const LookSet kLookCleanWhite[] = {
     {"bloomEnable", 1}, {"bloomGauge", 3}, {"bloomStrength", 0.35}, {"bloomRadius", 1.2}, {"auraStrength", 0.0},
     {"grainEnable", 1}, {"grainGauge", 3}, {"grainIso", 0}, {"grainStrength", 0.25}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.15}, {"richness", -0.05}, {"vibrance", 0.0}, {"colorDensity", -0.1}, {"labContrast", -0.05}, {"pushPull", 0.2}, {"defog", 0.08},
+    {"neutralize", 0.15}, {"richness", -0.05}, {"vibrance", 0.0}, {"colorDensity", -0.1}, {"labContrast", -0.05}, {"pushPull", 0}, {"defog", 0.08},
     {"splitIntensity", 0.0}, {"splitHue", 200}, {"splitHi", 1.0}, {"splitSh", 1.0}, {"splitPivot", 0.0}, {"splitDead", 0.5},
-    {"fineDetail", 0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {nullptr, 0}};
+    {"fineDetail", 0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 1}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", -0.04}, {"physicalNegContrast", 1}, {"physicalPrintExposure", -0.02}, {"physicalPrintContrast", 0.99}, {"pLightR", -0.01}, {"pLightG", -0.03}, {"pLightB", -0.02}, {"physicalPreflash", 0.15}, {"physicalPrintBleach", 0.03}, {"physicalNegBleach", 0}, {nullptr, 0}};
 // Mint Pastel: soft pastel with a faint green tone. Airy, low contrast, light colour, a hint of mint in the shadows and the glow.
 static const LookSet kLookMintPastel[] = {
     {"camExposure", 0.25}, {"camTemperature", -80}, {"camTint", -10}, {"negStock", 0},
@@ -360,9 +373,10 @@ static const LookSet kLookMintPastel[] = {
     {"bloomEnable", 1}, {"bloomGauge", 2}, {"bloomStrength", 0.7}, {"bloomRadius", 1.4}, {"auraStrength", 0.15},
     {"grainEnable", 1}, {"grainGauge", 2}, {"grainIso", 0}, {"grainStrength", 0.4}, {"weaveStyle", 0}, {"breathStyle", 0},
     {"dustStyle", DUST_OFF}, {"hairStyle", 0}, {"scratchStyle", 0},
-    {"neutralize", 0.0}, {"richness", 0.1}, {"vibrance", 0.2}, {"colorDensity", -0.25}, {"labContrast", -0.25}, {"pushPull", 0.4}, {"defog", 0.15},
+    {"neutralize", 0.0}, {"richness", 0.1}, {"vibrance", 0.2}, {"colorDensity", -0.25}, {"labContrast", -0.25}, {"pushPull", 0}, {"defog", 0.15},
     {"splitIntensity", 0.2}, {"splitHue", 135}, {"splitHi", 0.15}, {"splitSh", 1.0}, {"splitPivot", 0.3}, {"splitDead", 0.5},
-    {"fineDetail", -0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {nullptr, 0}};
+    {"fineDetail", -0.1}, {"coarseDetail", 0.0}, {"printSystem", 0}, {"printStyle", 2}, {"engineMode", 1}, {"printerInvert", 1},
+    {"physicalExposure", 0.39}, {"physicalNegContrast", 0.89}, {"physicalPrintExposure", 0.32}, {"physicalPrintContrast", 0.86}, {"pLightR", -0.62}, {"pLightG", -0.5}, {"pLightB", -0.33}, {"physicalPreflash", 0.43}, {"physicalPrintBleach", 0}, {"physicalNegBleach", 0}, {nullptr, 0}};
 static const int kNumLooks = 24;
 static const LookSet* const kLooks[kNumLooks] = {nullptr, kLookClean, kLookIdeal35, kLookFull35, kLook16mm, kLook8mm,
     kLookPortra400, kLookVision3500T, kLookVelvia50, kLookCinestill800T, kLookTriX400, kLookEterna500T,

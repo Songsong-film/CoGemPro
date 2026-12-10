@@ -205,7 +205,9 @@ static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0
 struct DustParticle { int x0, y0, r; float rad; bool bright; };
 
 inline void damageParticles(const Params& P, int W, int H, float scale, std::vector<DustParticle>& out) {
-    static const float dens[7] = {0, 1.0f, 4.0f, 10.0f, 30.0f, 80.0f, 0.5f};   // off, very light, light, normal, heavy, very heavy, minimum (appended: half of very light)
+    // particles per 2 MP at 35mm: off, very light, light, normal, heavy, very heavy, minimum (half of very light). 1.4.0: every level halved
+    // (before 0, 1, 4, 10, 30, 80, 0.5), as were the Hair and Scratches amounts below.
+    static const float dens[7] = {0, 0.5f, 2.0f, 5.0f, 15.0f, 40.0f, 0.25f};
     const DamageGauge& dg = kDamage[P.damageGauge < 0 ? 0 : (P.damageGauge > kNumGauges - 1 ? kNumGauges - 1 : P.damageGauge)];
     const size_t N = (size_t)W * H;
     const int64_t frameI = (int64_t)std::floor(P.time);
@@ -237,7 +239,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
         }
     }
     if (P.hairStyle > 0) {                                           // ---- hair: dark curved strands
-        static const float hd[4] = {0, 0.4f, 1.0f, 2.5f};
+        static const float hd[4] = {0, 0.2f, 0.5f, 1.25f};            // light, normal, heavy (1.4.0: half of 0.4, 1.0, 2.5)
         const double expected = hd[P.hairStyle > 3 ? 3 : P.hairStyle] * dg.freq * (double)N / 2.0e6;
         uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0x4A12u);
         int count = (int)std::floor(expected);
@@ -259,7 +261,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
         }
     }
     if (P.scratchStyle > 0) {                                        // ---- scratches: long, nearly vertical lines
-        static const float sd[4] = {0, 0.4f, 1.2f, 3.0f};
+        static const float sd[4] = {0, 0.2f, 0.6f, 1.5f};            // light, normal, heavy (1.4.0: half of 0.4, 1.2, 3.0)
         const double expected = sd[P.scratchStyle > 3 ? 3 : P.scratchStyle] * dg.freq * (double)N / 2.0e6;
         uint32_t h = hash32((uint32_t)frameI * 2246822519u ^ base ^ 0x5CA7u);
         int count = (int)std::floor(expected);
