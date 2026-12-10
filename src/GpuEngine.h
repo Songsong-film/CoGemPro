@@ -20,6 +20,11 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     const ColorMats& CM = mats();
     B[PI_MODE] = (float)P.mode; B[PI_SRC] = (float)P.srcSpace; B[PI_DISPLAY] = (float)P.display;
     B[PI_W] = (float)W; B[PI_H] = (float)H;
+    B[PI_PHY_PRINT_STOCK] = (float)P.physicalPrintStock;
+    B[PI_PHY_PRINT_EXPOSURE] = P.physicalPrintExposure; B[PI_PHY_PRINT_CONTRAST] = P.physicalPrintContrast;
+    B[PI_PHY_EXPOSURE] = P.physicalExposure; B[PI_PHY_NEG_CONTRAST] = P.physicalNegContrast;
+    { float l[3]; physicalLights(P, l); B[PI_PHY_PLIGHT_R] = l[0]; B[PI_PHY_PLIGHT_G] = l[1]; B[PI_PHY_PLIGHT_B] = l[2]; }   // stops, with Printer Exposure
+    B[PI_ENGINE_MODE] = usesPhysicalFilm(P) ? 1.0f : 0.0f;          // not in Halation & Grain Only / Camcorder
     B[PI_SRC_ROW] = (float)(4 * W); B[PI_DST_ROW] = (float)(4 * W);   // packed rows unless the caller says otherwise
     const float scale = (float)W / 1920.0f;
     const Stock& stockRef = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
@@ -82,6 +87,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     {                                                                // negative
         B[PI_NEG_NZ] = 1.0f - P.neutralize;
         B[PI_NEG_FOG] = stockRef.fog * (1.0f - P.defog);
+        if (usesPhysicalFilm(P)) B[PI_NEG_FOG] = stockRef.fog;
         B[PI_NEG_GAMUT] = P.gamutComp;
         for (int c = 0; c < 3; ++c) { B[PI_STK_CAST + c] = stockRef.cast[c]; B[PI_STK_SLOPE + c] = stockRef.slope[c]; B[PI_STK_MONOW + c] = stockRef.monoW[c]; }
         B[PI_STK_SAT] = stockRef.sat; B[PI_STK_SATCOMP] = stockRef.satComp; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
@@ -264,7 +270,9 @@ public:
                 K("k_aura_apply", N, {R.b, G.b, B.b, add.b, mP.b, (int)PI_BLOOM_K});
             }
 
-            if (P.mode != MODE_HG_ONLY) K("k_negcolor", N, {R.b, G.b, B.b, mP.b});
+            if (P.mode != MODE_HG_ONLY) {
+                if (!usesPhysicalFilm(P)) K("k_negcolor", N, {R.b, G.b, B.b, mP.b});   // physical: after grain and dust (as on the CPU)
+            }
 
             if (P.grainEnable && P.grainStrength > 0.0f) {
                 const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
@@ -313,7 +321,8 @@ public:
                 }
             }
 
-            if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !labIsIdentity(P)) K("k_lab", N, {R.b, G.b, B.b, mP.b});
+            if (usesPhysicalFilm(P)) K("k_physical_neg", N, {R.b, G.b, B.b, mP.b});
+            if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !usesPhysicalFilm(P) && !labIsIdentity(P)) K("k_lab", N, {R.b, G.b, B.b, mP.b});
         }
 
         K("k_output", N, {R.b, G.b, B.b, A.b, dstBuf, mP.b});
@@ -372,11 +381,17 @@ private:
     }
 
     // number of work-items per line: enough parallelism to fill a GPU, but each segment stays much longer than the window
+    // (about 64k work-items per pass: before it was 16k, which a GPU like the M1 Pro or any recent discrete card cannot fill)
     static int pickSegs(int len, int lines, int r) {
         const int bySize = len / std::max(8 * (2 * r + 1), 64);
-        const int byPar = (16384 + lines - 1) / lines;
-        return std::max(1, std::min(32, std::min(bySize, byPar)));
+        const int byPar = (65536 + lines - 1) / lines;
+        return std::max(1, std::min(64, std::min(bySize, byPar)));
     }
+public:
+    // radii up to this use the direct per-pixel box kernels (k_boxHd / k_boxVd); larger ones the sliding window (tests lower it
+    // to check the sliding-window kernels on every blur)
+    static int& directBoxMax() { static int r = 12; return r; }
+private:
 
     // Box-blur passes src -> dst (same radius logic and pass order as boxPasses() on the CPU). The passes alternate between dst
     // and tmp so the last one lands in dst; src is only read (it may also be dst). Radii may be fractional (fx, fy > 0): grain
@@ -389,8 +404,13 @@ private:
         Buf cur = src;
         for (int i = 1; i <= k; ++i) {
             const Buf out = copyBack ? ((i & 1) ? tmp : dst) : (((k - i) & 1) ? tmp : dst);
-            if (hx && (!hy || (i & 1))) { const int sg = pickSegs(W, H, rx); K("k_boxH", (size_t)H * sg, {cur, out, W, H, rx, fx, sg}); }
-            else { const int sg = pickSegs(H, W, ry); K("k_boxV", (size_t)W * sg, {cur, out, W, H, ry, fy, sg}); }
+            if (hx && (!hy || (i & 1))) {
+                if (rx <= directBoxMax()) K("k_boxHd", (size_t)W * H, {cur, out, W, H, rx, fx});
+                else { const int sg = pickSegs(W, H, rx); K("k_boxH", (size_t)H * sg, {cur, out, W, H, rx, fx, sg}); }
+            } else {
+                if (ry <= directBoxMax()) K("k_boxVd", (size_t)W * H, {cur, out, W, H, ry, fy});
+                else { const int sg = pickSegs(H, W, ry); K("k_boxV", (size_t)W * sg, {cur, out, W, H, ry, fy, sg}); }
+            }
             cur = out;
         }
         if (copyBack) K("k_copy", (size_t)W * H, {dst, tmp});

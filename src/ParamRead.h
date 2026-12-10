@@ -36,7 +36,11 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.camcStyle = c("camcStyle"); P.camcSoft = (float)d("camcSoft"); P.camcDetail = (float)d("camcDetail"); P.camcChroma = (float)d("camcChroma");
     P.camcNoise = (float)d("camcNoise"); P.camcSat = (float)d("camcSat"); P.camcKnee = (float)d("camcKnee"); P.camcBlack = (float)d("camcBlack");
     P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma");
-    P.negStock = c("negStock"); P.gamutComp = (float)d("gamutComp");
+    P.negStock = c("negStock"); P.engineMode = c("engineMode");
+    P.physicalPrintStock = c("physicalPrintStock");
+    P.physicalExposure = (float)d("physicalExposure"); P.physicalNegContrast = (float)d("physicalNegContrast");
+    P.physicalPrintExposure = (float)d("physicalPrintExposure"); P.physicalPrintContrast = (float)d("physicalPrintContrast");
+    P.gamutComp = (float)d("gamutComp");
 
     P.halEnable = b("halEnable"); P.halGauge = c("halGauge"); P.halRadius = (float)d("halRadius");
     P.halStrength = (float)d("halStrength"); P.halSat = (float)d("halSat");

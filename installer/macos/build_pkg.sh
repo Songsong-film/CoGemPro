@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Builds dist/CoGemPro-1.2.1.pkg from build/CoGemPro.ofx.bundle (run on macOS).
+# Builds dist/CoGemPro-1.3.2.pkg from build/CoGemPro.ofx.bundle (run on macOS).
 #   CODESIGN_IDENTITY  : "Developer ID Application: Name (TEAMID)"  -> signs the plug-in bundle (hardened runtime, timestamp)
 #   INSTALLER_IDENTITY : "Developer ID Installer: Name (TEAMID)"    -> signs the .pkg
 # Without them the bundle is only ad-hoc signed and the package is unsigned (Gatekeeper will warn).
 set -e
 cd "$(dirname "$0")/../.."
-VERSION=1.2.1
+VERSION=1.3.2
 STAGE=$(mktemp -d)
 cp -R build/CoGemPro.ofx.bundle "$STAGE/"
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then

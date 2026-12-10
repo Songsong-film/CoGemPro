@@ -32,6 +32,8 @@ enum {
     PI_CAMC_KP, PI_CAMC_PED, PI_CAMC_SAT, PI_CAMC_NA, PI_CAMC_CNA, PI_CAMC_SCAN, PI_CAMC_LINES, PI_CAMC_NAT,   /* Mode = Camcorder */
     PI_STK_SATCOMP,                              /* stock saturation compression (1.2.0) */
     PI_GL_X0, PI_GL_DX, PI_GL_SMAX,              /* grain mean-shift table (FilmEngine.h GrainLut; 193 x 24 per channel) */
+    PI_ENGINE_MODE, PI_PHY_PRINT_STOCK, PI_PHY_PRINT_EXPOSURE, PI_PHY_PRINT_CONTRAST,
+    PI_PHY_EXPOSURE, PI_PHY_NEG_CONTRAST, PI_PHY_PLIGHT_R, PI_PHY_PLIGHT_G, PI_PHY_PLIGHT_B,
     PI_COUNT
 };
 #endif

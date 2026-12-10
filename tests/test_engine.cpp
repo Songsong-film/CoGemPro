@@ -519,11 +519,114 @@ int main(int argc, char** argv) {
         std::printf("LUT generator: identity in .cube order (max error %.1e), matches the engine (max error %.1e), no spatial effects, .cube text and 65^3 size %s\n", maxd, maxe, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.2.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // Physical Film Engine: density increases with scene exposure, print reverses negative polarity, and controls remain finite.
+    {
+        bool ok = true;
+        film::Params p; p.engineMode = 1; p.negStock = 0; p.physicalPrintStock = 0;
+        float shadow[3] = {0.02f,0.02f,0.02f}, mid[3] = {0.18f,0.18f,0.18f}, high[3] = {1.0f,1.0f,1.0f};
+        film::physicalExposeNegative(p, film::kStocks[0], shadow); film::physicalExposeNegative(p, film::kStocks[0], mid); film::physicalExposeNegative(p, film::kStocks[0], high);
+        for (int c=0;c<3;++c) ok &= shadow[c] > mid[c] && mid[c] > high[c] && shadow[c] > 0.0f && high[c] > 0.0f;
+        film::physicalPrintNegative(p, shadow); film::physicalPrintNegative(p, mid); film::physicalPrintNegative(p, high);
+        for (int c=0;c<3;++c) ok &= shadow[c] < mid[c] && mid[c] < high[c] && std::isfinite(shadow[c]) && std::isfinite(high[c]);
+        for (int stock=0; stock<film::kNumStocks; ++stock) {
+            p.negStock = stock;
+            float q[3] = {0.18f,0.18f,0.18f}; film::physicalExposeNegative(p, film::kStocks[stock], q); film::physicalPrintNegative(p,q);
+            for(int c=0;c<3;++c) ok &= std::isfinite(q[c]) && q[c] >= 0.0f;
+        }
+        // Full render integration: scene-linear neutral ramp must stay ordered after negative + print + display.
+        film::Params rp; rp.engineMode = 1; rp.srcSpace = 15; rp.mode = film::MODE_FULL;
+        rp.halEnable = false; rp.grainEnable = false; rp.bloomEnable = false; rp.dustStyle = 0;
+        const float srcRamp[12] = {0.02f,0.02f,0.02f,1.0f, 0.18f,0.18f,0.18f,1.0f, 1.0f,1.0f,1.0f,1.0f};
+        float dstRamp[12] = {}; film::renderFrame(rp, srcRamp, dstRamp, 3, 1);
+        ok &= dstRamp[0] < dstRamp[4] && dstRamp[4] < dstRamp[8];
+        ok &= dstRamp[3] == 1.0f && dstRamp[7] == 1.0f && dstRamp[11] == 1.0f;
+        std::printf("Physical density pipeline: negative polarity, positive print polarity, profile bounds and full-render integration %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Physical Film Engine (1.3.2): tone and display anchors, scan polarity, two-node workflow, printer lights, dust and grain
+    {
+        bool ok = true;
+        const int W = 13;
+        auto ramp = [&](film::Params p, std::vector<float>& o) {       // grey ramp -6 .. +6 stops around 18% (scene linear)
+            std::vector<float> src((size_t)W * 4); o.assign((size_t)W * 4, 0.0f);
+            for (int x = 0; x < W; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2((float)(x - 6)); src[4 * x + 3] = 1.0f; }
+            film::renderFrame(p, src.data(), o.data(), W, 1);
+        };
+        film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = 0; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0;
+        std::vector<float> o, l; ramp(p, o);
+        film::Params lp = p; lp.engineMode = 0; ramp(lp, l);
+        // 2383: grey near the Look-based grey and neutral, dense blacks, bright whites (display code values)
+        ok &= std::fabs(o[4 * 6 + 1] - l[4 * 6 + 1]) < 0.03f && std::fabs(o[4 * 6] - o[4 * 6 + 1]) < 0.005f && std::fabs(o[4 * 6 + 2] - o[4 * 6 + 1]) < 0.005f;
+        ok &= o[1] < 0.06f && o[4 * 12 + 1] > 0.9f;
+        for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+        std::printf("  physical 2383: -6 %.3f, grey %.3f %.3f %.3f (Look-based %.3f), +6 %.3f\n", o[1], o[24], o[25], o[26], l[25], o[4 * 12 + 1]);
+        // neutral positive scan: a positive image, the reference negative's grey back at 18% (display code 0.18^(1/2.4))
+        film::Params sp = p; sp.physicalPrintStock = 1; ramp(sp, o);
+        for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+        ok &= std::fabs(o[4 * 6 + 1] - std::pow(0.18f, 1.0f / 2.4f)) < 0.01f;
+        // Negative mode: a positive scan in DaVinci Intermediate; Print mode reads it back: Negative -> Print equals Full
+        film::Params np = p; np.mode = film::MODE_NEG_ONLY; ramp(np, o);
+        for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+        {
+            const int w = 96, h = 54;
+            std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size());
+            for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.11f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.15f); src[4 * i + 2] = 0.05f + 0.002f * (x + y); src[4 * i + 3] = 1.0f; }
+            for (int s = 0; s < 2; ++s) {
+                film::Params a = p; a.negStock = 66; a.physicalPrintStock = s; a.pLight[0] = 4; a.physicalPrintExposure = 0.3f; a.physicalPrintContrast = 1.2f;
+                film::renderFrame(a, src.data(), full.data(), w, h);
+                film::Params n = a; n.mode = film::MODE_NEG_ONLY; film::renderFrame(n, src.data(), neg.data(), w, h);
+                film::Params q = a; q.mode = film::MODE_PRINT_ONLY; film::renderFrame(q, neg.data(), two.data(), w, h);
+                double md = 0; for (size_t i = 0; i < full.size(); ++i) if (i % 4 != 3) md = std::max(md, (double)std::fabs(full[i] - two[i]));
+                ok &= md < 1e-3;
+                std::printf("  physical Negative -> Print equals Full (%s): max diff %.2e\n", s ? "scan" : "2383", md);
+            }
+        }
+        // printer lights: the same direction as in the Look-based engine, with Invert Lights on and off
+        for (int inv = 0; inv < 2; ++inv) {
+            film::Params a = p; a.printerInvert = inv != 0; film::Params b = a; b.pLight[0] = 5.0f;
+            film::Params la = a, lb = b; la.engineMode = lb.engineMode = 0;
+            std::vector<float> oa, ob, ola, olb; ramp(a, oa); ramp(b, ob); ramp(la, ola); ramp(lb, olb);
+            ok &= (ob[24] - oa[24]) * (olb[24] - ola[24]) > 0.0f;
+        }
+        // dust: specks brighten / darken the picture as in the Look-based engine (they act on the exposure, not the negative)
+        {
+            const int w = 640, h = 360;
+            std::vector<float> src((size_t)w * h * 4, 0.18f), a(src.size()), b(src.size()), c(src.size()), d(src.size());
+            for (int i = 0; i < w * h; ++i) src[4 * i + 3] = 1.0f;
+            film::Params q = p; q.dustStyle = 5; q.hairStyle = 3; q.time = 3; q.instanceSeed = 4;
+            film::Params q0 = q; q0.dustStrength = 0.0f;
+            film::renderFrame(q, src.data(), a.data(), w, h); film::renderFrame(q0, src.data(), b.data(), w, h);
+            film::Params lq = q, lq0 = q0; lq.engineMode = lq0.engineMode = 0;
+            film::renderFrame(lq, src.data(), c.data(), w, h); film::renderFrame(lq0, src.data(), d.data(), w, h);
+            int agree = 0, disagree = 0;
+            for (int i = 0; i < w * h; ++i) {
+                const float dl = c[4 * i + 1] - d[4 * i + 1], dp = a[4 * i + 1] - b[4 * i + 1];
+                if (std::fabs(dl) > 0.01f) { if (dl * dp > 0.0f) ++agree; else ++disagree; }
+            }
+            ok &= agree > 20 && disagree == 0;
+            std::printf("  physical dust: %d speck pixels with the Look-based polarity, %d opposite\n", agree, disagree);
+        }
+        // grain: no exposure shift at grey (it acts on the exposure, with the linear mean kept)
+        {
+            const int w = 256, h = 144;
+            std::vector<float> src((size_t)w * h * 4, 0.18f), a(src.size()), b(src.size());
+            for (int i = 0; i < w * h; ++i) src[4 * i + 3] = 1.0f;
+            film::Params g = p; g.grainEnable = true; g.grainStrength = 1.5f; g.instanceSeed = 3; g.time = 2;
+            film::Params g0 = g; g0.grainEnable = false;
+            film::renderFrame(g, src.data(), a.data(), w, h); film::renderFrame(g0, src.data(), b.data(), w, h);
+            double ma = 0, mb = 0; for (int i = 0; i < w * h; ++i) { ma += std::pow((double)a[4 * i + 1], 2.4); mb += std::pow((double)b[4 * i + 1], 2.4); }
+            const double st = std::log2(ma / mb);
+            ok &= std::fabs(st) < 0.05;
+            std::printf("  physical grain at grey: displayed light %+.3f stop\n", st);
+        }
+        std::printf("Physical density (1.3.2): 2383 anchors, scan polarity, Negative -> Print, printer lights, dust, grain %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 18) one version everywhere (1.3.2): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.2.1";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.3.2";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},

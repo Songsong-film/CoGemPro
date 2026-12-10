@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <cstring>
 #include <map>
+#include <set>
 #include <vector>
 #include "MetalDevice.h"
 #include "gpu/KernelTranslate.h"
@@ -61,10 +62,19 @@ public:
         }
         return b;
     }
-    void release(Buf& b) override { if (b.h) { finish(); CFBridgingRelease(b.h); } b = Buf(); }
+    // A command buffer keeps the buffers it uses alive until it completes, so a buffer can be released right away (before,
+    // every release waited for the GPU).
+    void release(Buf& b) override {
+        if (b.h) { encBufs_.erase(b.h); inflightBufs_.erase(b.h); CFBridgingRelease(b.h); }
+        b = Buf();
+    }
+    // The GPU must not be reading a buffer while the CPU overwrites it, but only a buffer that queued work actually uses needs a
+    // wait. Before, every write (parameter block, grain table, dust list) committed the frame's work so far and waited for it,
+    // which split each frame into several GPU round trips.
     bool write(const Buf& b, const void* s, size_t n) override {
         if (!b.h) return false;
-        finish();                                       // the GPU must not be reading the buffer while the CPU writes it
+        if (encBufs_.count(b.h)) { if (!finish()) return false; }
+        else if (inflightBufs_.count(b.h)) { if (!waitInflight()) return false; }
         id<MTLBuffer> m = (__bridge id<MTLBuffer>)b.h;
         if (n > [m length]) return false;
         std::memcpy([m contents], s, n);
@@ -77,7 +87,23 @@ public:
         std::memcpy(d, [m contents], n);
         return true;
     }
-    bool sync() override { return finish(); }
+    // End of a frame. On the host's (Resolve's) queue the work is committed without waiting: whatever the host does next with
+    // the output on that queue runs after it, and the CPU can already prepare the next frame. With an own queue (the CPU reads
+    // the result) it waits. At most one committed frame is in flight; the CPU waits for it before touching its buffers.
+    bool sync() override {
+        if (!hostMode_) return finish();
+        const bool ok = waitInflight() && lastOk_;   // also reports a failure of the previous frame
+        lastOk_ = true;
+        if (enc_) {
+            @autoreleasepool {
+                [enc_ endEncoding];
+                [cb_ commit];
+                inflight_ = cb_; inflightBufs_.swap(encBufs_); encBufs_.clear();
+                enc_ = nil; cb_ = nil;
+            }
+        }
+        return ok;
+    }
 
     bool launch(const char* kernel, size_t n, const std::vector<Arg>& args) override {
         std::map<std::string, id<MTLComputePipelineState>>::iterator it = pso_.find(kernel);
@@ -93,7 +119,7 @@ public:
             [enc_ setComputePipelineState:pso];
             for (size_t i = 0; i < args.size(); ++i) {
                 const Arg& a = args[i];
-                if (a.kind == Arg::MEM) { if (!a.mem.h) return false; [enc_ setBuffer:(__bridge id<MTLBuffer>)a.mem.h offset:0 atIndex:i]; }
+                if (a.kind == Arg::MEM) { if (!a.mem.h) return false; [enc_ setBuffer:(__bridge id<MTLBuffer>)a.mem.h offset:0 atIndex:i]; encBufs_.insert(a.mem.h); }
                 else if (a.kind == Arg::INT) [enc_ setBytes:&a.i length:sizeof(int) atIndex:i];
                 else if (a.kind == Arg::UINT) [enc_ setBytes:&a.u length:sizeof(unsigned) atIndex:i];
                 else [enc_ setBytes:&a.f length:sizeof(float) atIndex:i];
@@ -108,16 +134,31 @@ public:
     }
 
 private:
-    bool finish() {
-        if (!enc_) return true;
+    // wait for the frame committed by sync() in host mode (false if it failed on the GPU)
+    bool waitInflight() {
+        if (!inflight_) return true;
         bool ok = true;
+        @autoreleasepool {
+            [inflight_ waitUntilCompleted];
+            ok = [inflight_ status] == MTLCommandBufferStatusCompleted;
+            inflight_ = nil;
+        }
+        inflightBufs_.clear();
+        if (!ok) lastOk_ = false;
+        return ok;
+    }
+    // commit what is queued and wait for it (and for an in-flight frame)
+    bool finish() {
+        bool ok = waitInflight();
+        if (!enc_) return ok;
         @autoreleasepool {
             [enc_ endEncoding];
             [cb_ commit];
             [cb_ waitUntilCompleted];
-            ok = [cb_ status] == MTLCommandBufferStatusCompleted;
+            ok = ok && [cb_ status] == MTLCommandBufferStatusCompleted;
             enc_ = nil; cb_ = nil;
         }
+        encBufs_.clear();
         return ok;
     }
 
@@ -126,6 +167,9 @@ private:
     id<MTLLibrary> lib_ = nil;
     id<MTLCommandBuffer> cb_ = nil;
     id<MTLComputeCommandEncoder> enc_ = nil;
+    id<MTLCommandBuffer> inflight_ = nil;            // host mode: the last committed frame, not yet waited for
+    std::set<void*> encBufs_, inflightBufs_;          // buffers used by the open / the in-flight command buffer
+    bool lastOk_ = true;                              // false once an in-flight frame failed (reported by the next sync)
     std::map<std::string, id<MTLComputePipelineState>> pso_;
     std::string name_;
     bool hostMode_ = false;

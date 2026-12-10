@@ -28,9 +28,9 @@ static void makeScene(std::vector<float>& img, int W, int H, int srcSpace) {
 
 int main() {
     using film::Params;
-    struct Case { const char* name; Params p; };
+    struct Case { std::string name; Params p; };
     std::vector<Case> cases;
-    auto add = [&](const char* n, Params p) { Case c; c.name = n; c.p = p; cases.push_back(c); };
+    auto add = [&](const std::string& n, Params p) { Case c; c.name = n; c.p = p; cases.push_back(c); };
 
     { Params p; p.instanceSeed = 11; p.time = 4; add("default full, DWG/DI", p); }
     { Params p; p.instanceSeed = 31; p.time = 7; p.bloomEnable = true; p.bloomGauge = 1; p.bloomStrength = 1.4f; p.hairStyle = 3; p.scratchStyle = 3; p.dustStyle = 2;
@@ -62,6 +62,23 @@ int main() {
     { Params p; p.srcSpace = film::SRC_ACESCG; p.instanceSeed = 29; add("ACEScg linear source, full", p); }
     { Params p; p.negStock = 19; p.instanceSeed = 7; p.gSh = 1.4f; p.gMid = 0.8f; p.gHi = 0.4f; add("Tri-X (mono weights) + grain tone", p); }
     { Params p; p.negStock = 20; p.display = film::DISP_SRGB; p.instanceSeed = 9; add("Velvia 50 (colour matrix), sRGB", p); }
+    // Physical density engine: exercise several distinct stock families and all processing modes.
+    { Params p; p.engineMode = 1; p.negStock = 7; p.physicalPrintStock = 0; p.physicalExposure = 0.35f; p.physicalNegContrast = 1.12f; p.physicalPrintExposure = -0.15f; p.instanceSeed = 101; add("Physical Portra 160 + 2383", p); }
+    { Params p; p.engineMode = 1; p.negStock = 19; p.physicalPrintStock = 0; p.instanceSeed = 102; add("Physical Tri-X mono", p); }
+    { Params p; p.engineMode = 1; p.negStock = 20; p.physicalPrintStock = 1; p.display = film::DISP_SRGB; p.instanceSeed = 103; add("Physical Velvia 50 + neutral scan", p); }
+    { Params p; p.engineMode = 1; p.negStock = 66; p.physicalPrintStock = 0; p.pLight[0] = 3.0f; p.pLight[2] = -2.0f; p.instanceSeed = 104; add("Physical Fuji Classic Neg + printer lights", p); }
+    { Params p; p.engineMode = 1; p.negStock = 9; p.dustStyle = 5; p.hairStyle = 3; p.scratchStyle = 2; p.grainStreaks = 0.6f; p.grainStrength = 1.4f;
+      p.printerInvert = false; p.pLight[1] = -4.0f; p.physicalPrintContrast = 1.3f; p.halStrength = 1.2f; p.instanceSeed = 107; p.time = 6; add("Physical grain + dust + halation (1.3.2 order)", p); }
+    { Params p; p.engineMode = 1; p.mode = film::MODE_NEG_ONLY; p.negStock = 60; p.instanceSeed = 105; add("Physical Ortho Plus negative only", p); }
+    { Params p; p.engineMode = 1; p.mode = film::MODE_PRINT_ONLY; p.negStock = 8; p.physicalPrintStock = 0; p.instanceSeed = 106; add("Physical print only", p); }
+    for (int stock = 0; stock < film::kNumStocks; ++stock) {
+        Params p; p.engineMode = 1; p.negStock = stock; p.physicalPrintStock = stock % 2;
+        p.physicalExposure = (stock % 5 - 2) * 0.12f; p.physicalNegContrast = 0.85f + (stock % 4) * 0.1f;
+        p.physicalPrintExposure = (stock % 3 - 1) * 0.08f; p.instanceSeed = 200u + (uint32_t)stock;
+        add("Physical stock #" + std::to_string(stock), p);
+    }
+
+
     { Params p; p.negStock = 18; p.srcSpace = film::SRC_LOGC3; p.instanceSeed = 12; add("Cinestill 800T (halation x2.2)", p); }
     { Params p; p.negStock = 46; p.instanceSeed = 32; add("Kodachrome 64 (1.2.0 stock)", p); }
     { Params p; p.negStock = 60; p.instanceSeed = 33; add("Ilford Ortho Plus 80 (orthochromatic)", p); }
@@ -101,23 +118,26 @@ int main() {
         if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel missing in emulation: %s\n", film::gpu::kKernelNames[i]); ++fails; }
 
     // small image: every case; larger image: first cases and the grain Size cases (multi-segment blur kernels, fractional box radius)
-    const int sizes[2][2] = {{192, 108}, {1280, 720}};
-    for (int si = 0; si < 2; ++si)
+    // third pass: the small image again with every blur on the sliding-window kernels (radii above directBoxMax() use them)
+    const int sizes[3][2] = {{192, 108}, {1280, 720}, {192, 108}};
+    for (int si = 0; si < 3; ++si)
     for (size_t ci = 0; ci < cases.size(); ++ci) {
-        if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name, "grain S", 7) != 0) continue;   // large image: first cases + grain Size cases
+        if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name.c_str(), "grain S", 7) != 0) continue;   // large image: first cases + grain Size cases
+        film::gpu::Renderer::directBoxMax() = si == 2 ? -1 : 12;
         const int W = sizes[si][0], H = sizes[si][1];
         Params p = cases[ci].p;
         std::vector<float> src, cpu((size_t)W * H * 4), gpuOut((size_t)W * H * 4, -9.f);
         makeScene(src, W, H, p.mode == film::MODE_PRINT_ONLY ? film::SRC_DWG_DI : p.srcSpace);
         film::renderFrame(p, src.data(), cpu.data(), W, H);
         film::gpu::Renderer r(dev);
-        if (!r.render(p, src.data(), gpuOut.data(), W, H)) { std::printf("[%s] GPU render failed\n", cases[ci].name); ++fails; continue; }
+        if (!r.render(p, src.data(), gpuOut.data(), W, H)) { std::printf("[%s] GPU render failed\n", cases[ci].name.c_str()); ++fails; continue; }
         double maxd = 0, sum = 0;
         for (size_t k = 0; k < cpu.size(); ++k) { double d = std::fabs((double)cpu[k] - gpuOut[k]); if (!(d == d)) d = 1e9; maxd = std::max(maxd, d); sum += d; }
         bool good = maxd < 6e-3;
-        std::printf("%-40s %dx%d  max diff %.2e  mean %.2e  %s\n", cases[ci].name, W, H, maxd, sum / cpu.size(), good ? "OK" : "FAIL");
+        std::printf("%-40s %dx%d%s  max diff %.2e  mean %.2e  %s\n", cases[ci].name.c_str(), W, H, si == 2 ? " sliding" : "", maxd, sum / cpu.size(), good ? "OK" : "FAIL");
         if (!good) ++fails;
     }
+    film::gpu::Renderer::directBoxMax() = 12;
     // buffer pool: a steady size reuses its buffers; after a size change the old size is given back within a few frames
     {
         film::gpu::Renderer r(dev); Params p; p.instanceSeed = 9;

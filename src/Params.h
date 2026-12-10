@@ -28,6 +28,12 @@ struct Params {
 
     // ---- negative color & tone
     int   negStock = 0;
+    int   engineMode = 0;       // 0 look-based, 1 shared density-domain physical film engine
+    int   physicalPrintStock = 0;
+    float physicalExposure = 0.0f;
+    float physicalNegContrast = 1.0f;
+    float physicalPrintExposure = 0.0f;
+    float physicalPrintContrast = 1.0f;
     float gamutComp = 0.5f;
 
     // ---- halation / aura
@@ -80,5 +86,9 @@ struct Params {
     // ---- display
     float hdrUnroll = 0;
 };
+
+inline bool usesPhysicalFilm(const Params& p) {
+    return p.engineMode == 1 && p.mode != MODE_HG_ONLY && p.mode != MODE_CAMCORDER;
+}
 
 } // namespace film

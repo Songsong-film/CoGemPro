@@ -10,6 +10,7 @@
 #include <new>
 #include <utility>
 #include "Params.h"
+#include "PhysicalFilm.h"
 #include "Color.h"
 #include "Blur.h"
 #include "Parallel.h"
@@ -49,7 +50,13 @@ inline float vnoise(double t, double seed) {
     return (a + (b - a) * (float)f) * 2.0f - 1.0f;
 }
 
-// ------------------------------------------------------------------ presets (original, not measured stocks)
+// ------------------------------------------------------------------ stylized stock presets (NOT measured film-stock models).
+// The parameters below are artistic approximations: per-channel log-exposure slope/cast,
+// fog, cross-channel mixing, saturation, grain and halation multipliers. They are not
+// per-stock sensitometric curves, spectral-sensitivity functions, dye-density spectra,
+// scanner transforms, or fitted grain-density measurements. Keep this distinction explicit:
+// matching a manufacturer's published curves requires a calibrated negative -> scan/print
+// pipeline and reference data acquired under known exposure, processing and scanning conditions.
 struct Stock {
     const char* name;
     float cast[3];     // stops of highlight cast (shadows get the opposite)
@@ -588,7 +595,7 @@ struct GrainView {
     float lights[3], push, contrast;
 };
 inline GrainView makeGrainView(const Params& P) {
-    GrainView g; g.print = P.mode == MODE_FULL; g.pc = makePrint(P);
+    GrainView g; g.print = P.mode == MODE_FULL && !usesPhysicalFilm(P); g.pc = makePrint(P);   // physical: grain before the negative, linear mean kept
     for (int i = 0; i < 3; ++i) g.lights[i] = (P.printerInvert ? 1.0f : -1.0f) * P.pLight[i] / 7.0f;
     g.push = P.pushPull; g.contrast = P.labContrast;
     return g;
@@ -661,7 +668,7 @@ inline float grainLutSmax(const Params& P, float baseAmp) {
 // everything the table depends on (to reuse it while the settings do not change)
 inline std::vector<float> grainLutKey(const Params& P, float baseAmp, float streak) {
     const PrintCfg pc = makePrint(P);
-    return {(float)P.mode, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
+    return {(float)P.mode, (float)P.engineMode, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
             P.printerInvert ? 1.0f : 0.0f, P.pLight[0], P.pLight[1], P.pLight[2], P.pushPull, P.labContrast, P.granuleBright,
             P.gSh, P.gMid, P.gHi, P.chan[0], P.chan[1], P.chan[2], baseAmp, streak};
 }
@@ -947,6 +954,11 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
 
         // ------------------------------------------------------ negative colour & tone (not in H&G Only)
         if (P.mode != MODE_HG_ONLY) {
+            if (usesPhysicalFilm(P)) {
+                // Physical density: the negative is exposed after grain and dust (below), which act on the exposure like
+                // the Look-based engine's (grain in stops, dust on the image), so their tone weights, exposure preservation
+                // and dust polarity stay right.
+            } else {
             const Stock& st = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
             const float nz = 1.0f - P.neutralize;
             const float fog = st.fog * (1.0f - P.defog);
@@ -987,6 +999,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
+            }
         }
 
         // ------------------------------------------------------ grain (+ streaks) and dust
@@ -1058,8 +1071,20 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             }
         }
 
+        // ------------------------------------------------------ physical density: expose the negative (scene -> transmission)
+        if (usesPhysicalFilm(P)) {
+            const Stock& st = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c[3] = {R[i], G[i], B[i]};
+                physicalExposeNegative(P, st, c);
+                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+            }
+            });
+        }
+
         // ------------------------------------------------------ lab (Full / Negative Only)
-        if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !labIsIdentity(P)) {
+        if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !usesPhysicalFilm(P) && !labIsIdentity(P)) {
             const LabCfg lab = makeLab(P);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
@@ -1083,10 +1108,13 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         return;
     }
     if (P.mode == MODE_NEG_ONLY) {
+        const bool phys = usesPhysicalFilm(P);     // physical: a positive scan of the negative (Print mode reads it back)
         parallelFor(N, [&](size_t i0_, size_t i1_) {
         for (size_t i = i0_; i < i1_; ++i) {
             float* d = dst + 4 * i;
-            d[0] = lin2di(R[i]); d[1] = lin2di(G[i]); d[2] = lin2di(B[i]); d[3] = A[i];
+            float c[3] = {R[i], G[i], B[i]};
+            if (phys) for (int k = 0; k < 3; ++k) c[k] = physicalScanLinear(physicalTransmissionToDensity(c[k]), 0.0f);
+            d[0] = lin2di(c[0]); d[1] = lin2di(c[1]); d[2] = lin2di(c[2]); d[3] = A[i];
         }
         });
         return;
@@ -1100,6 +1128,15 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     parallelFor(N, [&](size_t i0_, size_t i1_) {
     for (size_t i = i0_; i < i1_; ++i) {
         float c[3] = {R[i], G[i], B[i]};
+        if (usesPhysicalFilm(P)) {
+            if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative
+                for (int k = 0; k < 3; ++k) c[k] = physicalDensityToTransmission(physicalScanDensity(c[k]));
+            physicalPrintNegative(P, c);
+            float* d = dst + 4 * i;
+            writeDisplay(P, toDisp, c, d);
+            d[3] = A[i];
+            continue;
+        }
         float s = fastTanh(stopsOf(luma3(c)) / 3.0f) * tiltAmt;
         const float cast[3] = {0.25f * s, s > 0 ? 0.06f * s : 0.0f, -0.25f * s};
         float y[3];

@@ -1,6 +1,6 @@
-# CoGem Pro 1.2 사용 설명서
+# CoGem Pro 1.3.2 사용 설명서
 
-DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개)과 LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
+DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개), 별도의 농도 기반 Physical Film Engine, LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
 ## 목차
 1. [소개와 상태](#1-소개와-상태)
@@ -18,10 +18,11 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 13. [개발자용: 빌드, 테스트, 서명](#13-개발자용-빌드-테스트-서명)
 14. [변경 내역](#14-변경-내역)
 15. [면책과 상표](#15-면책과-상표)
+16. [Physical Film Engine](#16-physical-film-engine-131)
 
 ## 1. 소개와 상태
 - **독자 구현**입니다. Filmbox Pro 3.4 사용자 가이드의 메뉴 구조(Mode / Source / Camera / Negative / Lab / Print / Display)를 참고했지만, Filmbox, Dehancer, DaVinci Resolve의 Film Look Creator의 코드나 내부 데이터는 쓰지 않았습니다(할레이션의 모양만 Film Look Creator의 출력 화면을 보고 맞췄습니다). 그래서 **결과가 그 제품들과 같지는 않습니다.**
-- **필름 스톡은 측정값이 아닙니다.** 각 필름의 일반적인 특징(색 번짐, 채도, 대비, 흑백 필름의 채널 감도, 그레인과 할레이션의 정도)을 참고해 만든 근사값이라, 실제 필름과 같은 결과를 보장하지 않습니다.
+- **필름 스톡은 측정 기반 프로파일이 아니라 스타일 근사값입니다.** 현재 Stock 모델은 채널별 log-exposure 기울기/색 편향, fog, 채널 혼합 행렬, 채도 및 그레인·할레이션 배율을 조합합니다. 제조사 sensitometric curve, spectral sensitivity/dye-density curve, 실제 스캔의 색상 패치 및 그레인 측정값을 스톡별로 피팅한 데이터는 아닙니다. 따라서 필름 이름은 룩의 방향을 설명하며 실제 필름과의 정량적 일치나 동일한 결과를 보장하지 않습니다.
 - **할레이션은 Film Look Creator를 기준으로 맞췄습니다.** Rec.709 프레임 2장에서 Film Look Creator가 더하는 빛(거리별 세기, 색, 밝은 면의 바깥쪽에만 생기는 점)을 측정해 기본값을 맞췄습니다. 근거와 수치는 `docs/HALATION_CALIBRATION.md`에 있습니다. 같은 결과가 되도록 만든 것이 아니라 비슷한 모양이 되도록 맞춘 것입니다.
 - **확인한 것과 확인하지 못한 것**
   - 자동 테스트로 확인: 필름 엔진의 색 처리와 그레인, 할레이션, LUT 생성(`tests/test_engine.cpp`), GPU 커널이 CPU 결과와 같은지(GPU 없이 C++로 흉내 내어 확인, `tests/test_gpu.cpp`), CUDA와 Metal 변환본(`tests/run_dialect_tests.sh`), 엔진 테스트의 Windows 실행(GitHub Actions 로그). GitHub Actions는 세 OS에서 빌드와 테스트를 하도록 설정되어 있으며 실행 결과는 저장소의 Actions 탭에서 확인합니다.
@@ -32,9 +33,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.2.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.2.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.2.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.3.2.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.3.2.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.3.2_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -43,6 +44,8 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 - 설치 후 **Resolve를 다시 시작**하세요.
 
 ## 3. 빠른 시작
+**Film Engine 선택:** **Look-based**는 기존 룩 처리 경로입니다. **Physical density**를 선택하면 기존 67개 필름 프리셋 중 선택한 스톡의 특성을 공통 네거티브 농도 모델로 변환해 처리하고, 프린트/스캔 단계를 거칩니다. Physical density에서도 Negative 메뉴의 필름 스톡 선택을 그대로 사용하며, CUDA·OpenCL·Metal GPU 경로를 지원합니다. 프로파일 값은 기존 룩 파라미터에서 변환한 근사값이며 실측 감광곡선은 아닙니다(16장 참고).
+
 1. Color 페이지 > Effects > OpenFX > CoGem Pro > **CoGem Pro**를 노드에 적용합니다.
 2. **Source**를 영상의 색공간에 맞춥니다(8장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`입니다. 타임라인의 출력 색공간에 맞게 **Display**(Display 그룹의 Output)도 확인하세요.
 3. **Look** 메뉴에서 룩을 고르거나, 메뉴 아래의 **`< Previous Look` / `Next Look >`** 버튼으로 룩을 하나씩 넘겨 봅니다. 룩을 고르면 그 룩의 값이 실제 파라미터에 기록되므로, 고른 뒤 슬라이더로 자유롭게 다듬을 수 있습니다.
@@ -73,8 +76,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Mode | 메뉴 5개 | Full | 처리 방식. Full / Negative / Print / Halation & Grain Only / Camcorder (4장 참고). |
+| Film Engine | 메뉴 2개 | Look-based | 기존 스타일 기반 엔진 또는 별도 농도 기반 Physical density 엔진을 선택합니다. 기존 67개 스톡 모두 이 엔진에서 처리할 수 있습니다. |
 | Source | 메뉴 23개 | DaVinci Intermediate / DaVinci Wide Gamut | 입력 영상의 색공간(로그 커브와 게이머트). 반드시 소스에 맞춰야 합니다(8장). Halation & Grain Only에서는 Rec.709 Gamma 2.4 / Rec.709로 고정되어 비활성화됩니다. |
-| Use GPU | 켜짐/꺼짐 | 켜짐 | GPU 사용. 끄면 CPU로만 처리합니다(문제 진단용, 10장). |
+| Use GPU | 켜짐/꺼짐 | 켜짐 | Look-based 및 Physical density 엔진에서 CUDA / OpenCL / Metal GPU 사용. 실패 시 CPU로 폴백합니다. |
 | Look | 메뉴 24개 | Custom | 룩 프리셋. 고르면 그 룩의 값이 실제 파라미터에 기록되고, 이후 자유롭게 수정할 수 있습니다(6장). |
 | < Previous Look | 버튼 | - | Look 메뉴의 이전 룩으로 넘기고 바로 적용합니다. Custom은 건너뛰고, 처음에서 끝으로 돌아갑니다. |
 | Next Look > | 버튼 | - | Look 메뉴의 다음 룩으로 넘기고 바로 적용합니다. 끝에서 처음으로 돌아갑니다. |
@@ -118,7 +122,7 @@ Mode가 **Camcorder**일 때만 쓰이는 비디오 카메라 처리입니다. �
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| Stock | 메뉴 67개 | Neutral | 네거티브 필름 종류(7장의 목록). 색 번짐, 채도, 대비, 흑백 필름의 분광 감도, 그레인과 할레이션의 기본 강도가 스톡마다 다릅니다. 실제 필름 측정값이 아닌 근사값입니다. |
+| Stock | 메뉴 67개 | Neutral | 필름에서 영감을 받은 스타일 프리셋. 채널별 톤 기울기/색 편향, 채널 혼합, 채도, 그레인·할레이션 배율이 달라집니다. 실제 분광 감도나 감광 특성 곡선을 직접 재현하는 측정 기반 프로파일은 아닙니다. |
 | Gamut Comp | 0 ~ 1 | 0.5 | 색역 압축 세기. 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다. |
 
 ### Halation
@@ -475,7 +479,7 @@ g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_gpu.cpp -o tg -ldl && ./tg
 bash tests/run_dialect_tests.sh
 bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라이버)
 ```
-엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
+엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, Physical Film Engine의 농도 단조성과 전체 렌더 경로, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
 
 **속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 4가지의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
 
@@ -484,10 +488,34 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.3.2
+**Physical Film Engine 검수 수정**
+- **출력이 어둡고 흰색이 0.57에서 멈추던 문제**: 2383 프린트의 투과율(선형광)을 디스플레이 코드값으로 그대로 내보내, 18% 회색이 0.149(Look-based 0.458)였고 가장 밝은 흰색도 0.57이었습니다. 이제 프린트 베이스를 흰색으로 정규화하고 디스플레이 감마로 인코딩합니다. 2383의 최대 농도도 1.86에서 실제 2383 수준(약 4.1)으로 올려 검은색이 떠 보이지 않게 했고, 회색이 중성으로 프린트되도록 채널별 중심을 맞췄습니다(회색 0.462, -6스톱 0.047, +6스톱 0.939).
+- **Neutral positive scan이 네거티브 그대로 나오던 문제**: 스캔 식의 부호가 반대여서 밝은 곳이 어둡게 나왔고 값이 4를 넘었습니다. 이제 기준 네거티브를 중심으로 반전해 회색이 18%로 돌아오는 포지티브 스캔입니다.
+- **Negative 모드가 반전된 네거티브를 내보내던 문제**: 이제 포지티브 스캔을 내보내 Look-based와 같이 그레이딩할 수 있고, Print 모드가 이를 되돌려 Negative → Print가 Full과 같습니다(테스트 추가).
+- **먼지의 밝고 어두운 방향이 반대이던 문제**: 먼지가 네거티브 투과율에 적용되어, 흰 먼지는 검게, 검은 먼지는 희게 프린트되었습니다. 그레인도 장면 밝기로 계산하는 톤별 양(Shadows / Highlights)과 노출 보존 표가 투과율에 적용되어 뒤집혀 있었습니다. 이제 둘 다 네거티브를 노광하기 전에 적용합니다.
+- **프린터 라이트 방향**: Invert Lights(기본 켜짐)를 무시해 Look-based와 반대로 움직였습니다. 이제 같은 방향이며 Invert Lights도 물리 모드에서 쓸 수 있습니다.
+- **Print Contrast**: 프린터 노출 0을 중심으로 늘려 회색 밝기까지 바뀌었습니다. 이제 회색을 중심으로 늘립니다.
+- **기타**: 모드에 맞지 않는 물리 컨트롤 비활성화, Halation & Grain Only / Camcorder에서 Film Engine 비활성화, GPU 테스트의 printf 형식 오류(정의되지 않은 동작) 수정, 그레인·먼지·할레이션을 함께 켠 물리 모드 GPU 패리티 테스트 추가.
+- 알려진 한계(변경 없음): 물리 모드는 스톡의 채도 압축(satComp: Reala Ace, Classic Neg)과 하이라이트/그림자로 갈리는 색 편향을 쓰지 않고, 색 편향을 곡선 전체의 이동으로 근사합니다.
+
+### 1.3.1
+**새 기능: Physical Film Engine**
+- 기존 Look-based 엔진과 67개 프리셋을 유지하면서, 모든 스톡을 공통 농도 기반 파이프라인으로 처리하는 Physical density 엔진을 추가했습니다.
+- 각 스톡의 기존 파라미터를 네거티브 레이어 특성으로 변환하고, 네거티브 노출 → 채널별 특성곡선 → 농도/투과율 → 프린터 노출 → 프린트 농도/투과율 흐름을 구현했습니다.
+- Negative > Stock에서 Portra, Vision3, Fuji, Kodak, Ilford, 흑백 및 크로스 프로세스 등 기존 67개 스톡을 선택할 수 있습니다. 모든 변환값은 기존 룩 파라미터에서 만든 근사값이며 실측 필름 데이터는 아닙니다.
+- Physical density 선택 시 기존 룩 기반 Lab / Print 컨트롤은 비활성화하고, Negative > Stock, 프린터 라이트 및 Use GPU를 사용할 수 있습니다. CUDA / OpenCL / Metal 커널에서 동일한 농도 수식을 실행합니다.
+- 물리 엔진의 농도 단조성, 네거티브/포지티브 극성, 67개 스톡의 CPU 처리와 대표 스톡의 CPU/GPU 패리티를 테스트에 추가했습니다.
+
 ### 1.2.1
 **새 기능**
 - **Dust Style에 Minimum 추가**: Very Light의 절반 정도만 나오는 가장 적은 먼지 양으로, 메뉴 맨 앞에 있습니다(Minimum, Very Light, Light, Normal, Heavy, Very Heavy). 먼지 크기는 Very Light와 같습니다. 엔진은 프로젝트에 함께 저장되는 숨은 값(dustStyle)을 읽고 메뉴는 불러올 때 그 값으로 다시 맞추므로, 기존 프로젝트의 먼지는 그대로입니다(먼지를 끈 상태로 저장한 프로젝트에서 Style을 바꿔 두었다면, 다시 켤 때 한 칸 아래 항목이 보일 수 있음).
 - **Look 프리셋의 먼지 값**: 메뉴 위치가 아니라 먼지 양의 이름(Light, Normal 등)으로 적어, 메뉴 순서가 바뀌어도 각 Look은 이전과 같은 이름의 먼지 양을 보이고 같은 먼지를 그립니다(테스트로 확인). Minimum을 쓰는 Look은 없습니다.
+
+**성능(GPU, 특히 macOS Metal)**
+- **작은 반경의 블러를 픽셀 단위 병렬 커널로**: 그레인, 그레인 가장자리 강조, 미세 디테일처럼 반경이 몇 픽셀인 블러(UHD 기본 설정에서 한 프레임의 블러 54번 전부)를 한 픽셀당 작업 하나로 계산하는 커널(`k_boxHd`/`k_boxVd`)로 바꿨습니다. 이전 슬라이딩 윈도우 커널은 한 번에 작업이 1.6만~2만 개뿐이라 GPU 대부분이 놀았고, 가로 방향은 메모리 접근도 흩어져 있었습니다. 반경이 13 이상이면 슬라이딩 윈도우를 그대로 쓰되 동시 작업 수를 약 6.5만 개로 늘렸습니다. 결과는 CPU 엔진과 같습니다(패리티 테스트, 슬라이딩 윈도우 경로도 따로 검사).
+- **Metal에서 프레임 중간의 GPU 대기 제거**: 버퍼에 쓸 때마다(파라미터, 그레인 표, 먼지 목록) 그때까지의 작업을 제출하고 끝날 때까지 기다렸고, 버퍼를 놓을 때도 기다렸습니다. 이제 쓰려는 버퍼를 대기 중인 작업이 실제로 쓰고 있을 때만 기다립니다.
+- **Resolve의 Metal 큐에서는 프레임 끝에 기다리지 않음**: 작업을 제출만 하고 돌아가, Resolve가 다음 프레임을 준비하는 동안 GPU가 계산합니다. 같은 큐에서 Resolve의 이후 작업은 이 작업 뒤에 실행됩니다. 동시에 진행 중인 프레임은 최대 하나이며, 그 프레임이 쓰는 버퍼를 CPU가 건드리기 전에는 기다립니다.
 
 **버그 수정**
 - **메뉴가 바뀐 뒤 Resolve가 예전 메뉴를 보이던 문제**: Resolve는 플러그인의 파라미터와 메뉴를 캐시(`OFXPluginCacheV2.xml`)에 저장해 두고, 플러그인 버전(주.부 번호)이 같으면 다시 읽지 않을 수 있습니다. 그러면 메뉴 글자는 예전 순서인데 동작은 새 순서를 따라 먼지가 다르게 나옵니다. 이제 Windows·macOS 설치 프로그램(과 macOS의 `install.sh`)이 설치 후 이 캐시 파일을 지워, Resolve가 다음 실행 때 플러그인을 다시 읽습니다. 설치 중에는 Resolve를 꺼 두세요(켜져 있으면 종료할 때 캐시를 다시 쓸 수 있음). Linux는 Blackmagic이 캐시 위치를 밝히지 않아 지우지 않습니다.
@@ -540,3 +568,36 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 15. 면책과 상표
 이 플러그인은 독자 구현이며 Kodak, Fujifilm, Agfa, Ilford, Cinestill, Blackmagic Design, Filmbox, Dehancer와 관련이 없습니다. 스톡, 룩, 제품 이름은 비교와 설명을 위한 참고 이름일 뿐입니다. 스톡과 룩의 값은 측정값이 아닌 근사값입니다.
+
+## 16. Physical Film Engine (1.3.1, 1.3.2 수정)
+
+상단의 **Film Engine → Physical density**를 선택하면 기존 67개 스톡 프리셋 모두가 공통 농도 기반 파이프라인으로 처리됩니다. Look-based 경로를 별도로 유지하므로 기존 프로젝트의 기본 동작은 바뀌지 않습니다.
+
+### 처리 흐름
+
+1. 입력 색공간을 작업 RGB로 변환하고 카메라 노출·화이트밸런스를 적용합니다.
+2. 선택한 필름 스톡의 기존 파라미터(채널별 기울기·색 편향·크로스토크·색 혼합 행렬·채도·모노크롬 가중치)를 네거티브 레이어 특성으로 변환합니다.
+3. 장면 노출을 로그 노출량으로 바꾸고 채널별 toe / straight-line / shoulder 응답으로 네거티브 농도를 계산합니다.
+4. 할레이션·블룸·그레인·먼지는 네거티브를 노광하기 전에 장면 노출에 적용합니다(Look-based 엔진과 같은 위치·같은 방식이라 그레인의 톤별 양, 노출 보존, 먼지의 밝고 어두운 방향이 같음).
+5. 염료층 혼합과 채널 상호작용을 농도 영역에서 적용한 뒤 `T = 10^(-D)`로 네거티브 투과율을 구합니다.
+6. 네거티브 농도에서 프린터 노출을 계산하고 2383 스타일 프린트 특성곡선(투사광, 흰색 = 프린트 베이스) 또는 Neutral Positive Scan(기준 네거티브를 중심으로 반전한 장면 기준 선형값)을 적용합니다.
+7. 디스플레이 감마로 인코딩해 선택한 출력 색공간으로 변환합니다.
+
+모드별 동작: **Full**은 위 전체, **Negative**는 프린트 대신 네거티브의 포지티브 스캔(DaVinci Intermediate)을 내보내고, **Print**는 그 스캔을 다시 네거티브로 되돌려 프린트합니다(Negative → Print = Full). Negative 모드에서는 프린트 컨트롤이, Print 모드에서는 네거티브 컨트롤이 비활성화됩니다. Halation & Grain Only와 Camcorder에서는 Film Engine을 쓰지 않습니다.
+
+### 사용 방법
+
+- **Negative > Stock:** Portra, Vision3, Ektar, Gold, Fuji, 흑백, 크로스 프로세스 등 기존 67개 프리셋에서 필름 룩을 선택합니다.
+- **Physical Film Engine > Print / Scan:** 2383-style print 또는 Neutral positive scan을 선택합니다.
+- **Exposure Offset / Negative Contrast:** 네거티브 노출과 콘트라스트를 조절합니다.
+- **Printer Exposure / Print Contrast:** 프린트 단계의 노출(+: 프린터 빛이 많아져 어두운 프린트)과 콘트라스트(회색을 중심으로)를 조절합니다. Print Contrast는 2383 프린트에서만 씁니다.
+- **Lab > Light Red / Green / Blue, Invert Lights:** 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 방향은 Look-based 엔진과 같습니다(Invert Lights 포함).
+- **Use GPU:** 활성화하면 호스트 GPU 또는 플러그인 GPU 렌더러를 사용합니다. CUDA, OpenCL, Metal이 지원되며 실패 시 CPU 경로로 폴백합니다.
+
+### 정확도 한계
+
+이 변경은 기존 67개 룩을 물리적 농도 파이프라인으로 통합한 것입니다. 각 스톡의 파라미터는 기존 스타일 프리셋에서 변환한 **룩 기반 근사 프로파일**입니다. 제조사의 감광곡선, 분광 감도, 염료 분광 농도, 스캐너 응답을 실제 측정·피팅한 데이터가 아니므로 이름이 같은 실제 필름과 동일한 재현을 보장하지 않습니다. 실측 기반 재현을 위해서는 각 스톡의 노출-농도 곡선, 현상 조건, 스캐너 프로파일 및 기준 스캔이 필요합니다.
+
+### GPU 구현
+
+CPU와 GPU는 동일한 농도 수식과 프로파일 변환식을 사용합니다. GPU 커널은 공통 OpenCL C 소스에서 CUDA 및 Metal 코드로 변환되며 OpenCL 경로도 같은 소스를 실행합니다. 테스트의 CPU/GPU 비교는 에뮬레이션 장치 기반이므로 실제 RTX GPU, OpenCL 장치, Apple Silicon Metal 장치와 Resolve 호스트 버퍼에서의 최종 검증은 각 플랫폼 빌드에서 수행해야 합니다.

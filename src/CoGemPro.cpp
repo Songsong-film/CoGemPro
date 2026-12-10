@@ -23,7 +23,7 @@
 
 #define kPluginName        "CoGem Pro"
 #define kPluginGrouping    "CoGem Pro"
-#define kPluginDescription "CoGem Pro " OPENFILM_VERSION_STRING ": film emulation (negative, lab, print), halation, grain, bloom, dust, gate weave, looks and a LUT generator. Includes a Halation & Grain Only mode and a Camcorder mode (consumer video camera look)."
+#define kPluginDescription "CoGem Pro " OPENFILM_VERSION_STRING ": film emulation with a separate density-domain physical reference engine, negative / lab / print, halation, grain, bloom, dust, gate weave, looks and a LUT generator. Includes a Halation & Grain Only mode and a Camcorder mode (consumer video camera look)."
 #define kPluginIdentifier  "com.cogem.CoGemPro"
 #define kPluginVersionMajor OPENFILM_VERSION_MAJOR
 #define kPluginVersionMinor OPENFILM_VERSION_MINOR
@@ -45,6 +45,35 @@ public:
         int mode = 0;
         fetchChoiceParam("mode")->getValue(mode);
         fetchChoiceParam("srcSpace")->setEnabled(mode != 3);
+        int engine = 0; fetchChoiceParam("engineMode")->getValue(engine);
+        const bool engineUsed = mode != film::MODE_HG_ONLY && mode != film::MODE_CAMCORDER;
+        const bool physical = engine == 1 && engineUsed;
+        int printStock = 0; fetchChoiceParam("physicalPrintStock")->getValue(printStock);
+        fetchChoiceParam("engineMode")->setEnabled(engineUsed);
+        // physical: the negative controls act in Full / Negative, the print / scan controls in Full / Print
+        const bool physNeg = physical && mode != film::MODE_PRINT_ONLY, physPrint = physical && mode != film::MODE_NEG_ONLY;
+        fetchDoubleParam("physicalExposure")->setEnabled(physNeg);
+        fetchDoubleParam("physicalNegContrast")->setEnabled(physNeg);
+        fetchChoiceParam("physicalPrintStock")->setEnabled(physPrint);
+        fetchDoubleParam("physicalPrintExposure")->setEnabled(physPrint);
+        fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printStock == 0);   // the scan has no print curve
+        fetchDoubleParam("gamutComp")->setEnabled(!physical);
+        for (size_t i = 0; i < film::kNumDefs; ++i) {
+            if (!film::kDefs[i].group) continue;
+            const bool inLab = std::strcmp(film::kDefs[i].group, "grpLab") == 0;
+            const bool inPrint = std::strcmp(film::kDefs[i].group, "grpPrint") == 0;
+            if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan
+                const char* n = film::kDefs[i].name;
+                const bool light = !std::strcmp(n, "pLightR") || !std::strcmp(n, "pLightG") || !std::strcmp(n, "pLightB") || !std::strcmp(n, "printerInvert");
+                const bool on = !physical || (light && physPrint);
+                if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
+                else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
+            }
+            if (inPrint) {
+                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(!physical);
+                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(!physical);
+            }
+        }
         // the Camcorder controls only act in Mode = Camcorder
         for (size_t i = 0; i < film::kNumDefs; ++i)
             if (film::kDefs[i].group && std::strcmp(film::kDefs[i].group, "grpCamc") == 0) {
@@ -276,7 +305,7 @@ public:
     // Look value) used to overwrite the user's settings, so this only reacts to a real change of the menu and leaves
     // parameters that already carry keyframes alone.
     void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
-        if (name == "mode" || name == "grainAutoTime") { updateEnabled(); return; }
+        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime") { updateEnabled(); return; }
         if (name == "dustEnable" || name == "dustLevel") {
             updateEnabled();
             if (args.reason == OFX::eChangeUserEdit) writeDustStyle();

@@ -316,6 +316,34 @@ __kernel void k_boxV(__global const float* in, __global float* out, int W, int H
     }
 }
 
+/* Direct box filter for small radii: one work-item per pixel sums the 2r+1 (+2 fractional) taps itself. Same window, edge
+   handling and weights as k_boxH / k_boxV, but fully parallel with neighbouring work-items reading neighbouring pixels: the
+   sliding-window kernels run only a few thousand long sequential loops per pass, which leaves most of a GPU idle (grain, its
+   edge boost and fine acutance use radii of a few pixels, i.e. most of the blur passes of a frame). */
+__kernel void k_boxHd(__global const float* in, __global float* out, int W, int H, int r, float fr) {
+    int i = (int)get_global_id(0);
+    if (i >= W * H) return;
+    int y = i / W, x = i - y * W;
+    __global const float* a = in + (size_t)y * (size_t)W;
+    float s = 0.0f;
+    for (int k = -r; k <= r; ++k) { int xx = x + k; s += a[xx < 0 ? 0 : (xx >= W ? W - 1 : xx)]; }
+    if (fr > 0.0f) { int xl = x - r - 1, xr = x + r + 1; s += fr * (a[xl < 0 ? 0 : xl] + a[xr >= W ? W - 1 : xr]); }
+    out[i] = s * (1.0f / ((float)(2 * r + 1) + 2.0f * fr));
+}
+
+__kernel void k_boxVd(__global const float* in, __global float* out, int W, int H, int r, float fr) {
+    int i = (int)get_global_id(0);
+    if (i >= W * H) return;
+    int y = i / W, x = i - y * W;
+    float s = 0.0f;
+    for (int k = -r; k <= r; ++k) { int yy = y + k; s += in[(size_t)(yy < 0 ? 0 : (yy >= H ? H - 1 : yy)) * (size_t)W + (size_t)x]; }
+    if (fr > 0.0f) {
+        int yl = y - r - 1, yh = y + r + 1;
+        s += fr * (in[(size_t)(yl < 0 ? 0 : yl) * (size_t)W + (size_t)x] + in[(size_t)(yh >= H ? H - 1 : yh) * (size_t)W + (size_t)x]);
+    }
+    out[i] = s * (1.0f / ((float)(2 * r + 1) + 2.0f * fr));
+}
+
 /* reduced-resolution blur helpers: block-average down by f, bilinear up */
 __kernel void k_down(__global const float* in, __global float* out, int W, int H, int w, int h, int f) {
     int i = (int)get_global_id(0);
@@ -454,6 +482,35 @@ __kernel void k_negcolor(__global float* R, __global float* G, __global float* B
     R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
 }
 
+/* ------------------------------------------------------------------ physical density-domain negative stage.
+   Profile values are translated from the selected legacy Stock preset so every look
+   uses this same density model. They remain artistic approximations until calibrated. */
+__kernel void k_physical_neg(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float v[3] = {fmax(R[i],1.0e-6f), fmax(G[i],1.0e-6f), fmax(B[i],1.0e-6f)};
+    float e[3] = {log2(v[0]/0.18f)+P[PI_PHY_EXPOSURE], log2(v[1]/0.18f)+P[PI_PHY_EXPOSURE], log2(v[2]/0.18f)+P[PI_PHY_EXPOSURE]};
+    float xt = clampf(P[PI_STK_XT],0.0f,0.35f), sat = clampf(P[PI_STK_SAT],0.0f,1.8f);
+    float avg = (e[0]+e[1]+e[2])/3.0f, d0[3];
+    for (int c=0;c<3;++c) {
+        float ec = e[c]*(1.0f-xt)+avg*xt;
+        float cast = P[PI_STK_CAST+c], slope = P[PI_STK_SLOPE+c];
+        float dmin = clampf(0.035f+P[PI_NEG_FOG]*0.65f+fmax(0.0f,-cast)*0.025f,0.0f,0.18f);
+        float dmax = clampf(1.48f+(slope-1.0f)*0.55f+(sat-1.0f)*0.08f+P[PI_STK_BLEACH]*0.05f,1.1f,2.05f);
+        float mid = -cast*0.55f, sc = clampf(1.38f/fmax(0.65f,slope),0.85f,1.9f);
+        float x = clampf((ec*P[PI_PHY_NEG_CONTRAST]-mid)/fmax(0.25f,sc),-18.0f,18.0f);
+        d0[c] = dmin+(dmax-dmin)/(1.0f+exp(-x));
+    }
+    float d[3];
+    for (int c=0;c<3;++c) d[c]=P[PI_STK_MIX+c*3]*d0[0]+P[PI_STK_MIX+c*3+1]*d0[1]+P[PI_STK_MIX+c*3+2]*d0[2];
+    if (P[PI_STK_MONO]>0.5f) {
+        float m=P[PI_STK_MONOW]*d[0]+P[PI_STK_MONOW+1]*d[1]+P[PI_STK_MONOW+2]*d[2]; d[0]=m; d[1]=m; d[2]=m;
+    } else {
+        float L=0.2126f*d[0]+0.7152f*d[1]+0.0722f*d[2];
+        for (int c=0;c<3;++c) d[c]=L+(d[c]-L)*sat;
+    }
+    R[i]=pow(10.0f,-clampf(d[0],0.0f,3.5f)); G[i]=pow(10.0f,-clampf(d[1],0.0f,3.5f)); B[i]=pow(10.0f,-clampf(d[2],0.0f,3.5f));
+}
+
 /* ------------------------------------------------------------------ grain */
 __kernel void k_noise(__global float* out, uint seedStatic, uint seedFrame, float a, float b) {
     uint i = (uint)get_global_id(0);
@@ -573,6 +630,14 @@ __kernel void k_lab(__global float* R, __global float* G, __global float* B, __c
     B[i] = (L + (c[2] - L) * satGain) * dens;
 }
 
+/* physical density engine (PhysicalFilm.h): neutral positive scan around the reference negative, and its inverse */
+static float physScan(float negD, float light) {
+    return 0.18f * exp2(clampf((negD - 0.7575f) / 0.261775f - light, -30.0f, 30.0f));
+}
+static float physScanDensity(float lin) {
+    return clampf(0.7575f + 0.261775f * log2(fmax(lin, 1.0e-9f) / 0.18f), 0.0f, 3.5f);
+}
+
 /* ------------------------------------------------------------------ display: Rec.709 display code values -> the Output */
 static void dispEncode(float y0, float y1, float y2, __constant float* P, float* e) {
     int disp = (int)P[PI_DISPLAY];
@@ -607,9 +672,33 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
         dst[o] = srcEncode(sp, c0, P); dst[o + 1] = srcEncode(sp, c1, P); dst[o + 2] = srcEncode(sp, c2, P);
         return;
     }
+    int phys = P[PI_ENGINE_MODE] > 0.5f;
     if (mode == 1) {
+        if (phys) {                                   /* physical: positive scan of the negative (PhysicalFilm.h) */
+            c0 = physScan(-log10(fmax(c0, 1.0e-6f)), 0.0f); c1 = physScan(-log10(fmax(c1, 1.0e-6f)), 0.0f); c2 = physScan(-log10(fmax(c2, 1.0e-6f)), 0.0f);
+        }
         dst[o] = lin2di(c0); dst[o + 1] = lin2di(c1); dst[o + 2] = lin2di(c2);
         return;
+    }
+    if (phys) {
+        float cc[3] = {c0, c1, c2}, out[3];
+        const float mn[3] = {0.055f, 0.060f, 0.065f}, mx[3] = {4.05f, 4.10f, 4.15f}, md[3] = {0.8404f, 0.88f, 0.92f}, sc[3] = {0.84f, 0.86f, 0.88f};
+        const float peGrey = 2.20f - 0.7575f * 3.321928095f;
+        for (int k = 0; k < 3; ++k) {
+            float negD = mode == 2 ? physScanDensity(cc[k]) : -log10(fmax(cc[k], 1.0e-6f));   /* Print mode: input is the scan */
+            float light = P[PI_PHY_PLIGHT_R + k], lin;
+            if (P[PI_PHY_PRINT_STOCK] > 0.5f) lin = physScan(negD, light);
+            else {
+                float pe = 2.20f - negD * 3.321928095f + light;
+                float pc = (pe - peGrey) * P[PI_PHY_PRINT_CONTRAST] + peGrey;
+                float x = clampf((pc - md[k]) / sc[k], -18.0f, 18.0f);
+                float pd = mn[k] + (mx[k] - mn[k]) / (1.0f + exp(-x));
+                lin = pow(10.0f, -(clampf(pd, 0.0f, 3.5f) - mn[k]));
+            }
+            out[k] = pow(fmax(lin, 0.0f), 1.0f / 2.4f);
+        }
+        float e[3]; dispEncode(out[0], out[1], out[2], P, e);
+        dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2]; return;
     }
     float tone = P[PI_PR_TONE], black = P[PI_PR_BLACK], rolloff = P[PI_PR_ROLLOFF];
     int tele = P[PI_PR_TELE] > 0.5f;

@@ -31,4 +31,4 @@
 
 ## 직접 확인하는 방법
 - Windows: 설치 파일 우클릭 → 속성 → **디지털 서명** 탭이 있어야 합니다.
-- macOS: `pkgutil --check-signature CoGemPro-1.2.1.pkg`, `spctl -a -vv -t install CoGemPro-1.2.1.pkg`
+- macOS: `pkgutil --check-signature CoGemPro-1.3.2.pkg`, `spctl -a -vv -t install CoGemPro-1.3.2.pkg`

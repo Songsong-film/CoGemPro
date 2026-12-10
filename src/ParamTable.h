@@ -20,7 +20,7 @@ struct ParamDef {
 struct GroupDef { const char* id; const char* label; bool open; const char* parent = nullptr; };   // parent: sub-group of another group
 
 static const GroupDef kGroups[] = {
-    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", true}, {"grpNegative", "Negative", false},
+    {"grpCamera", "Camera", false}, {"grpCamc", "Camcorder", true}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", true},
     {"grpHalation", "Halation", true}, {"grpHalColor", "Color", true, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
     {"grpBloom", "Bloom", false},
     {"grpGrain", "Grain", true}, {"grpDust", "Dust", true, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
@@ -40,6 +40,7 @@ static const GroupDef kGroups[] = {
 static const ParamDef kDefs[] = {
     // ---- top level
     {PT_C, "mode", "Mode", nullptr, 0, 0, 0, "Full|Negative|Print|Halation & Grain Only|Camcorder"},
+    {PT_C, "engineMode", "Film Engine", nullptr, 0, 0, 0, "Look-based|Physical density"},
     {PT_C, "srcSpace", "Source", nullptr, 0, 0, 0,
      // label = input gamma / input gamut ("|" is the menu separator, so " / " is used)
      "DaVinci Intermediate / DaVinci Wide Gamut|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|Sony S-Log3 / S-Gamut3.Cine|RED Log3G10 / REDWideGamut|ACEScct / ACES AP1|Rec.709 Gamma 2.4 / Rec.709|Panasonic V-Log / V-Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Apple Log / Rec.2020|BMDFilm Gen 5 / BMD Wide Gamut|Sony S-Log3 / S-Gamut3|Linear / Rec.709|Linear / ACES AP1 (ACEScg)|sRGB Gamma / Rec.709|Sony S-Log2 / S-Gamut|Nikon N-Log / Rec.2020|DJI D-Log / D-Gamut|Leica L-Log / Rec.2020|Canon Log / Cinema Gamut"},
@@ -68,6 +69,13 @@ static const ParamDef kDefs[] = {
     {PT_C, "negStock", "Stock", "grpNegative", 0, 0, 0,
      "Neutral|Warm|Vivid|Vintage|Cross-Process|Bleach Bypass|B&W|Kodak Portra 160|Kodak Portra 400|Kodak Portra 800|Kodak Ektar 100|Kodak Gold 200|Kodak Ultramax 400|Kodak ColorPlus 200|Kodak Vision3 50D|Kodak Vision3 250D|Kodak Vision3 500T|Kodak Ektachrome E100|Cinestill 800T|Kodak Tri-X 400|Fuji Velvia 50|Fuji Provia 100F|Fuji Astia 100F|Fuji Superia 400|Fuji Pro 400H|Fuji C200|Fuji Eterna 500T|Fuji Eterna Vivid|Fuji Acros 100|Agfa Vista 200|Agfa Vista 400|Agfa Optima 200|Agfa Precisa CT100|Agfa APX 100|Agfa APX 400|Ilford HP5 Plus 400|Ilford FP4 Plus 125|Ilford Pan F Plus 50|Ilford Delta 100|Ilford Delta 3200|Kodak T-Max 100|Kodak T-Max 400|Kodak Plus-X 125|Kodak Double-X 5222|Fuji Neopan 400|Kodak Vision3 200T|Kodak Kodachrome 64|Kodak Pro Image 100|Kodak Gold 100|Fuji Pro 160NS|Fuji Reala 100|Fuji Velvia 100|Fuji Eterna 250D|Cinestill 50D|Cinestill 400D|Lomography Color 800|Lomography Metropolis|Harman Phoenix 200|Ilford Delta 400|Ilford XP2 Super 400|Ilford Ortho Plus 80|Kodak T-Max P3200|Fomapan 400|Kentmere 400|Rollei Retro 400S|Fuji Reala Ace|Fuji Classic Neg"},
     {PT_D, "gamutComp", "Gamut Comp", "grpNegative", 0.5, 0, 1, nullptr},
+
+    // ---- physical density-domain engine. Curves are explicitly identified as approximations until calibrated.
+    {PT_C, "physicalPrintStock", "Print / Scan", "grpPhysical", 0, 0, 0, "2383-style print (approx.)|Neutral positive scan"},
+    {PT_D, "physicalExposure", "Exposure Offset (stops)", "grpPhysical", 0.0, -5, 5, nullptr},
+    {PT_D, "physicalNegContrast", "Negative Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
+    {PT_D, "physicalPrintExposure", "Printer Exposure (stops)", "grpPhysical", 0.0, -3, 3, nullptr},
+    {PT_D, "physicalPrintContrast", "Print Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
 
     // ---- halation
     {PT_B, "halEnable", "Enabled", "grpHalation", 1, 0, 0, nullptr},
