@@ -8,10 +8,18 @@ inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); 
 inline float clamp02(float v) { return v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v); }
 
 // The Style menus (Grain: gauge x ISO, Dust: on/off + level) write the older gauge / ISO / dust parameters, which the engine reads.
-// Grain Style = gauge * 3 + ISO: 15 entries (gauges 0..4, the last one is full-frame 35)
+// Old Grain Style (hidden, until 1.4.0) = gauge * 3 + ISO: 15 entries (gauges 0..4, the last one is full-frame 35)
 inline int grainStyleGauge(int style) { return style < 0 ? 0 : (style > 14 ? 4 : style / 3); }
 inline int grainStyleIso(int style) { return style < 0 ? 0 : (style > 14 ? 2 : style % 3); }
 inline int grainStyleFrom(int gauge, int iso) { return (gauge < 0 ? 0 : (gauge > 4 ? 4 : gauge)) * 3 + (iso < 0 ? 0 : (iso > 2 ? 2 : iso)); }
+// Grain Style (1.4.0) = 50D / 250D / 500T (grainIso). With the Bleach Bypass film stock (kStocks[5]) the Style menu shown is
+// Bleach Bypass 10% .. Full (grainBbStyle 0..9) instead, and only that grain is used: the ISO profile is not.
+static const int kStockBleachBypass = 5;
+// Halation & Grain Only (no stock) has its own Style menu with both: 0..2 = 50D / 250D / 500T (written to grainIso), 3..12 = Bleach
+// Bypass 10% .. Full.
+inline bool grainUsesBleach(int mode, int negStock) { return mode != MODE_HG_ONLY && mode != MODE_CAMCORDER && negStock == kStockBleachBypass; }
+inline float grainBleachFrom(int bbStyle) { return 0.1f * (float)((bbStyle < 0 ? 0 : (bbStyle > 9 ? 9 : bbStyle)) + 1); }
+inline float grainBleachHg(int hgStyle) { return hgStyle >= 3 ? grainBleachFrom(hgStyle - 3) : 0.0f; }
 // Style menu index (0 Minimum, 1 Very Light .. 5 Very Heavy) <-> dustStyle (6 Minimum, 1 Very Light .. 5 Very Heavy; 0 off).
 // dustStyle keeps its old numbers (it is what saved projects store); Minimum was added to it as 6.
 inline int dustStyleFrom(bool enabled, int level) {
@@ -37,9 +45,14 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.camcNoise = (float)d("camcNoise"); P.camcSat = (float)d("camcSat"); P.camcKnee = (float)d("camcKnee"); P.camcBlack = (float)d("camcBlack");
     P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma");
     P.negStock = c("negStock"); P.engineMode = c("engineMode");
+    P.grainBleach = grainUsesBleach(P.mode, P.negStock) ? grainBleachFrom(c("grainBbStyle")) :                  // the Bleach Bypass stock's grain
+                    (P.mode == MODE_HG_ONLY ? grainBleachHg(c("grainHgStyle")) : 0.0f);                       // or chosen in H&G Only
     P.physicalPrintStock = c("physicalPrintStock");
     P.physicalExposure = (float)d("physicalExposure"); P.physicalNegContrast = (float)d("physicalNegContrast");
     P.physicalPrintExposure = (float)d("physicalPrintExposure"); P.physicalPrintContrast = (float)d("physicalPrintContrast");
+    P.physicalDir = (float)d("physicalDir"); P.physicalDirSize = (float)d("physicalDirSize");
+    P.physicalNegBleach = (float)d("physicalNegBleach"); P.physicalPrintBleach = (float)d("physicalPrintBleach");
+    P.physicalPreflash = (float)d("physicalPreflash");
     P.gamutComp = (float)d("gamutComp");
 
     P.halEnable = b("halEnable"); P.halGauge = c("halGauge"); P.halRadius = (float)d("halRadius");

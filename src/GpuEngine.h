@@ -14,6 +14,8 @@
 
 namespace film { namespace gpu {
 
+static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
+
 // ------------------------------------------------------------------ parameter block (see gpu/film_idx.h)
 inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     B.assign(PI_COUNT, 0.0f);
@@ -22,8 +24,6 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     B[PI_W] = (float)W; B[PI_H] = (float)H;
     B[PI_PHY_PRINT_STOCK] = (float)P.physicalPrintStock;
     B[PI_PHY_PRINT_EXPOSURE] = P.physicalPrintExposure; B[PI_PHY_PRINT_CONTRAST] = P.physicalPrintContrast;
-    B[PI_PHY_EXPOSURE] = P.physicalExposure; B[PI_PHY_NEG_CONTRAST] = P.physicalNegContrast;
-    { float l[3]; physicalLights(P, l); B[PI_PHY_PLIGHT_R] = l[0]; B[PI_PHY_PLIGHT_G] = l[1]; B[PI_PHY_PLIGHT_B] = l[2]; }   // stops, with Printer Exposure
     B[PI_ENGINE_MODE] = usesPhysicalFilm(P) ? 1.0f : 0.0f;          // not in Halation & Grain Only / Camcorder
     B[PI_SRC_ROW] = (float)(4 * W); B[PI_DST_ROW] = (float)(4 * W);   // packed rows unless the caller says otherwise
     const float scale = (float)W / 1920.0f;
@@ -87,11 +87,29 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     {                                                                // negative
         B[PI_NEG_NZ] = 1.0f - P.neutralize;
         B[PI_NEG_FOG] = stockRef.fog * (1.0f - P.defog);
-        if (usesPhysicalFilm(P)) B[PI_NEG_FOG] = stockRef.fog;
         B[PI_NEG_GAMUT] = P.gamutComp;
         for (int c = 0; c < 3; ++c) { B[PI_STK_CAST + c] = stockRef.cast[c]; B[PI_STK_SLOPE + c] = stockRef.slope[c]; B[PI_STK_MONOW + c] = stockRef.monoW[c]; }
         B[PI_STK_SAT] = stockRef.sat; B[PI_STK_SATCOMP] = stockRef.satComp; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
         for (int i = 0; i < 9; ++i) B[PI_STK_MIX + i] = stockRef.mix[i];
+    }
+    {                                                                // physical density engine (the CPU's physicalNegSetup)
+        PhysNeg n = physicalNegSetup(P, stockRef); physicalNegSetupGrey(n);
+        for (int c = 0; c < 3; ++c) { B[PI_PHY_NDMIN + c] = n.dMin[c]; B[PI_PHY_NDMAX + c] = n.dMax[c]; B[PI_PHY_NMID + c] = n.mid[c]; B[PI_PHY_NSCALE + c] = n.scale[c]; }
+        B[PI_PHY_EXPOSURE] = n.exposure; B[PI_PHY_NEG_CONTRAST] = n.contrast;       // with push / pull
+        B[PI_PHY_NXT] = n.xt; B[PI_PHY_NSAT] = n.sat; B[PI_PHY_DIR] = n.dir; B[PI_PHY_NBLEACH] = n.bleach;
+        B[PI_PHY_NBREF] = n.bleachRef;
+        B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
+        for (int k = 0; k < 9; ++k) { B[PI_PHY_EXPMAT + k] = n.expMat[k]; B[PI_PHY_NMIX + k] = n.mix[k]; }
+        if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) B[PI_PHY_NCURVE + c * kMeasNegN + i] = n.meas->curve[c][i];
+        const PhysPrint pp = physicalPrintSetup(P, stockRef);        // print: correction, timing, lights, preflash, silver
+        for (int c = 0; c < 3; ++c) {
+            B[PI_PHY_PLIGHT_R + c] = pp.lights[c]; B[PI_PHY_FLASH + c] = pp.flash[c]; B[PI_PHY_PDMIN + c] = pp.dMin[c];
+            B[PI_PHY_PEGREY + c] = pp.peGrey[c]; B[PI_PHY_SREF + c] = pp.sref[c]; B[PI_PHY_SSLOPE + c] = pp.sslope[c];
+        }
+        B[PI_PHY_PBLEACH] = pp.bleach; B[PI_PHY_REV] = pp.reversal ? 1.0f : 0.0f; B[PI_PHY_PMONO] = pp.mono ? 1.0f : 0.0f;
+        for (int k = 0; k < 9; ++k) { B[PI_PHY_TMAT + k] = pp.T[k]; B[PI_PHY_Q + k] = pp.Q[k]; B[PI_PHY_M + k] = pp.M[k]; }
+        B[PI_PHY_PX0] = kMeasPrintX0; B[PI_PHY_PDX] = kMeasPrintDX;
+        for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) B[PI_PHY_PCURVE + c * kMeasPrintN + i] = kPrint2383.curve[c][i];
     }
 
     {                                                                // grain
@@ -105,7 +123,8 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_GR_TONE0] = P.gSh; B[PI_GR_TONE1] = P.gMid; B[PI_GR_TONE2] = P.gHi;
         B[PI_GR_STREAK] = P.grainStreaks * 0.25f;
         B[PI_GR_HASSTREAK] = P.grainStreaks > 0.0f ? 1.0f : 0.0f;
-        { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP]); }
+        B[PI_GR_SILVER] = grainSilverGain(P); B[PI_GR_SFINE] = grainSilverFine(P);
+        { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP] * (1.0f + B[PI_GR_SILVER])); }
         B[PI_DUST_STR] = P.dustStrength;
     }
 
@@ -304,7 +323,8 @@ public:
                 const Buf& bSL = sL.b.h ? sL.b : nL.b; const Buf& bSC = sC.b.h ? sC.b : nL.b;
                 // exposure-preserving shift table (same as the CPU engine), uploaded with its position in the parameter block
                 const float lutAmp = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)].grainAmp * grainIsoAmp(P) * P.grainStrength *
-                                     (P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].grainMul);
+                                     (P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].grainMul) *
+                                     (1.0f + grainSilverGain(P));                  // the table covers the Bleach Bypass silver gain
                 const std::vector<float> key = grainLutKey(P, lutAmp, P.grainStreaks * 0.25f);
                 if (key != lutKey_) { makeGrainLut(P, lutAmp, P.grainStreaks * 0.25f, lut_); lutKey_ = key; }   // ~10 ms: only on a change
                 Lease lut(this, lut_.mu.size() * sizeof(float));
@@ -321,7 +341,16 @@ public:
                 }
             }
 
-            if (usesPhysicalFilm(P)) K("k_physical_neg", N, {R.b, G.b, B.b, mP.b});
+            if (usesPhysicalFilm(P)) {                         // develop the negative: the planes hold density from here
+                K("k_phys_layers", N, {R.b, G.b, B.b, mP.b});
+                if (P.physicalDir > 0.0f) {
+                    const float sd = std::max(0.0f, P.physicalDirSize) * scale;
+                    Lease bR(this, N * sizeof(float)), bG(this, N * sizeof(float)), bB(this, N * sizeof(float));
+                    blurFrom(R.b, bR.b, sd, sd, W, H); blurFrom(G.b, bG.b, sd, sd, W, H); blurFrom(B.b, bB.b, sd, sd, W, H);
+                    K("k_phys_dir", N, {R.b, G.b, B.b, bR.b, bG.b, bB.b, mP.b});
+                }
+                K("k_phys_finish", N, {R.b, G.b, B.b, mP.b});
+            }
             if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !usesPhysicalFilm(P) && !labIsIdentity(P)) K("k_lab", N, {R.b, G.b, B.b, mP.b});
         }
 

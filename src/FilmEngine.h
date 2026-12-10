@@ -50,13 +50,13 @@ inline float vnoise(double t, double seed) {
     return (a + (b - a) * (float)f) * 2.0f - 1.0f;
 }
 
-// ------------------------------------------------------------------ stylized stock presets (NOT measured film-stock models).
+// ------------------------------------------------------------------ stylized stock presets.
 // The parameters below are artistic approximations: per-channel log-exposure slope/cast,
-// fog, cross-channel mixing, saturation, grain and halation multipliers. They are not
-// per-stock sensitometric curves, spectral-sensitivity functions, dye-density spectra,
-// scanner transforms, or fitted grain-density measurements. Keep this distinction explicit:
-// matching a manufacturer's published curves requires a calibrated negative -> scan/print
-// pipeline and reference data acquired under known exposure, processing and scanning conditions.
+// fog, cross-channel mixing, saturation, grain and halation multipliers. The Look-based engine
+// uses them for every stock. The Physical density engine replaces the colour / tone part with the
+// manufacturer's datasheet curves where a stock has one (FilmProfiles.h, kMeasuredStocks, matched
+// by name; see tools/filmdata); grain and halation multipliers still come from here. Datasheet
+// curves are typical-coating data under the stated exposure / process, not a particular batch.
 struct Stock {
     const char* name;
     float cast[3];     // stops of highlight cast (shadows get the opposite)
@@ -159,10 +159,15 @@ inline void chromaFloor(float* c) {
         if (u < 1.0f) c[k] = m * t * (fl + (1.0f - fl) * std::exp((u - 1.0f) / (1.0f - fl)));
     }
 }
+// the physical print of one pixel's negative transmission, for the selected stock (P.negStock)
+inline void physicalPrintNegative(const Params& P, float* rgb) {
+    physicalPrintNegative(P, kStocks[P.negStock < 0 ? 0 : (P.negStock >= kNumStocks ? kNumStocks - 1 : P.negStock)], rgb);
+}
 inline float effectiveGrainSat(const Params& P) {
-    if (P.mode == MODE_HG_ONLY) return P.grainSat;
+    const float bb = 1.0f - 0.8f * (P.grainBleach <= 0.0f ? 0.0f : (P.grainBleach >= 1.0f ? 1.0f : P.grainBleach));   // Bleach Bypass: neutral silver grain
+    if (P.mode == MODE_HG_ONLY) return P.grainSat * bb;
     const int i = P.negStock < 0 ? 0 : (P.negStock >= kNumStocks ? kNumStocks - 1 : P.negStock);
-    return kStocks[i].mono ? 0.0f : P.grainSat;
+    return kStocks[i].mono ? 0.0f : P.grainSat * bb;
 }
 
 // film formats (the Style menus): 8mm, 16mm, Super 35, full-frame 35 (36 x 24 mm, wider than Super 35: finer grain and a
@@ -363,9 +368,27 @@ inline void halationMods(const Params& P, float& radMul, float& strMul) {
 
 inline float weaveRotMul(int style) { static const float v[5] = {0.0f, 1.0f, 2.0f, 3.0f, 0.3f}; return v[style < 0 ? 0 : (style > 4 ? 4 : style)]; }
 
-// grain ISO profiles (50 / 250 / 500): amplitude and clump size
-inline float grainIsoAmp(const Params& P) { static const float v[3] = {0.60f, 1.0f, 1.45f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)]; }
-inline float grainIsoSize(const Params& P) { static const float v[3] = {0.85f, 1.0f, 1.2f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)]; }
+// Bleach Bypass grain (Style menu 10% .. Full, 1.4.0). Skipping the bleach leaves the developed metallic silver in the film next
+// to the dye clouds, in proportion to the density. Silver grains are sharp-edged, smaller than the dye clouds and neutral, and they
+// add their own granularity on top of the dye grain, most where the film is dense. b (0..1) is the share of the silver kept:
+//   amplitude      1 + 0.6 b (Full: between the 250 and 500 profiles), clump size 1 - 0.15 b (crisper, finer particles)
+//   colour         the grain's colour amount x (1 - 0.8 b): Full is close to monochrome silver grain
+//   edges          the grain edge boost + 0.8 b (hard silver particles)
+//   by density     luma grain x (1 + 1.2 b w), w = the dense-film share (grainFineShare), and the texture moves toward the fine
+//                  field by 0.5 b (1 - w): silver granularity follows the developed density
+// While a Bleach Bypass style is chosen the ISO profile (50D / 250D / 500T) is not used.
+inline float grainBleachOf(const Params& P) { return P.grainBleach <= 0.0f ? 0.0f : (P.grainBleach >= 1.0f ? 1.0f : P.grainBleach); }
+inline float grainSilverGain(const Params& P) { return 1.2f * grainBleachOf(P); }
+inline float grainSilverFine(const Params& P) { return 0.5f * grainBleachOf(P); }
+// grain ISO profiles (50 / 250 / 500): amplitude and clump size (or the Bleach Bypass profile)
+inline float grainIsoAmp(const Params& P) {
+    const float b = grainBleachOf(P); if (b > 0.0f) return 1.0f + 0.6f * b;
+    static const float v[3] = {0.60f, 1.0f, 1.45f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)];
+}
+inline float grainIsoSize(const Params& P) {
+    const float b = grainBleachOf(P); if (b > 0.0f) return 1.0f - 0.15f * b;
+    static const float v[3] = {0.85f, 1.0f, 1.2f}; return v[P.grainIso < 0 ? 0 : (P.grainIso > 2 ? 2 : P.grainIso)];
+}
 // manual grain size multiplier (the Size slider): scales the clump size on top of Gauge / ISO / Softness; the noise stays unit variance
 inline float grainSizeMul(const Params& P) { return P.grainSize < 0.25f ? 0.25f : (P.grainSize > 4.0f ? 4.0f : P.grainSize); }
 // Softness (0..1, default 0.5) scales the grain size by 0.5 .. 1.5 on top of Size; 0.5 is exactly the old default.
@@ -375,7 +398,7 @@ inline float grainSoftMul(const Params& P) { return 0.5f + (P.grainSoft < 0.0f ?
 inline float grainShape(const Params& P) {
     const float t = (grainSizeMul(P) - 1.0f) * 2.0f, size = t <= 0.0f ? 0.0f : (t >= 1.0f ? 1.0f : t);
     const float u = (0.5f - P.grainSoft) * 2.0f, hard = u <= 0.0f ? 0.0f : (u >= 1.0f ? 1.0f : u);
-    const float s = size + hard;
+    const float s = size + hard + 0.8f * grainBleachOf(P);        // Bleach Bypass: hard-edged silver particles
     return s > 1.5f ? 1.5f : s;
 }
 inline float grainEdgeRadius(float rr) { const float r = 2.0f * rr; return r < 1.0f ? 1.0f : (r > 256.0f ? 256.0f : r); }   // radius of the blur that is subtracted
@@ -1031,14 +1054,16 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
             const float gb = P.granuleBright;
             const float sa = P.grainStreaks * 0.25f;
-            GrainLut glut; makeGrainLut(P, baseAmp, sa, glut);
+            const float silv = grainSilverGain(P), sfine = grainSilverFine(P);
+            GrainLut glut; makeGrainLut(P, baseAmp * (1.0f + silv), sa, glut);   // the table covers the silver gain
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
                 const float lx = stopsOf(luma3(c));
                 float v = toneProxy(luma3(c));
-                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi);
-                const float w = grainFineShare(lx);
+                const float w0 = grainFineShare(lx);
+                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi) * (1.0f + silv * w0);
+                const float w = w0 + sfine * (1.0f - w0);
                 const float nl = std::sqrt(1.0f - w) * nL[i] + std::sqrt(w) * nF[i];
                 float sh[3];
                 for (int k = 0; k < 3; ++k) sh[k] = glut.at(k, stopsOf(c[k]), amp * P.chan[k]);
@@ -1071,13 +1096,34 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             }
         }
 
-        // ------------------------------------------------------ physical density: expose the negative (scene -> transmission)
+        // ------------------------------------------------------ physical density: develop the negative (scene -> density)
+        // From here the planes hold negative density (the output stage prints or scans it).
         if (usesPhysicalFilm(P)) {
-            const Stock& st = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+            PhysNeg n = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]); physicalNegSetupGrey(n);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
-                physicalExposeNegative(P, st, c);
+                physicalNegLayers(n, c);
+                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+            }
+            });
+            if (n.dir > 0.0f) {
+                // DIR inhibitor diffuses from where it is released: blurred copies of the layer densities
+                const float sd = std::max(0.0f, P.physicalDirSize) * scale;
+                Plane bR(R), bG(G), bB(B), tmp(N);
+                if (sd > 0.0f) { gaussBlur(bR.data(), tmp.data(), W, H, sd, sd); gaussBlur(bG.data(), tmp.data(), W, H, sd, sd); gaussBlur(bB.data(), tmp.data(), W, H, sd, sd); }
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float c[3] = {R[i], G[i], B[i]}; const float b[3] = {bR[i], bG[i], bB[i]};
+                    physicalNegDir(n, c, b);
+                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+                }
+                });
+            }
+            parallelFor(N, [&](size_t i0_, size_t i1_) {
+            for (size_t i = i0_; i < i1_; ++i) {
+                float c[3] = {R[i], G[i], B[i]};
+                physicalNegFinish(n, c);
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
@@ -1109,11 +1155,12 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     }
     if (P.mode == MODE_NEG_ONLY) {
         const bool phys = usesPhysicalFilm(P);     // physical: a positive scan of the negative (Print mode reads it back)
+        const PhysNeg sn = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);   // scan pivot: the stock's grey
         parallelFor(N, [&](size_t i0_, size_t i1_) {
         for (size_t i = i0_; i < i1_; ++i) {
             float* d = dst + 4 * i;
             float c[3] = {R[i], G[i], B[i]};
-            if (phys) for (int k = 0; k < 3; ++k) c[k] = physicalScanLinear(physicalTransmissionToDensity(c[k]), 0.0f);
+            if (phys) for (int k = 0; k < 3; ++k) c[k] = physicalScanLinear(c[k], 0.0f, sn.sref[k], sn.sslope[k]);   // planes hold negative density
             d[0] = lin2di(c[0]); d[1] = lin2di(c[1]); d[2] = lin2di(c[2]); d[3] = A[i];
         }
         });
@@ -1125,13 +1172,14 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     const float tiltAmt = (1.0f - pc.color) * (1.0f - pc.neutral);
     const float printSat = 0.88f + 0.12f * pc.color - 0.06f * pc.printLike;
     const M3& toDisp = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
+    const PhysPrint php = physicalPrintSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);
     parallelFor(N, [&](size_t i0_, size_t i1_) {
     for (size_t i = i0_; i < i1_; ++i) {
         float c[3] = {R[i], G[i], B[i]};
         if (usesPhysicalFilm(P)) {
-            if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative
-                for (int k = 0; k < 3; ++k) c[k] = physicalDensityToTransmission(physicalScanDensity(c[k]));
-            physicalPrintNegative(P, c);
+            if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative's density
+                for (int k = 0; k < 3; ++k) c[k] = physicalScanDensity(c[k], php.sref[k], php.sslope[k]);
+            physicalPrintDensity(php, c);
             float* d = dst + 4 * i;
             writeDisplay(P, toDisp, c, d);
             d[3] = A[i];

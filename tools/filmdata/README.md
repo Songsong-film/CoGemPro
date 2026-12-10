@@ -1,0 +1,21 @@
+# tools/filmdata - manufacturer datasheet curves for the Physical Film Engine
+
+Generates `src/FilmProfiles.h` (do not edit it by hand). See `docs/PHYSICAL_FILM_ENGINE_1.4.0.md` for the method.
+
+```
+pip install pymupdf colour-science scipy pillow
+python3 -I tools/filmdata/extract.py <folder with the datasheet PDFs> [source id ...]   # -> tools/filmdata/data/<id>.json
+python3 -I tools/filmdata/gen.py                                                     # -> src/FilmProfiles.h + report
+```
+
+| File | |
+|---|---|
+| `sources.py` | each datasheet: URL, local file name, and how each chart is read (page, frame, axis calibration, which paths are which curve) |
+| `stocks.py` | which engine stock (kStocks name) takes which datasheet, balance illuminant, speed offset, borrowed dye shapes |
+| `extract.py`, `vecdig.py` | vector digitizer (PyMuPDF paths -> data units) |
+| `rastrace.py` | line follower for raster-only charts |
+| `gen.py` | tables, colour-mixing / print-correction / display fits, interimage estimate -> `src/FilmProfiles.h` |
+| `data/*.json` | the digitized curves (data units), committed so `gen.py` runs without the PDFs |
+
+The PDFs are not included. File names in `sources.py` are the ones used when they were downloaded; Kodak Alaris sheets
+(imaging.kodakalaris.com) redirect to business.kodakmoments.com.

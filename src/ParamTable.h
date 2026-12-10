@@ -35,8 +35,14 @@ static const GroupDef kGroups[] = {
 #define GAUGES "8mm|16mm|35mm|ff35mm|65mm"
 // s = Super; ff35mm = full-frame 35 (36 x 24 mm)
 #define HAL_STYLES "s8mm|s16mm|s35mm|ff35mm|65mm"
-// Grain Style = gauge x ISO (index = gauge * 3 + iso): 0..2 s8mm, 3..5 s16mm, 6..8 s35mm, 9..11 ff35mm, 12..14 65mm; ISO 50D / 250D / 500T
+// old Grain Style (hidden since 1.4.0) = gauge x ISO (index = gauge * 3 + iso): 0..2 s8mm, 3..5 s16mm, 6..8 s35mm, 9..11 ff35mm, 12..14 65mm; ISO 50D / 250D / 500T
 #define GRAIN_STYLES "s8mm 50D|s8mm 250D|s8mm 500T|s16mm 50D|s16mm 250D|s16mm 500T|s35mm 50D|s35mm 250D|s35mm 500T|ff35mm 50D|ff35mm 250D|ff35mm 500T|65mm 50D|65mm 250D|65mm 500T"
+// Grain Style (1.4.0): the ISO profiles; with the Bleach Bypass film stock a second Style menu (Bleach Bypass 10% .. Full) takes
+// its place. The format is the separate Gauge menu.
+#define GRAIN_TYPES "50D|250D|500T"
+// Halation & Grain Only has no film stock: its Style menu offers both (0..2 = 50D / 250D / 500T, 3..12 = Bleach Bypass 10% .. Full)
+#define GRAIN_HG_STYLES "50D|250D|500T|Bleach Bypass 10%|Bleach Bypass 20%|Bleach Bypass 30%|Bleach Bypass 40%|Bleach Bypass 50%|Bleach Bypass 60%|Bleach Bypass 70%|Bleach Bypass 80%|Bleach Bypass 90%|Bleach Bypass Full"
+#define GRAIN_BB_STYLES "Bleach Bypass 10%|Bleach Bypass 20%|Bleach Bypass 30%|Bleach Bypass 40%|Bleach Bypass 50%|Bleach Bypass 60%|Bleach Bypass 70%|Bleach Bypass 80%|Bleach Bypass 90%|Bleach Bypass Full"
 // Shown menu only: the engine reads the hidden dustStyle (saved with the project), and on load this menu is set again from it
 // (FilmEmulator constructor), so Minimum could be put first without changing what older projects show or render.
 #define DUST_LEVELS "Minimum|Very Light|Light|Normal|Heavy|Very Heavy"
@@ -74,11 +80,17 @@ static const ParamDef kDefs[] = {
     {PT_D, "gamutComp", "Gamut Comp", "grpNegative", 0.5, 0, 1, nullptr},
 
     // ---- physical density-domain engine. Curves are explicitly identified as approximations until calibrated.
-    {PT_C, "physicalPrintStock", "Print / Scan", "grpPhysical", 0, 0, 0, "2383-style print (approx.)|Neutral positive scan"},
+    {PT_C, "physicalPrintStock", "Print / Scan", "grpPhysical", 0, 0, 0, "Kodak 2383 print (datasheet)|Neutral positive scan"},
     {PT_D, "physicalExposure", "Exposure Offset (stops)", "grpPhysical", 0.0, -5, 5, nullptr},
     {PT_D, "physicalNegContrast", "Negative Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
     {PT_D, "physicalPrintExposure", "Printer Exposure (stops)", "grpPhysical", 0.0, -3, 3, nullptr},
     {PT_D, "physicalPrintContrast", "Print Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
+    // 1.4.0: development and printing effects (0 = off; with all of them off the picture is the 1.3.2 one)
+    {PT_D, "physicalDir", "DIR Couplers", "grpPhysical", 0.0, 0, 1, nullptr},
+    {PT_D, "physicalDirSize", "DIR Diffusion", "grpPhysical", 2.0, 0, 10, nullptr},
+    {PT_D, "physicalNegBleach", "Negative Bleach Bypass", "grpPhysical", 0.0, 0, 1, nullptr},
+    {PT_D, "physicalPreflash", "Print Preflash (%)", "grpPhysical", 0.0, 0, 10, nullptr},
+    {PT_D, "physicalPrintBleach", "Print Bleach Bypass", "grpPhysical", 0.0, 0, 1, nullptr},
 
     // ---- halation
     {PT_B, "halEnable", "Enabled", "grpHalation", 1, 0, 0, nullptr},
@@ -103,7 +115,10 @@ static const ParamDef kDefs[] = {
     {PT_D, "bloomRadius", "Radius", "grpBloom", 1.0, 0.25, 4, nullptr},
 
     {PT_B, "grainEnable", "Enabled", "grpGrain", 1, 0, 0, nullptr},
-    {PT_C, "grainStyle", "Style", "grpGrain", 7, 0, 0, GRAIN_STYLES},             // writes grainGauge + grainIso (see changedParam)
+    {PT_C, "grainType", "Style", "grpGrain", 1, 0, 0, GRAIN_TYPES},               // writes grainIso (see changedParam); hidden with the Bleach Bypass stock
+    {PT_C, "grainBbStyle", "Style", "grpGrain", 2, 0, 0, GRAIN_BB_STYLES},        // only shown (and used) with the Bleach Bypass stock
+    {PT_C, "grainHgStyle", "Style", "grpGrain", 1, 0, 0, GRAIN_HG_STYLES},        // only shown (and used) in Halation & Grain Only
+    {PT_C, "grainFormat", "Gauge", "grpGrain", 2, 0, 0, GAUGES},                  // writes grainGauge
     {PT_D, "grainStrength", "Strength", "grpGrain", 1.0, 0, 3, nullptr},
     {PT_D, "grainSize", "Size", "grpGrain", 1.0, 0.25, 4, nullptr},
     {PT_D, "grainShadows", "Shadows", "grpGrain", 0.0, -1, 1, nullptr},           // grain amount x (1 + value)
@@ -128,8 +143,9 @@ static const ParamDef kDefs[] = {
     {PT_D, "chanB", "Mix Blue", "grpGrainMore", 1.0, 0, 2, nullptr},
     {PT_D, "granuleBright", "Granule Bright", "grpGrainMore", 0.0, -1, 1, nullptr},
     // ---- older parameters that the ones above replace. They stay (hidden) so saved projects and the Look presets keep working:
-    //      grainGauge / grainIso / dustStyle are what the engine reads, the Style menus above write them.
+    //      grainGauge / grainIso / dustStyle are what the engine reads, the Style / Gauge menus above write them.
     {PT_C, "grainGauge", "Gauge (old)", "grpGrain", 2, 0, 0, GAUGES, true},
+    {PT_C, "grainStyle", "Style (old)", "grpGrain", 7, 0, 0, GRAIN_STYLES, true},  // format x ISO in one menu (until 1.4.0)
     {PT_C, "grainIso", "ISO (old)", "grpGrain", 1, 0, 0, "ISO 50|ISO 250|ISO 500", true},
     {PT_C, "dustStyle", "Dust (old)", "grpDust", 0, 0, 0, "Off|Very light|Light|Normal|Heavy|Very heavy|Minimum", true},
     {PT_D, "grainSoft", "Softness (old)", "grpGrain", 0.5, 0, 1, nullptr, true},

@@ -307,10 +307,10 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group) { bool f = false; for (const film::GroupDef& gd : film::kGroups) f |= !std::strcmp(gd.id, film::kDefs[i].group); ok &= f; }
         ok &= !std::strcmp(groupOf("halSat"), "grpHalColor") && !std::strcmp(parentOf("grpHalColor"), "grpHalation");
         ok &= !std::strcmp(groupOf("dustEnable"), "grpDust") && !std::strcmp(parentOf("grpDust"), "grpGrain");
-        ok &= optCount("grainStyle") == 15 && optCount("dustLevel") == 6 && optCount("dustStyle") == 7 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
+        ok &= optCount("grainStyle") == 15 && optCount("grainType") == 3 && optCount("grainBbStyle") == 10 && optCount("grainHgStyle") == 13 && optCount("grainFormat") == 5 && optCount("dustLevel") == 6 && optCount("dustStyle") == 7 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
         // the older parameters are hidden, the new ones are visible
-        for (const char* n : {"halSharp", "grainGauge", "grainIso", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
-        for (const char* n : {"halSharpness", "grainStyle", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "dustEnable", "dustLevel"}) ok &= def(n) && !def(n)->hidden;
+        for (const char* n : {"halSharp", "grainGauge", "grainIso", "grainStyle", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
+        for (const char* n : {"halSharpness", "grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "dustEnable", "dustLevel"}) ok &= def(n) && !def(n)->hidden;
         // the table defaults give the same engine settings as before the menus were reorganised (the look does not change)
         film::Params D = film::paramsFrom(
             [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
@@ -319,9 +319,32 @@ int main(int argc, char** argv) {
         ok &= std::fabs(D.halSharp - 0.82f) < 1e-6f && std::fabs(D.grainSoft - 0.5f) < 1e-6f && std::fabs(D.grainSat - 0.5f) < 1e-6f;
         ok &= std::fabs(D.gSh - 1.0f) < 1e-6f && std::fabs(D.gMid - 1.0f) < 1e-6f && std::fabs(D.gHi - 0.8f) < 1e-6f;
         ok &= D.grainGauge == 2 && D.grainIso == 1 && D.dustStyle == 0 && D.halGauge == 2;
-        ok &= film::grainStyleFrom(D.grainGauge, D.grainIso) == (int)def("grainStyle")->def;                 // the Style menu default shows the same gauge / ISO
+        ok &= film::grainStyleFrom(D.grainGauge, D.grainIso) == (int)def("grainStyle")->def;                 // the old Style menu default: same gauge / ISO
+        ok &= D.grainIso == (int)def("grainType")->def && D.grainGauge == (int)def("grainFormat")->def;   // Style / Gauge defaults
         // Style menu <-> gauge / ISO / dust style, both ways
         for (int st = 0; st < 15; ++st) ok &= film::grainStyleFrom(film::grainStyleGauge(st), film::grainStyleIso(st)) == st;
+        // the Bleach Bypass stock (and only it) uses the Bleach Bypass Style menu: 10% .. Full -> grainBleach 0.1 .. 1
+        ok &= !std::strcmp(film::kStocks[film::kStockBleachBypass].name, "Bleach Bypass") && D.grainBleach == 0.0f;
+        // Halation & Grain Only: its own menu, 50D / 250D / 500T (no bleach grain) or Bleach Bypass 10% .. Full, whatever the stock
+        ok &= (int)def("grainHgStyle")->def == D.grainIso;
+        for (int h = 0; h < 13; ++h) for (int st : {0, film::kStockBleachBypass}) for (int md : {(int)film::MODE_FULL, (int)film::MODE_HG_ONLY}) {
+            film::Params q = film::paramsFrom(
+                [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+                [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+                [&](const char* n) { if (!std::strcmp(n, "negStock")) return st; if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainHgStyle")) return h;
+                                     const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+            const float want = md == film::MODE_HG_ONLY ? (h >= 3 ? 0.1f * (h - 2) : 0.0f) : (st == film::kStockBleachBypass ? 0.3f : 0.0f);
+            ok &= std::fabs(q.grainBleach - want) < 1e-6f;
+        }
+        for (int bbs = 0; bbs < 10; ++bbs) for (int st : {0, film::kStockBleachBypass, 16}) for (int md : {(int)film::MODE_FULL, (int)film::MODE_HG_ONLY}) {
+            film::Params q = film::paramsFrom(
+                [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+                [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+                [&](const char* n) { if (!std::strcmp(n, "negStock")) return st; if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainBbStyle")) return bbs;
+                                     const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+            const float want = st == film::kStockBleachBypass && md == film::MODE_FULL ? 0.1f * (bbs + 1) : 0.0f;
+            ok &= std::fabs(q.grainBleach - want) < 1e-6f;
+        }
         ok &= film::dustStyleFrom(false, 3) == 0 && film::dustStyleFrom(true, 0) == 6 && film::dustStyleFrom(true, 1) == 1 && film::dustStyleFrom(true, 5) == 5;
         ok &= !film::dustEnabledFrom(0) && film::dustEnabledFrom(2) && film::dustLevelFrom(5, 0) == 5 && film::dustLevelFrom(3, 0) == 3 && film::dustLevelFrom(0, 3) == 3 && film::dustLevelFrom(6, 0) == 0;
         for (int l = 0; l < 6; ++l) ok &= film::dustLevelFrom(film::dustStyleFrom(true, l), -1) == l;   // menu <-> dustStyle round trip
@@ -557,7 +580,7 @@ int main(int argc, char** argv) {
         film::Params lp = p; lp.engineMode = 0; ramp(lp, l);
         // 2383: grey near the Look-based grey and neutral, dense blacks, bright whites (display code values)
         ok &= std::fabs(o[4 * 6 + 1] - l[4 * 6 + 1]) < 0.03f && std::fabs(o[4 * 6] - o[4 * 6 + 1]) < 0.005f && std::fabs(o[4 * 6 + 2] - o[4 * 6 + 1]) < 0.005f;
-        ok &= o[1] < 0.06f && o[4 * 12 + 1] > 0.9f;
+        ok &= o[1] < 0.09f && o[4 * 12 + 1] > 0.9f;     // 1.4.0: Kodak 2383 from its datasheet (black at -6 stops ~0.075)
         for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
         std::printf("  physical 2383: -6 %.3f, grey %.3f %.3f %.3f (Look-based %.3f), +6 %.3f\n", o[1], o[24], o[25], o[26], l[25], o[4 * 12 + 1]);
         // neutral positive scan: a positive image, the reference negative's grey back at 18% (display code 0.18^(1/2.4))
@@ -622,6 +645,127 @@ int main(int argc, char** argv) {
         std::printf("Physical density (1.3.2): 2383 anchors, scan polarity, Negative -> Print, printer lights, dust, grain %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Physical Film Engine (1.4.0): push / pull, DIR couplers, bleach bypass, preflash
+    {
+        bool ok = true;
+        const int W = 13;
+        auto ramp = [&](film::Params p, std::vector<float>& o) {
+            std::vector<float> src((size_t)W * 4); o.assign((size_t)W * 4, 0.0f);
+            for (int x = 0; x < W; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2((float)(x - 6)); src[4 * x + 3] = 1.0f; }
+            film::renderFrame(p, src.data(), o.data(), W, 1);
+        };
+        auto patch = [&](film::Params p, float* o) { const float s[4] = {0.30f, 0.12f, 0.06f, 1.0f}; film::renderFrame(p, s, o, 1, 1); };
+        film::Params b; b.engineMode = 1; b.srcSpace = film::SRC_LINEAR709; b.grainEnable = false; b.halEnable = false; b.dustStyle = 0; b.bloomEnable = false;
+        std::vector<float> o0, o; float c0[4], c[4];
+        ramp(b, o0); patch(b, c0);
+        const float chroma0 = c0[0] - c0[2];
+        auto grey = [](const std::vector<float>& v) { return v[4 * 6 + 1]; };
+        auto slope = [](const std::vector<float>& v) { return v[4 * 7 + 1] - v[4 * 5 + 1]; };
+        // DIR without diffusion: neutral tones unchanged, more saturation
+        film::Params q = b; q.physicalDir = 1.0f; q.physicalDirSize = 0.0f; ramp(q, o); patch(q, c);
+        double md = 0; for (size_t i = 0; i < o.size(); ++i) md = std::max(md, (double)std::fabs(o[i] - o0[i]));
+        ok &= md < 1e-4 && c[0] - c[2] > chroma0 * 1.15f;
+        std::printf("  DIR: grey ramp max change %.1e, chroma %.3f -> %.3f\n", md, chroma0, c[0] - c[2]);
+        // DIR with diffusion: adjacency effect at an edge (dark side darker, bright side brighter next to it)
+        {
+            const int w = 1920, h = 2; std::vector<float> src((size_t)w * h * 4), a(src.size()), e(src.size());
+            for (int i = 0; i < w * h; ++i) { const float v = (i % w) < w / 2 ? 0.06f : 0.6f; src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = v; src[4 * i + 3] = 1.0f; }
+            film::Params d = b; d.physicalDir = 1.0f; d.physicalDirSize = 3.0f; film::renderFrame(d, src.data(), a.data(), w, h);
+            film::Params d0 = d; d0.physicalDirSize = 0.0f; film::renderFrame(d0, src.data(), e.data(), w, h);
+            const int x0 = w / 2;
+            ok &= a[4 * (x0 - 1) + 1] < e[4 * (x0 - 1) + 1] - 0.01f && a[4 * x0 + 1] > e[4 * x0 + 1] + 0.01f;
+            ok &= std::fabs(a[4 * 100 + 1] - e[4 * 100 + 1]) < 1e-4f && std::fabs(a[4 * (w - 100) + 1] - e[4 * (w - 100) + 1]) < 1e-4f;
+            std::printf("  DIR diffusion at an edge: %.3f | %.3f (without %.3f | %.3f)\n", a[4 * (x0 - 1) + 1], a[4 * x0 + 1], e[4 * (x0 - 1) + 1], e[4 * x0 + 1]);
+        }
+        // negative bleach bypass: grey kept (timed), more contrast, less colour
+        q = b; q.physicalNegBleach = 1.0f; ramp(q, o); patch(q, c);
+        ok &= std::fabs(grey(o) - grey(o0)) < 0.005f && slope(o) > slope(o0) * 1.2f && c[0] - c[2] < chroma0 * 0.8f;
+        std::printf("  negative bleach bypass: grey %.3f (%.3f), slope %.3f (%.3f), chroma %.3f (%.3f)\n", grey(o), grey(o0), slope(o), slope(o0), c[0] - c[2], chroma0);
+        // print bleach bypass: grey kept, denser blacks, less colour
+        q = b; q.physicalPrintBleach = 1.0f; ramp(q, o); patch(q, c);
+        ok &= std::fabs(grey(o) - grey(o0)) < 0.005f && o[1] < o0[1] - 0.005f && o[4 * 4 + 1] < o0[4 * 4 + 1] && c[0] - c[2] < chroma0;
+        std::printf("  print bleach bypass: grey %.3f, -6 %.3f (%.3f), chroma %.3f\n", grey(o), o[1], o0[1], c[0] - c[2]);
+        // preflash: grey kept, highlights get density (darker, compressed)
+        q = b; q.physicalPreflash = 5.0f; ramp(q, o);
+        ok &= std::fabs(grey(o) - grey(o0)) < 0.005f && o[4 * 12 + 1] < o0[4 * 12 + 1] - 0.01f;
+        std::printf("  preflash 5%%: grey %.3f, +6 %.3f (%.3f)\n", grey(o), o[4 * 12 + 1], o0[4 * 12 + 1]);
+        // push / pull: more / less density and contrast for the same exposure
+        q = b; q.pushPull = 1.0f; ramp(q, o);
+        film::Params r = b; r.pushPull = -1.0f; std::vector<float> o2; ramp(r, o2);
+        ok &= grey(o) > grey(o0) + 0.05f && grey(o2) < grey(o0) - 0.05f;
+        std::printf("  push +1 grey %.3f, pull -1 grey %.3f\n", grey(o), grey(o2));
+        // all of them: Negative -> Print still equals Full
+        {
+            const int w = 96, h = 54;
+            std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size());
+            for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.11f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.15f); src[4 * i + 2] = 0.05f + 0.002f * (x + y); src[4 * i + 3] = 1.0f; }
+            film::Params a = b; a.physicalDir = 0.7f; a.physicalDirSize = 20.0f; a.physicalNegBleach = 0.5f; a.physicalPreflash = 3.0f; a.physicalPrintBleach = 0.5f; a.pushPull = 0.5f;
+            film::renderFrame(a, src.data(), full.data(), w, h);
+            film::Params n = a; n.mode = film::MODE_NEG_ONLY; film::renderFrame(n, src.data(), neg.data(), w, h);
+            film::Params p2 = a; p2.mode = film::MODE_PRINT_ONLY; film::renderFrame(p2, neg.data(), two.data(), w, h);
+            double m = 0; for (size_t i = 0; i < full.size(); ++i) if (i % 4 != 3) m = std::max(m, (double)std::fabs(full[i] - two[i]));
+            ok &= m < 1e-3;
+            std::printf("  with all 1.4.0 effects: Negative -> Print equals Full, max diff %.2e\n", m);
+        }
+        std::printf("Physical density (1.4.0): DIR couplers, bleach bypass, preflash, push / pull %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Physical Film Engine (1.4.0): manufacturer datasheet profiles (FilmProfiles.h, generated by tools/filmdata)
+    {
+        bool ok = true;
+        int measured = 0, reversal = 0, mono = 0;
+        // the tables: every profile replaces an existing stock; curves monotonic; exposure matrices keep neutrals
+        for (int i = 0; i < film::kNumMeasuredStocks; ++i) {
+            const film::MeasuredStock& m = film::kMeasuredStocks[i];
+            int si = -1; for (int s = 0; s < film::kNumStocks; ++s) if (!std::strcmp(film::kStocks[s].name, m.name)) si = s;
+            ok &= si >= 0 && film::kMeasuredOf[si] == i;
+            for (int c = 0; c < 3; ++c) {
+                ok &= std::fabs(m.expMat[c * 3] + m.expMat[c * 3 + 1] + m.expMat[c * 3 + 2] - 1.0f) < 1e-3f;
+                for (int k = 1; k < film::kMeasNegN; ++k) ok &= m.reversal ? m.curve[c][k] <= m.curve[c][k - 1] + 1e-4f : m.curve[c][k] >= m.curve[c][k - 1] - 1e-4f;
+            }
+            ok &= m.interimage >= 0.0f && m.interimage < 1.5f;
+        }
+        for (int c = 0; c < 3; ++c) for (int k = 1; k < film::kMeasPrintN; ++k) ok &= film::kPrint2383.curve[c][k] >= film::kPrint2383.curve[c][k - 1] - 1e-4f;
+        // per stock: the timed grey is neutral at the display grey; the ramp rises; the scan returns the grey to 18 %;
+        // Negative -> Print equals Full
+        const int W = 13;
+        auto ramp = [&](film::Params p, std::vector<float>& o) {
+            std::vector<float> src((size_t)W * 4); o.assign((size_t)W * 4, 0.0f);
+            for (int x = 0; x < W; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2((float)(x - 6)); src[4 * x + 3] = 1.0f; }
+            film::renderFrame(p, src.data(), o.data(), W, 1);
+        };
+        double worstGrey = 0, worstScan = 0, worstTwo = 0;
+        for (int s = 0; s < film::kNumStocks; ++s) {
+            const film::MeasuredStock* m = film::physicalMeasured(film::kStocks[s].name);
+            if (!m) continue;
+            ++measured; reversal += m->reversal; mono += film::kStocks[s].mono;
+            film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = s; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0; p.bloomEnable = false;
+            std::vector<float> o; ramp(p, o);
+            for (int k = 0; k < 3; ++k) worstGrey = std::max(worstGrey, (double)std::fabs(o[4 * 6 + k] - film::kPhysGreyCode));
+            for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+            ok &= o[1] < 0.15f && o[4 * 12 + 1] > 0.85f;
+            film::Params sp = p; sp.physicalPrintStock = 1; ramp(sp, o);
+            for (int k = 0; k < 3; ++k) worstScan = std::max(worstScan, (double)std::fabs(o[4 * 6 + k] - std::pow(0.18f, 1.0f / 2.4f)));
+            for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+            const int w = 48, h = 27;
+            std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size());
+            for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.22f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.3f); src[4 * i + 2] = 0.05f + 0.004f * (x + y); src[4 * i + 3] = 1.0f; }
+            for (int ps = 0; ps < 2; ++ps) {
+                film::Params a = p; a.physicalPrintStock = ps; a.pLight[0] = 3; a.physicalPrintContrast = 1.1f; a.physicalPreflash = 2.0f; a.physicalPrintBleach = 0.3f;
+                film::renderFrame(a, src.data(), full.data(), w, h);
+                film::Params n = a; n.mode = film::MODE_NEG_ONLY; film::renderFrame(n, src.data(), neg.data(), w, h);
+                film::Params q = a; q.mode = film::MODE_PRINT_ONLY; film::renderFrame(q, neg.data(), two.data(), w, h);
+                for (size_t i = 0; i < full.size(); ++i) if (i % 4 != 3) worstTwo = std::max(worstTwo, (double)std::fabs(full[i] - two[i]));
+            }
+        }
+        ok &= worstGrey < 2e-3 && worstScan < 2e-3 && worstTwo < 2e-3 && measured >= 3 && reversal >= 1 && mono >= 1;
+        // stocks without a datasheet keep the preset translation
+        { film::Params p; p.engineMode = 1; const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[0]); ok &= n.meas == nullptr; }
+        std::printf("  datasheet profiles: %d stocks (%d reversal, %d black-and-white); timed grey off by %.1e, scan grey %.1e, Negative -> Print %.1e\n",
+                    measured, reversal, mono, worstGrey, worstScan, worstTwo);
+        std::printf("Physical density (1.4.0): datasheet stocks, Kodak 2383 print, tables %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // Look menu -> Custom: which user edits leave the chosen Look (CoGemPro.cpp changedParam)
     {
         bool ok = true;
@@ -631,11 +775,11 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, q->name)) d = &film::kDefs[i];
                 ok &= d && (d->hidden ? !film::editMakesLookCustom(q->name) : film::editMakesLookCustom(q->name));
             }
-        static const char* const custom[] = {"grainStyle", "dustEnable", "dustLevel", "halStrength", "grainSize", "pLightR", "printerInvert",
+        static const char* const custom[] = {"grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "dustEnable", "dustLevel", "halStrength", "grainSize", "pLightR", "printerInvert",
                                              "negStock", "physicalExposure", "physicalPrintStock", "gamutComp", "pTone", "chanG"};
         static const char* const keep[] = {"mode", "engineMode", "srcSpace", "useGpu", "display", "hdrUnroll", "lookPreset", "lookPrev",
                                            "lookNext", "lutSize", "lutPath", "lutGenerate", "lutStatus", "grainAutoTime", "grainTimeOffset",
-                                           "camcStyle", "camcNoise", "grainGauge", "dustStyle", "noSuchParam"};
+                                           "camcStyle", "camcNoise", "grainGauge", "grainStyle", "dustStyle", "noSuchParam"};
         for (const char* n : custom) ok &= film::editMakesLookCustom(n);
         for (const char* n : keep) ok &= !film::editMakesLookCustom(n);
         std::printf("Look -> Custom on user edits: look parameters and their menus yes, setup / Camcorder / LUT / hidden no %s\n", ok ? "OK" : "FAIL");
@@ -648,11 +792,11 @@ int main(int argc, char** argv) {
         std::printf("parameter groups closed when the plug-in is added %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.3.2): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.4.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.3.2";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.4.0";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -1071,6 +1215,42 @@ int main(int argc, char** argv) {
         if (!ok) ++fails;
     }
 
+    // Bleach Bypass grain styles (1.4.0): the ISO profile is not used, the grain gets stronger, more neutral and crisper with the
+    // share of silver kept, and more of it sits in the dense (bright) parts; the mean stays put
+    {
+        auto stats = [&](float bleach, int iso, float level, double& sd, double& chroma, double& corr1, double& mean) {
+            const int GW = 768, GH = 96; std::vector<float> flat((size_t)GW * GH * 4, level), o((size_t)GW * GH * 4);
+            for (size_t i = 0; i < (size_t)GW * GH; ++i) flat[4 * i + 3] = 1.0f;
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 93; p.time = 3;
+            p.grainStrength = 2.0f; p.grainBleach = bleach; p.grainIso = iso; p.grainSize = 2.0f;
+            film::renderFrame(p, flat.data(), o.data(), GW, GH);
+            const size_t n = (size_t)GW * GH; double m = 0, v = 0, c = 0, ch = 0, ml = 0; size_t cn = 0;
+            for (size_t i = 0; i < n; ++i) { m += o[4 * i + 1]; ml += std::pow(std::max(o[4 * i + 1], 0.0f), 2.4); }   // mean light (gamma 2.4 out)
+            m /= n; ml /= n;
+            for (int y = 0; y < GH; ++y) for (int x = 0; x < GW; ++x) {
+                const size_t i = (size_t)y * GW + x; const double a = o[4 * i + 1] - m; v += a * a;
+                const double dr = o[4 * i] - o[4 * i + 1], db = o[4 * i + 2] - o[4 * i + 1]; ch += dr * dr + db * db;
+                if (x + 1 < GW) { c += a * (o[4 * (i + 1) + 1] - m); ++cn; } }
+            sd = std::sqrt(v / n); chroma = std::sqrt(ch / n); corr1 = (c / cn) / (v / n); mean = ml; };
+        double s0, c0, k0, m0, s3, c3, k3, m3, sf, cf, kf, mf, si, ci, ki, mi, sd, cd, kd, md, sb, cb, kb, mb;
+        stats(0.0f, 1, 0.4f, s0, c0, k0, m0);
+        stats(0.3f, 1, 0.4f, s3, c3, k3, m3);
+        stats(1.0f, 1, 0.4f, sf, cf, kf, mf);
+        stats(1.0f, 0, 0.4f, si, ci, ki, mi);          // ISO 50 chosen before: no effect on the bleach grain
+        stats(0.0f, 1, 0.08f, sd, cd, kd, md);         // dark / bright: silver adds more where the film is dense
+        stats(1.0f, 1, 0.08f, sb, cb, kb, mb);
+        double s0b, c0b, k0b, m0b, sfb, cfb, kfb, mfb;
+        stats(0.0f, 1, 0.8f, s0b, c0b, k0b, m0b);
+        stats(1.0f, 1, 0.8f, sfb, cfb, kfb, mfb);
+        bool ok = s0 < s3 && s3 < sf && c3 < c0 && cf < c3 && cf < 0.35 * c0 && kf < k0;
+        const bool okIso = std::fabs(si - sf) < 1e-9 && std::fabs(ci - cf) < 1e-9, okDen = (sfb / s0b) > (sb / sd);
+        const bool okMean = std::fabs(mf - m0) < 0.01 * m0 && std::fabs(mfb - m0b) < 0.01 * m0b;
+        if (!(ok && okIso && okDen && okMean)) std::printf("  bleach grain: base %d iso %d density %d mean %.5f %.5f / %.5f %.5f\n", ok, okIso, okDen, m0, mf, m0b, mfb);
+        ok &= okIso && okDen && okMean;
+        std::printf("Bleach Bypass grain: grain sd %.4f -> %.4f (30%%) -> %.4f (Full), colour %.4f -> %.4f -> %.4f, neighbour corr %.2f -> %.2f, "
+                    "silver gain dark x%.2f / bright x%.2f, ISO ignored, mean kept %s\n", s0, s3, sf, c0, c3, cf, k0, kf, sb / sd, sfb / s0b, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

@@ -1,0 +1,293 @@
+"""CoGem Pro - extracts characteristic, spectral-sensitivity and spectral-dye-density curves from manufacturer datasheets.
+
+Usage: python3 -I extract.py <datasheet folder> [source id ...]
+Writes data/<id>.json (the digitized curves, in data units) for each source in sources.py. The PDFs are not redistributed;
+sources.py records each one's URL so the data can be regenerated and checked.
+
+Characteristic curves: x in stops relative to the normal exposure of an 18 % grey (from the chart's camera-stop axis, the
+datasheet's Log H Ref, or the ISO speed point - see sources.py), y in density.
+Spectral sensitivity: log10 sensitivity vs wavelength (nm). Spectral dye density: diffuse density vs wavelength.
+"""
+import json
+import os
+import sys
+
+import numpy as np
+import pymupdf
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vecdig  # noqa: E402
+import rastrace  # noqa: E402
+from sources import SOURCES  # noqa: E402
+
+LOG2_10 = 3.321928094887362
+
+
+def _cal(page, ch, axis):
+    """Linear page -> value map for one axis: two reference points ('xcal' / 'ycal'), the frame's edges ('xr' / 'yr':
+    values at left, right / top, bottom), or a fit to the numeric tick labels ('xband' / 'yband', by default the strip below
+    / left of the frame)."""
+    f = ch.get("frame") or ch.get("plot")
+    if axis + "cal" in ch:
+        (p0, v0), (p1, v1) = ch[axis + "cal"]
+    elif axis + "r" in ch and f:
+        a, b = ch[axis + "r"]
+        (p0, v0), (p1, v1) = ((f[0], a), (f[2], b)) if axis == "x" else ((f[1], a), (f[3], b))
+    else:
+        band = ch.get(axis + "band") or ((f[0] - 12, f[3] - 2, f[2] + 12, f[3] + 16) if axis == "x" else (f[0] - 30, f[1] - 8, f[0] + 1, f[3] + 8))
+        k, b, r, _ = vecdig.fit_axis(page, band, axis)
+        return k, b, r
+    k = (v1 - v0) / (p1 - p0)
+    return k, v0 - k * p0, 0.0
+
+
+def chart_runs(page, ch):
+    """Vector paths of one chart in data units: {drawing index: [run (N x 2)]}."""
+    kx, bx, rx = _cal(page, ch, "x")
+    ky, by, ry = _cal(page, ch, "y")
+    f = ch.get("frame") or ch.get("plot")
+    clip = pymupdf.Rect(f[0] - 2, f[1] - 2, f[2] + 2, f[3] + 2)
+    out = {}
+    for i, d in vecdig.drawings(page, clip, ch.get("min_items", 8)):
+        if "map" in ch and i not in ch["map"]:
+            continue
+        if "draws" in ch and i not in ch["draws"]:
+            continue
+        if "map" not in ch and "draws" not in ch:
+            if not clip.contains(d["rect"]) or d.get("color") is None or d["rect"].width > (f[2] - f[0]) + 1.5 and d["rect"].height > (f[3] - f[1]) - 1:
+                continue
+            if d.get("dashes") and "[]" not in str(d.get("dashes")) and not ch.get("dashed_ok"):
+                continue
+        if d.get("fill") is not None and (d.get("color") is None or not ch.get("join")) and "map" not in ch and "draws" not in ch:
+            continue
+        runs = [vecdig.to_data(r, kx, bx, ky, by) for r in vecdig.polyline(d) if len(r) >= 2]
+        if runs:
+            out[i] = runs
+    return out, (rx * abs(1 / kx) if kx else 0, ry)
+
+
+def join_pieces(runs_by_draw, tol=0.02, min_span=0.0):
+    """Curves drawn as many short pieces (one drawing each): chain pieces whose ends meet (tol in data units, relative to
+    the x span of all pieces) into whole curves. Returns {chain index: [run]} like chart_runs."""
+    pieces = [r for rr in runs_by_draw.values() for r in rr if len(r) >= 2]
+    if not pieces:
+        return {}
+    allx = np.concatenate([p[:, 0] for p in pieces]); ally = np.concatenate([p[:, 1] for p in pieces])
+    sx, sy = max(np.ptp(allx), 1e-9), max(np.ptp(ally), 1e-9)
+    norm = lambda a, b: np.hypot((a[0] - b[0]) / sx, (a[1] - b[1]) / sy)
+    pieces = [p if p[0, 0] <= p[-1, 0] else p[::-1] for p in pieces]
+    used = [False] * len(pieces)
+    chains = []
+    for i in range(len(pieces)):
+        if used[i]:
+            continue
+        used[i] = True
+        chain = pieces[i]
+        grown = True
+        while grown:
+            grown = False
+            for j in range(len(pieces)):
+                if used[j]:
+                    continue
+                p = pieces[j]
+                if norm(chain[-1], p[0]) < tol:
+                    chain = np.vstack([chain, p[1:]]); used[j] = True; grown = True
+                elif norm(p[-1], chain[0]) < tol:
+                    chain = np.vstack([p[:-1], chain]); used[j] = True; grown = True
+        if np.ptp(chain[:, 0]) >= min_span:
+            chains.append(chain)
+    return {i: [c] for i, c in enumerate(chains)}
+
+
+def assign(runs_by_draw, ch, kind):
+    """Map drawings to channels: explicit ch['map'] {draw index: key}, or automatic: characteristic curves of a negative by
+    density (B highest, then G, R), of a reversal / print by exposure position; sensitivities by mean wavelength (B, G, R);
+    dyes by peak wavelength (Y, M, C)."""
+    if "map" in ch:
+        return {k: np.vstack([r for i2, rr in runs_by_draw.items() if i2 == i for r in rr]) for i, k in ch["map"].items() if i in runs_by_draw}
+    items = [(i, np.vstack(rr)) for i, rr in runs_by_draw.items()]
+    if ch.get("split_runs"):                                   # several curves drawn as subpaths of one drawing
+        items = [((i, j), r) for i, rr in runs_by_draw.items() for j, r in enumerate(rr) if np.ptp(r[:, 0]) >= ch.get("min_span", 0.0)]
+        uniq = []                                              # a subpath drawn twice (out and back): keep one
+        for it in items:
+            c = vecdig.clean_curve(it[1])
+            if not any(np.abs(np.interp(c[:, 0], *vecdig.clean_curve(u[1]).T) - c[:, 1]).mean() < 1e-3 * max(np.ptp(c[:, 1]), 1e-6)
+                       and abs(c[0, 0] - u[1][:, 0].min()) < 1e-3 * np.ptp(c[:, 0]) + 1e-6 for u in uniq):
+                uniq.append(it)
+        items = uniq
+    if kind == "char":
+        if ch.get("mono"):
+            if len(items) != 1:
+                raise ValueError("mono chart: %d curves, pick one with 'map'" % len(items))
+            return {"N": items[0][1]}
+        if len(items) != 3:
+            raise ValueError("expected 3 curves, found %d (%s)" % (len(items), [i for i, _ in items]))
+        lo = max(it[1][:, 0].min() for it in items); hi = min(it[1][:, 0].max() for it in items)
+        grid = np.linspace(lo, hi, 50)
+
+        def key(it):                                           # mean density on a common exposure grid
+            c = vecdig.clean_curve(it[1])
+            return float(np.interp(grid, c[:, 0], c[:, 1]).mean())
+        items.sort(key=key, reverse=True)
+        return dict(zip("BGR", [xy for _, xy in items]))
+    if kind == "sens":
+        if ch.get("mono"):
+            return {"N": items[0][1]} if len(items) == 1 else {"N": np.vstack([xy for _, xy in items])}
+        items.sort(key=lambda it: np.mean(it[1][:, 0]))
+        if len(items) != 3:
+            raise ValueError("expected 3 sensitivity curves, found %d (%s)" % (len(items), [i for i, _ in items]))
+        return dict(zip("BGR", [xy for _, xy in items]))
+    if kind == "dyes" and len(items) == 3 and ch.get("single_dyes"):  # three single dyes: named by peak in gen.py
+        return {"D%d" % j: xy for j, (_, xy) in enumerate(items)}
+    if kind == "dyes" and ch.get("split_runs") and len(items) == 2:   # mid-scale neutral above D-min
+        lo = max(it[1][:, 0].min() for it in items); hi = min(it[1][:, 0].max() for it in items)
+        grid = np.linspace(lo, hi, 50)
+        items.sort(key=lambda it: float(np.interp(grid, *vecdig.clean_curve(it[1]).T).mean()), reverse=True)
+        return {"N": items[0][1], "Dmin": items[1][1]}
+    raise ValueError("chart needs an explicit drawing map")
+
+
+def char_curve(xy, ch, monotone):
+    c = vecdig.clean_curve(xy, monotone)
+    if ch.get("xunit") == "logH":
+        ref = ch["logHref"] if "logHref" in ch else np.log10(14.5 / ch["iso"])   # Kodak's Log H Ref convention: 14.5 / ISO
+        c[:, 0] = (c[:, 0] - ref) * LOG2_10                    # stops from the grey
+    return c
+
+
+def sens_curve(runs):
+    """Upper envelope on a 1 nm grid of a layer's runs (a layer's curve may be drawn in pieces or with a second branch)."""
+    if isinstance(runs, np.ndarray):
+        runs = [runs]
+    lo = int(np.ceil(min(r[:, 0].min() for r in runs))); hi = int(np.floor(max(r[:, 0].max() for r in runs)))
+    wl = np.arange(lo, hi + 1)
+    v = np.full(len(wl), -np.inf)
+    for r in runs:
+        for (x0, y0), (x1, y1) in zip(r[:-1], r[1:]):
+            if abs(x1 - x0) > 25:                              # a jump between pieces, not a drawn segment
+                continue
+            a, b = int(np.ceil(min(x0, x1))), int(np.floor(max(x0, x1)))
+            for w in range(a, b + 1):
+                t = 0.0 if x1 == x0 else (w - x0) / (x1 - x0)
+                v[w - lo] = max(v[w - lo], y0 + t * (y1 - y0))
+    ok = np.isfinite(v)
+    return np.column_stack([wl[ok], v[ok]])
+
+
+def extract_vector(src, folder):
+    out = {"id": src["id"], "name": src["name"], "url": src.get("url"), "notes": src.get("notes", "")}
+    for part in ("char", "sens", "dyes"):
+        ch = src.get(part)
+        if not ch or ch.get("raster"):
+            continue
+        doc = pymupdf.open(os.path.join(folder, ch.get("file", src.get("file"))))
+        runs, cal = chart_runs(doc[ch["page"]], ch)
+        if ch.get("join"):
+            runs = join_pieces(runs, min_span=ch.get("min_span", 0.0))
+            if "chains" in ch:                                 # pick / name chains after joining
+                runs = {i: runs[i] for i in ch["chains"]}
+        if "chain_map" in ch:                                  # joined chains -> channels (a layer may have several)
+            curves = {}
+            for i, k in ch["chain_map"].items():
+                curves.setdefault(k, []).extend(runs[i])
+        else:
+            curves = assign(runs, ch, part)
+            if part == "sens":
+                curves = {k: [xy] for k, xy in curves.items()}
+                if "map" in ch:                                # keep a drawing's runs apart (no zig-zag between pieces)
+                    curves = {}
+                    for i, k in ch["map"].items():
+                        if i in runs:
+                            curves.setdefault(k, []).extend(runs[i])
+        res = {}
+        for k, xy in curves.items():
+            if part != "sens" and isinstance(xy, list):
+                xy = np.vstack(xy)
+            if part == "char":
+                c = char_curve(xy, ch, ch.get("monotone", "up"))
+                c[:, 0] += ch.get("xshift_ch", {}).get(k, 0.0)
+                res[k] = c.tolist()
+            elif part == "sens":
+                res[k] = sens_curve(xy).tolist()
+            else:
+                res[k] = vecdig.clean_curve(xy).tolist()
+        out[part] = res
+        out[part + "_meta"] = {kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "iso", "note", "density", "illuminant")}
+        out[part + "_meta"]["calibration_residual"] = [float(cal[0]), float(cal[1])]
+    return out
+
+
+def extract_raster(src, folder, part, out):
+    """Raster chart: snap-to-line digitizing along a path read off the chart (see rastrace.guided)."""
+    from PIL import Image
+    ch = src[part]
+    doc = pymupdf.open(os.path.join(folder, ch.get("file", src.get("file"))))
+    pix = pymupdf.Pixmap(doc, ch["xref"])
+    if pix.n > 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    img = np.asarray(Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("L")).astype(float)
+    (px0, wx0), (px1, wx1) = ch["xcal"]
+    (py0, vy0), (py1, vy1) = ch["ycal"]
+    X = lambda w: px0 + (np.asarray(w, float) - wx0) * (px1 - px0) / (wx1 - wx0)
+    Y = lambda v: py0 + (np.asarray(v, float) - vy0) * (py1 - py0) / (vy1 - vy0)
+    Wf = lambda x: wx0 + (x - px0) * (wx1 - wx0) / (px1 - px0)
+    Vf = lambda y: vy0 + (y - py0) * (vy1 - vy0) / (py1 - py0)
+    res = {}
+    if ch.get("mode") == "parallel":                           # negative characteristic curves: never cross
+        fx0, fy0, fx1, fy1 = ch["frame_px"]
+        cs = rastrace.track_parallel(img, ch.get("seed_x", int(fx0) + 100), 3, int(fx0) + 3, int(fx1) - 3, thr=ch.get("thr", 150),
+                                     ymin=int(fy0) + 3, ymax=int(fy1) - 3)
+        for k, c in zip("BGR", cs):                            # top (smallest row) = highest density = B
+            c = np.array(c, float)
+            d = np.column_stack([Wf(c[:, 0]), Vf(c[:, 1])])
+            res[k] = char_curve(d, ch, "up").tolist()
+        out[part] = res
+        out[part + "_meta"] = {"raster": True, "note": ch.get("note", ""),
+                               **{kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "density", "illuminant")}}
+        return
+    for k, an in ch["guides"].items():
+        an = np.array(an, float)
+        gx, gy = X(an[:, 0]), Y(an[:, 1])
+        guide = lambda x, gx=gx, gy=gy: float(np.interp(x, gx, gy))
+        pts = rastrace.guided(img, guide, int(np.ceil(gx.min())), int(np.floor(gx.max())), tol=ch.get("tol", 5),
+                              ymin=ch.get("ymin", 0), ymax=ch.get("ymax"), mask_rows=ch.get("mask_rows", ()))
+        pts = [(x, y) for x, y in pts if all(abs(x - g) > 1 for g in ch.get("mask_cols", ()))]
+        d = np.array([(Wf(x), Vf(y)) for x, y in pts])
+        # a point far off the guide is another line at a crossing: drop it
+        g = np.interp(d[:, 0], an[:, 0], an[:, 1])
+        d = d[np.abs(d[:, 1] - g) <= ch.get("reject", 0.06)]
+        # where nothing was traced (grid lines, crossings) the guide fills in; such points are listed
+        grid = np.arange(np.ceil(an[0, 0]), np.floor(an[-1, 0]) + 1)
+        filled = []
+        traced = np.interp(grid, d[:, 0], d[:, 1])
+        for i, w in enumerate(grid):
+            if np.min(np.abs(d[:, 0] - w)) > 2.5:
+                traced[i] = np.interp(w, an[:, 0], an[:, 1]); filled.append(float(w))
+        for w, v in ch.get("manual", {}).get(k, []):           # read by eye where a grid line covers the curve
+            traced[int(round(w - grid[0]))] = v; filled.append(float(w))
+        res[k] = np.column_stack([grid, traced]).tolist()
+        out.setdefault(part + "_filled", {})[k] = filled
+    out[part] = res
+    out[part + "_meta"] = {"raster": True, "note": ch.get("note", "")}
+
+
+def main():
+    folder = sys.argv[1]
+    want = set(sys.argv[2:])
+    here = os.path.dirname(os.path.abspath(__file__))
+    for src in SOURCES:
+        if want and src["id"] not in want:
+            continue
+        out = extract_vector(src, folder)
+        for part in ("char", "sens", "dyes"):
+            if src.get(part, {}).get("raster"):
+                extract_raster(src, folder, part, out)
+        for part in ("char", "sens", "dyes"):
+            if part in out:
+                print("%-16s %-5s %s" % (src["id"], part, {k: (round(v[0][0], 2), round(v[-1][0], 2), len(v)) for k, v in out[part].items()}))
+        with open(os.path.join(here, "data", src["id"] + ".json"), "w") as f:
+            json.dump(out, f, indent=0)
+
+
+if __name__ == "__main__":
+    main()

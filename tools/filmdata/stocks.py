@@ -1,0 +1,38 @@
+"""CoGem Pro - which engine stock (kStocks name) takes which digitized datasheet (data/<id>.json), and how.
+
+illuminant: the light the stock is balanced for (its spectral sensitivities are weighted by it): BB3200 = 3200 K tungsten,
+D55 = daylight. speed: exposure offset in stops (a stock rated at another speed than its base). dyes_from: single-dye spectra
+borrowed from another datasheet when the stock's own sheet charts only the neutral (only the dyes' shapes are used, for the
+print correction; Kodak's colour negatives share the coupler dye set charted on the Vision3 sheets).
+Stocks not listed keep their preset values (no datasheet, or none reachable / readable - see docs/PHYSICAL_FILM_ENGINE_1.4.0.md).
+"""
+KODAK_DYES = "kodak_5219"
+
+STOCKS = [
+    # Kodak motion picture (ECN-2)
+    dict(name="Kodak Vision3 50D", data="kodak_5203", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Vision3 250D", data="kodak_5207", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Vision3 200T", data="kodak_5213", illuminant="BB3200"),
+    dict(name="Kodak Vision3 500T", data="kodak_5219", illuminant="BB3200"),
+    # Cinestill: Vision3 stocks with the rem-jet removed (C-41), at their box speed: 50D = 5203 at EI 50, 400D = 5207 at
+    # EI 400 (0.68 stop under its EI 250), 800T = 5219 at EI 800 (0.68 stop under its EI 500)
+    dict(name="Cinestill 50D", data="kodak_5203", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Cinestill 400D", data="kodak_5207", illuminant="D55", dyes_from=KODAK_DYES, speed=-0.678),
+    dict(name="Cinestill 800T", data="kodak_5219", illuminant="BB3200", speed=-0.678),
+    # Kodak still colour negative (C-41)
+    dict(name="Kodak Portra 160", data="kodak_portra160", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Portra 400", data="kodak_portra400", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Portra 800", data="kodak_portra800", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Ektar 100", data="kodak_ektar100", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Gold 200", data="kodak_gold200", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Ultramax 400", data="kodak_ultramax400", illuminant="D55", dyes_from=KODAK_DYES),
+    # Kodak black-and-white
+    dict(name="Kodak Tri-X 400", data="kodak_trix400", illuminant="D55", mono=True),
+    dict(name="Kodak T-Max 100", data="kodak_tmax100", illuminant="D55", mono=True),
+    dict(name="Kodak T-Max 400", data="kodak_tmax400", illuminant="D55", mono=True),
+    # Fujifilm
+    dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),
+]
+
+PRINTS = {"kodak_2383": dict(data="kodak_2383")}

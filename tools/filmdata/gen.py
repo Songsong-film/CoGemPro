@@ -1,0 +1,355 @@
+"""CoGem Pro - turns the digitized datasheet curves (data/*.json) into the engine's tables: src/FilmProfiles.h.
+
+Usage: python3 -I gen.py            (writes ../../src/FilmProfiles.h and prints a report)
+
+Per measured negative / reversal stock:
+  curve[3][N]  density per channel (R, G, B) at log2 exposure relative to the 18 % grey, from the characteristic curves.
+               Beyond the measured range: flat toe; the shoulder continues with its end slope fading over one stop.
+  expMat[9]    working Rec.709 scene-linear -> per-layer exposure (rows sum to 1, so neutrals stay neutral). Fitted from the
+               spectral sensitivities: ColorChecker 24 reflectances under the stock's balance illuminant, scene colour as a
+               camera white-balanced to that light would record it (Bradford to D65), layer exposure = integral of
+               illuminant x reflectance x sensitivity; least squares in log exposure.
+  printMat[9]  negative density (Status M, as charted) -> printing density of the print film (rows: print layers B, G, R
+               read by the print's blue / green / red sensitive layers). Diagonal 1 (Status M is taken as the printing-density
+               scale on the neutral); off-diagonal: the unwanted absorptions of the negative dyes that the coloured-coupler mask
+               does not cancel (yellow dye in the green / red printing bands, magenta dye in the red band), each as the
+               printing-band average of the dye's spectral density relative to its own band's. Printing band = printer lamp
+               (3200 K) x print layer sensitivity.
+  viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (peak-normalized).
+Print film (2383):
+  curve[3][NP] END per channel at log2 printer exposure (lux-seconds, absolute; the engine times it per stock).
+  viewMat[9], viewRgb[9]   END above D-min -> Rec.709 linear: rgb = viewRgb . 10^-(viewMat . END), fitted (CIELAB least
+               squares) to the exact projection of the dye spectra (normalized to a visual neutral of 1.0) under D65 (the
+               projector's white is shown as the display's white) through the CIE 1931 observer. See view_fit().
+"""
+import json
+import os
+import re
+import sys
+
+import numpy as np
+import colour
+from scipy.optimize import least_squares
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+LOG2_10 = 3.321928094887362
+
+NEG_X0, NEG_DX, NEG_N = -10.0, 0.25, 89          # stops relative to grey: -10 .. +12
+PR_X0, PR_DX, PR_N = -4.0, 0.25, 73               # log2 lux-seconds: -4 .. +14
+
+WL = np.arange(360.0, 781.0, 1.0)
+SHAPE = colour.SpectralShape(360, 780, 1)
+CMF = colour.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"].copy().align(SHAPE).values
+D65 = colour.SDS_ILLUMINANTS["D65"].copy().align(SHAPE).values
+XYZ_TO_709 = colour.models.RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB
+
+
+def illuminant(name):
+    if name.startswith("BB"):
+        return colour.sd_blackbody(float(name[2:]), SHAPE).values
+    return colour.SDS_ILLUMINANTS[name].copy().align(SHAPE).values
+
+
+def load(sid):
+    with open(os.path.join(HERE, "data", sid + ".json")) as f:
+        return json.load(f)
+
+
+def on_grid(curve, fill_lo=0.0, fill_hi=0.0):
+    c = np.asarray(curve, float)
+    return np.interp(WL, c[:, 0], c[:, 1], left=fill_lo, right=fill_hi)
+
+
+def smooth(v, k=5):
+    """Median then a short box filter (raster-digitized curves carry a pixel of jitter at line crossings)."""
+    if k <= 1:
+        return v
+    pad = np.pad(v, k // 2, mode="edge")
+    med = np.array([np.median(pad[i:i + k]) for i in range(len(v))])
+    pad = np.pad(med, 1, mode="edge")
+    return (pad[:-2] + pad[1:-1] + pad[2:]) / 3.0
+
+
+# --------------------------------------------------------------------------------------------------- curve tables
+def table(curve, x0, dx, n, fade=1.0, direction=+1):
+    """Samples a characteristic curve (x, D) on the engine grid; flat beyond the toe end, the shoulder end's slope fading
+    (exponentially, over 'fade' stops) beyond it. direction -1: reversal (density falls with exposure)."""
+    c = np.asarray(curve, float)
+    c = c[np.argsort(c[:, 0])]
+    xs = x0 + dx * np.arange(n)
+    y = np.interp(xs, c[:, 0], c[:, 1])
+    lo_x, hi_x = c[0, 0], c[-1, 0]
+    span = min(1.0, 0.25 * (hi_x - lo_x))
+    sel = c[:, 0] >= hi_x - span
+    s_hi = np.polyfit(c[sel, 0], c[sel, 1], 1)[0] if sel.sum() >= 2 else 0.0
+    if direction > 0:
+        s_hi = max(s_hi, 0.0)
+    else:
+        s_hi = min(s_hi, 0.0)
+    hi = xs > hi_x
+    y[hi] = c[-1, 1] + s_hi * fade * (1.0 - np.exp(-(xs[hi] - hi_x) / fade))
+    y[xs < lo_x] = c[0, 1]
+    return y
+
+
+# --------------------------------------------------------------------------------------------------- spectral fits
+def layer_sens(src):
+    """Linear spectral sensitivity per layer (R, G, B) on WL; zero outside the charted range."""
+    out = {}
+    for k in "RGB":
+        c = np.asarray(src["sens"][k], float)
+        v = np.interp(WL, c[:, 0], c[:, 1], left=-np.inf, right=-np.inf)
+        out[k] = np.where(np.isfinite(v), 10.0 ** v, 0.0)
+    return out
+
+
+def scene_rgb(refl, illum):
+    """Rec.709 linear of reflectances under illum, as a camera white-balanced to illum records it (Bradford to D65)."""
+    XYZ = (refl * illum) @ CMF
+    W = illum @ CMF
+    XYZ = XYZ / W[1]
+    Wn = W / W[1]
+    wD65 = (D65 @ CMF) / (D65 @ CMF)[1]
+    M = colour.adaptation.matrix_chromatic_adaptation_VonKries(Wn, wD65, transform="Bradford")
+    return (XYZ @ M.T) @ XYZ_TO_709.T
+
+
+def checker():
+    sds = colour.characterisation.SDS_COLOURCHECKERS["BabelColor Average"]
+    return np.array([sd.copy().align(SHAPE, extrapolator_kwargs={"method": "Constant"}).values for sd in sds.values()])
+
+
+def fit_expmat(sens, illum):
+    """3x3, rows sum to 1, from scene Rec.709 to relative layer exposure; least squares on log exposure (ColorChecker 24)."""
+    R = checker()
+    rgb = scene_rgb(R, illum)
+    S = np.column_stack([sens[k] for k in "RGB"])
+    e = (R * illum) @ S
+    e = e / (illum @ S)                         # a perfect white exposes every layer to 1
+    w = np.ones(len(R)); w[18:] = 3.0           # the grey row: neutrals matter most
+    def resid(p):
+        M = np.zeros((3, 3))
+        for r in range(3):
+            M[r, :2] = p[2 * r:2 * r + 2]; M[r, 2] = 1.0 - p[2 * r] - p[2 * r + 1]
+        pe = np.maximum(rgb @ M.T, 1e-4)
+        return ((np.log2(pe) - np.log2(np.maximum(e, 1e-4))) * w[:, None]).ravel()
+    p0 = np.array([1, 0, 0, 1, 0, 0], float)
+    r = least_squares(resid, p0)
+    M = np.zeros((3, 3))
+    for i in range(3):
+        M[i, :2] = r.x[2 * i:2 * i + 2]; M[i, 2] = 1.0 - r.x[2 * i] - r.x[2 * i + 1]
+    err = np.abs(resid(r.x).reshape(-1, 3) / w[:, None])
+    return M, float(err.mean()), float(err.max())
+
+
+def neg_dyes(src):
+    """Peak-normalized single-dye spectra Y, M, C of a negative stock (keyed by peak wavelength when charted unnamed)."""
+    d = src.get("dyes", {})
+    named = {k: d[k] for k in ("Y", "M", "C") if k in d}
+    for k, v in d.items():
+        if k.startswith("D") and k[1:].isdigit():
+            v = np.asarray(v, float); pk = v[np.argmax(v[:, 1]), 0]
+            named["Y" if pk < 500 else ("M" if pk < 600 else "C")] = v.tolist()
+    if len(named) < 3:
+        return None
+    out = {}
+    for k, v in named.items():
+        g = on_grid(v)
+        out[k] = np.maximum(g, 0.0) / g.max()
+    return out
+
+
+def print_mat(dyes, print_sens, lamp):
+    """See the module notes. dyes: Y / M / C spectra; print_sens: R / G / B layer sensitivities (linear)."""
+    T = np.eye(3)
+    if dyes is None:
+        return T
+    band = {k: lamp * print_sens[k] for k in "RGB"}
+    avg = lambda dye, k: float((band[k] * dye).sum() / band[k].sum())
+    own = {"R": avg(dyes["C"], "R"), "G": avg(dyes["M"], "G"), "B": avg(dyes["Y"], "B")}
+    idx = {"R": 0, "G": 1, "B": 2}
+    dye_of = {"R": "C", "G": "M", "B": "Y"}
+    for k, c in (("G", "B"), ("R", "B"), ("R", "G")):    # print layer k, negative channel c (Y -> G, Y -> R, M -> R)
+        T[idx[k], idx[c]] = avg(dyes[dye_of[c]], k) / own[k]
+    return T
+
+
+def _lab709(rgb):
+    xyz = colour.RGB_to_XYZ(np.maximum(rgb, 1e-7), colour.RGB_COLOURSPACES["ITU-R BT.709"], apply_cctf_decoding=False)
+    return colour.XYZ_to_Lab(xyz)
+
+
+def view_fit(dyes, illum, amax=3.0, seed=1):
+    """Dye amounts a (R, G, B channel's dye: C, M, Y; 0 = clear base) -> Rec.709 linear, as
+        rgb = M . 10^(-Q . a)        (M: rows sum to 1, so the base is white)
+    fitted (least squares in CIELAB) to the exact result: the projected spectrum illum x 10^-(sum a_j eps_j) through the CIE
+    1931 observer. A per-dye linearization alone is far off (the dyes' density varies across each band); the fit keeps the
+    runtime model to two 3x3 matrices. Returns Q, M and the fit's CIEDE2000 error (mean, 95th percentile)."""
+    eps = np.stack([dyes["C"], dyes["M"], dyes["Y"]])
+    white = (illum @ CMF) @ XYZ_TO_709.T
+    rng = np.random.default_rng(seed)
+    A = np.concatenate([rng.uniform(0, amax, (3000, 3)), np.repeat(np.linspace(0, amax, 31)[:, None], 3, 1)])
+    ref = ((illum * 10.0 ** (-(A @ eps))) @ CMF) @ XYZ_TO_709.T / white
+    ok = (ref > 1e-4).all(1)
+    A, ref = A[ok], ref[ok]
+    Lref = _lab709(ref)
+
+    def model(p, a):
+        Q = p[:9].reshape(3, 3)
+        M = p[9:].reshape(3, 2); M = np.column_stack([M, 1 - M.sum(1)])
+        return (10.0 ** (-(a @ Q.T))) @ M.T, Q, M
+
+    r = least_squares(lambda p: (_lab709(model(p, A)[0]) - Lref).ravel(),
+                      np.concatenate([np.eye(3).ravel(), [1, 0, 0, 1, 0, 0]]), max_nfev=600)
+    rgb, Q, M = model(r.x, A)
+    dE = colour.delta_E(_lab709(rgb), Lref, method="CIE 2000")
+    return Q, M, float(dE.mean()), float(np.percentile(dE, 95))
+
+
+def fit_interimage(curves, E):
+    """Interimage strength k: layer log exposures are spread from their mean, st' = st + k (st - mean(st)) (neutral exposures
+    are unchanged), so that the negative keeps, on average over the ColorChecker's 18 colour patches, the chroma it would have
+    without the layers' spectral overlap (density chroma with E vs with the identity). Datasheets chart neutral exposures
+    only; interimage (DIR) effects, which films use to offset the overlap, are not published - this is the model's estimate."""
+    R = checker()
+    rgb = np.maximum(scene_rgb(R, illuminant("D65")), 1e-6)    # the patches as a D65-balanced camera sees them
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    dmin = np.array([c.min() for c in curves])
+
+    def neg(st):
+        return np.stack([np.interp(st[:, c], xs, curves[c]) for c in range(3)], 1)
+
+    def chroma(D):
+        I = D - dmin
+        return np.linalg.norm(I - I.mean(1, keepdims=True), axis=1)[:18]
+
+    st0 = np.log2(rgb / 0.18)
+    target = chroma(neg(st0))
+    stE = np.log2(np.maximum(rgb @ E.T, 1e-6) / 0.18)
+
+    def ratio(k):
+        st = stE + k * (stE - stE.mean(1, keepdims=True))
+        return float((chroma(neg(st)) / np.maximum(target, 1e-6)).mean())
+
+    lo, hi = 0.0, 1.5
+    if ratio(lo) >= 1.0:
+        return 0.0, ratio(0.0)
+    for _ in range(50):
+        m = 0.5 * (lo + hi)
+        if ratio(m) < 1.0:
+            lo = m
+        else:
+            hi = m
+    return 0.5 * (lo + hi), ratio(0.0)
+
+
+# --------------------------------------------------------------------------------------------------- stocks
+def stock_index():
+    src = open(os.path.join(ROOT, "src", "FilmEngine.h")).read()
+    body = src[src.index("static const Stock kStocks[] = {"):src.index("static const int kNumStocks")]
+    return {m.group(1): i for i, m in enumerate(re.finditer(r'^\s*\{"([^"]+)"', body, re.M))}
+
+
+def cfloat(x):
+    if abs(x) < 1e-9:
+        return "0.0f"
+    t = "%.6g" % x
+    if "." not in t and "e" not in t:
+        t += ".0"
+    return t + "f"
+
+
+def fmt(v):
+    return "{" + ", ".join(cfloat(float(x)) for x in np.ravel(v)) + "}"
+
+
+def main():
+    from stocks import STOCKS, PRINTS
+    idx = stock_index()
+    lines, report = [], []
+    pr = PRINTS["kodak_2383"]
+    p_src = load(pr["data"])
+    p_sens = layer_sens(p_src)
+    p_dyes = {k: np.maximum(smooth(on_grid(p_src["dyes"][k])), 0.0) for k in ("Y", "M", "C")}
+    lamp = illuminant("BB3200")
+    Qp, Mp, de_m, de_p = view_fit(p_dyes, D65)
+    p_curves = []
+    for k in "RGB":
+        c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
+        p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
+    report.append("2383 view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
+    generic = {}
+    entries, emap = [], {}
+    for st in STOCKS:
+        base = load(st["data"])
+        if st["name"] not in idx:
+            raise SystemExit("unknown stock name %s" % st["name"])
+        rev = st.get("reversal", False)
+        mono = st.get("mono", False)
+        chans = ["N", "N", "N"] if mono else ["R", "G", "B"]
+        curves = [table(base["char"][k], NEG_X0, NEG_DX, NEG_N, direction=-1 if rev else 1) for k in chans]
+        illum = illuminant(st["illuminant"])
+        if mono:
+            s = layer_sens(dict(sens={"R": base["sens"]["N"], "G": base["sens"]["N"], "B": base["sens"]["N"]}))
+        else:
+            s = layer_sens(base)
+        E, emean, emax = fit_expmat(s, illum)
+        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, E)
+        dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
+        T = np.eye(3) if (mono or rev) else print_mat(dyes, p_sens, lamp)
+        if rev:
+            pk = {k: v / max(v.max(), 1e-6) for k, v in dyes.items()}     # Status A reads each dye near its peak
+            V, VM, vm, vp = view_fit(pk, D65, amax=3.5)
+        else:
+            V, VM = np.eye(3), np.eye(3)
+        entries.append(dict(name=st["name"], index=idx[st["name"]], rev=rev, curves=curves, E=E, T=T, V=V, VM=VM, ii=k_ii,
+                            speed=st.get("speed", 0.0), src=st["data"]))
+        report.append("%-24s exp fit log2 err mean %.3f max %.3f | interimage %.3f (chroma without %.2f) | grey D %s | E rows %s | T %s" % (
+            st["name"], emean, emax, k_ii, r0, np.round([np.interp(0.0, NEG_X0 + NEG_DX * np.arange(NEG_N), c) for c in curves], 3),
+            np.round(E, 3).tolist(), np.round(T, 3).tolist()))
+    out = []
+    out.append("// CoGem Pro - measured film data. GENERATED by tools/filmdata/gen.py from manufacturer datasheet curves "
+               "(tools/filmdata/sources.py lists them); do not edit by hand.")
+    out.append("// See docs/PHYSICAL_FILM_ENGINE_1.4.0.md for how the curves were digitized and what the matrices mean.")
+    out.append("#pragma once\n\nnamespace film {\n")
+    out.append("static const int kMeasNegN = %d;          // negative / reversal curve samples" % NEG_N)
+    out.append("static const float kMeasNegX0 = %.1ff, kMeasNegDX = %.2ff;   // log2 exposure relative to the 18 %% grey" % (NEG_X0, NEG_DX))
+    out.append("static const int kMeasPrintN = %d;        // print curve samples" % PR_N)
+    out.append("static const float kMeasPrintX0 = %.1ff, kMeasPrintDX = %.2ff;   // log2 printer exposure (lux-seconds)\n" % (PR_X0, PR_DX))
+    out.append("struct MeasuredStock {\n    const char* name;     // the kStocks entry it replaces\n    const char* source;   // tools/filmdata/data/<source>.json\n    bool reversal;\n"
+               "    float speed;          // exposure offset in stops (Cinestill: the base stock at its box speed)\n"
+               "    float interimage;     // spread of the layer log exposures from their mean (estimate; see gen.py)\n"
+               "    float curve[3][kMeasNegN];   // density R, G, B (Status M for negatives, Status A / diffuse for reversal)\n"
+               "    float expMat[9];      // Rec.709 scene-linear -> layer exposure\n"
+               "    float printMat[9];    // negative density -> printing density (print layers R, G, B)\n"
+               "    float viewMat[9];     // reversal: density above D-min -> display density (Q)\n"
+               "    float viewRgb[9];     // reversal: 10^-(Q d) -> Rec.709 linear (M)\n};")
+    out.append("static const MeasuredStock kMeasuredStocks[] = {")
+    for e in entries:
+        out.append("    // %s" % e["name"])
+        out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s},' % (
+            e["name"], e["src"], "true" if e["rev"] else "false", e["speed"], e["ii"], fmt(e["curves"][0]), fmt(e["curves"][1]), fmt(e["curves"][2]),
+            fmt(e["E"]), fmt(e["T"]), fmt(e["V"]), fmt(e["VM"])))
+    out.append("};")
+    out.append("static const int kNumMeasuredStocks = (int)(sizeof(kMeasuredStocks) / sizeof(kMeasuredStocks[0]));")
+    n = max(idx.values()) + 1
+    m = [-1] * n
+    for i, e in enumerate(entries):
+        m[e["index"]] = i
+    out.append("// kStocks index -> kMeasuredStocks index (-1: no datasheet; the stock keeps its preset values)")
+    out.append("static const signed char kMeasuredOf[%d] = {%s};" % (n, ", ".join(str(v) for v in m)))
+    out.append("\nstruct MeasuredPrint {\n    float curve[3][kMeasPrintN];   // END R, G, B\n"
+               "    float viewMat[9];             // END above D-min -> display density (Q)\n"
+               "    float viewRgb[9];             // 10^-(Q d) -> Rec.709 linear (M)\n};")
+    out.append("static const MeasuredPrint kPrint2383 = {\n    {%s,\n     %s,\n     %s},\n    %s,\n    %s};" % (
+        fmt(p_curves[0]), fmt(p_curves[1]), fmt(p_curves[2]), fmt(Qp), fmt(Mp)))
+    out.append("\n} // namespace film")
+    with open(os.path.join(ROOT, "src", "FilmProfiles.h"), "w") as f:
+        f.write("\n".join(out) + "\n")
+    print("\n".join(report))
+
+
+if __name__ == "__main__":
+    main()

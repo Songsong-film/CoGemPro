@@ -1,4 +1,4 @@
-# CoGem Pro 1.3.2 사용 설명서
+# CoGem Pro 1.4.0 사용 설명서
 
 DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개), 별도의 농도 기반 Physical Film Engine, LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
@@ -33,9 +33,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.3.2.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.3.2.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.3.2_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.4.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.4.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.4.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -49,7 +49,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 1. Color 페이지 > Effects > OpenFX > CoGem Pro > **CoGem Pro**를 노드에 적용합니다.
 2. **Source**를 영상의 색공간에 맞춥니다(8장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`입니다. 타임라인의 출력 색공간에 맞게 **Display**(Display 그룹의 Output)도 확인하세요.
 3. **Look** 메뉴에서 룩을 고르거나, 메뉴 아래의 **`< Previous Look` / `Next Look >`** 버튼으로 룩을 하나씩 넘겨 봅니다. 룩을 고르면 그 룩의 값이 실제 파라미터에 기록되므로, 고른 뒤 슬라이더로 자유롭게 다듬을 수 있습니다. 값을 하나라도 바꾸면 Look 메뉴는 **Custom**으로 바뀝니다(바꾼 값은 그대로 유지).
-4. 필요하면 Halation, Grain, Bloom 등의 세기를 조절합니다. 기본적으로 할레이션은 **밝은 면의 바깥쪽 가장자리에 호박색 띠**로 생기고, 그레인은 s35mm 250D 프로파일입니다.
+4. 필요하면 Halation, Grain, Bloom 등의 세기를 조절합니다. 기본적으로 할레이션은 **밝은 면의 바깥쪽 가장자리에 호박색 띠**로 생기고, 그레인은 Style 250D, Gauge 35mm입니다.
 5. 같은 색감을 다른 곳에서 쓰려면 맨 아래 **LUT Generator**에서 `.cube` 파일을 만듭니다(9장).
 
 ## 4. 처리 흐름과 Mode
@@ -172,7 +172,9 @@ Remjet 종류와 아우라.
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Enabled | 켜짐/꺼짐 | 켜짐 | 그레인 켜기/끄기. |
-| Style | 메뉴 15개 | s35mm 250D | 그레인 프로파일 = 필름 포맷 x ISO(50D / 250D / 500T). ISO가 높을수록 입자가 크고 세집니다. 기본은 s35mm 250D. |
+| Style | 메뉴 3개 | 250D | 그레인 종류(50D / 250D / 500T). ISO가 높을수록 입자가 크고 세집니다. Film Stock이 **Bleach Bypass**일 때는 이 메뉴 대신 아래 Bleach Bypass Style이 나오고, Halation & Grain Only 모드에서는 Bleach Bypass 10% ~ Full까지 함께 고를 수 있는 메뉴(13개)가 나옵니다. |
+| Style (Bleach Bypass) | 메뉴 10개 | Bleach Bypass 30% | Film Stock이 Bleach Bypass일 때만 보입니다(Halation & Grain Only 제외). Bleach Bypass 10% ~ Full(10% 단위). 이때는 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스 은 입자 그레인만 나옵니다(아래 설명). |
+| Gauge | 메뉴 5개 | 35mm | 필름 포맷(8mm / 16mm / 35mm / ff35mm / 65mm). 포맷이 작을수록 입자가 크고 셉니다. Style과 따로 고르며 모든 Style에 적용됩니다. |
 | Strength | 0 ~ 3 | 1 | 그레인 세기. |
 | Size | 0.25 ~ 4 | 1 | 입자 크기 배율. 1.0보다 크면 입자가 또렷하게 커집니다. 1.0은 기본 크기입니다. |
 | Shadows | -1 ~ 1 | 0 | 어두운 부분의 그레인 양(입자량 x (1 + 값)). |
@@ -183,6 +185,15 @@ Remjet 종류와 아우라.
 | Desqueeze | 1 ~ 2 | 1 | 입자를 세로 방향으로 늘립니다(1 = 그대로). 아나모픽 영상에서 입자 모양을 맞출 때 사용합니다. |
 | Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 켜면 클립마다 그레인 패턴이 달라지도록 시작 위치를 자동으로 정합니다. 끄면 Time Offset으로 직접 정합니다. |
 | Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치. 자동 오프셋이 꺼져 있을 때만 보입니다. |
+
+**Bleach Bypass 그레인(1.4.0)**: Film Stock을 Bleach Bypass로 고르면 그레인도 블리치 바이패스 그레인으로 바뀝니다. 블리치 바이패스는 현상에서 표백을 건너뛰어 은이 염료와 함께 필름에 남습니다. 남은 은 입자는 염료 구름보다 작고 가장자리가 날카로우며 색이 없고, 농도가 높은 곳일수록 많습니다. 퍼센트는 남긴 은의 비율이며, 높을수록 다음처럼 바뀝니다.
+
+- 입자가 세집니다(Full에서 250D 프로파일의 1.6배, 250D와 500T 사이).
+- 입자가 작고 또렷해집니다(크기 최대 15% 감소, 가장자리 강조).
+- 색이 빠집니다(색 그레인 최대 80% 감소, Full은 거의 흑백 은 입자).
+- 밀도가 높은 곳(밝은 부분)에 은 입자가 더 붙습니다.
+
+50D / 250D / 500T 프로파일은 쓰지 않으며(다른 스톡으로 바꾸면 고르던 ISO로 돌아갑니다), Strength · Size · Softness · Saturation · Shadows/Midtones/Highlights 슬라이더는 그대로 곱해집니다. Physical 메뉴의 Negative/Print Bleach Bypass(색과 대비)와는 따로 동작하므로, 현상 효과까지 원하면 함께 올리면 됩니다.
 
 **그레인의 동작(1.2.0)**
 - **노출을 바꾸지 않습니다.** 실제 필름의 특성 곡선은 그레인을 포함한 넓은 면적의 평균이므로, 그레인이 있어도 화면에 보이는 평균 밝기는 그레인이 없을 때와 같아야 합니다. 그레인은 프린트 커브 앞(네거티브)에 들어가는데, 프린트 커브의 휘어짐 때문에 강한 그레인이 그림자를 밝게(최대 약 +1스톱), 하이라이트를 조금 어둡게 만들었습니다. 이제 픽셀마다 그레인 잡음의 분포에 대해 화면 빛의 기댓값을 계산해 노출을 보정하므로, 세기, 포맷, ISO, Bright grains, Streaks와 상관없이 평균 밝기가 유지됩니다(측정 오차 ±0.04스톱 이내). 보정값은 프레임마다 작은 표로 미리 계산해 속도 저하를 줄였습니다.
@@ -364,7 +375,7 @@ Negative > Stock 메뉴(67종):
 | Rollei Retro 400S | 빨강 감도가 높은 흑백, 피부가 밝고 파란 하늘이 어둡게 나옴 |
 
 - 스톡마다 그레인과 할레이션의 기본 강도가 다릅니다(예: Cinestill 800T는 할레이션이 강하고 Ektar와 Velvia는 그레인이 곱습니다). Grain과 Halation의 Strength는 그 위에 곱해집니다. Halation & Grain Only 모드에서는 스톡이 적용되지 않습니다.
-- 위에서 설명했듯 **실제 필름을 측정한 데이터가 아닌 근사값**입니다.
+- Look-based 엔진에서는 모든 스톡이 **실제 필름을 측정한 데이터가 아닌 근사값**입니다. Physical density 엔진에서는 제조사 데이터시트를 구할 수 있었던 18개 스톡이 데이터시트의 실측 곡선을 씁니다(16장 "데이터시트 프로파일").
 
 ## 8. Source 색공간
 Source 메뉴(23종)는 "입력 감마 / 입력 색공간" 형식으로 표시됩니다(메뉴 구분자가 `|`라서 `/`를 씁니다).
@@ -404,7 +415,7 @@ Source 메뉴(23종)는 "입력 감마 / 입력 색공간" 형식으로 표시�
 
 ## 9. 필름 포맷과 LUT 제너레이터
 ### 필름 포맷(Style 메뉴)
-Halation Style, Grain Style, Bloom Gauge, Damage Gauge는 같은 다섯 포맷을 씁니다. 메뉴는 크기 순서(s8mm, s16mm, s35mm, ff35mm, 65mm)입니다. ff35mm을 65mm 앞으로 옮기면서 저장된 값의 번호가 바뀌었으므로, 그 전에 저장한 프로젝트에서 65mm와 ff35mm를 고른 노드는 두 포맷이 서로 바뀌어 보입니다(Look을 다시 적용하면 맞춰집니다). 메뉴의 `s`는 Super를 뜻합니다(s35mm = Super 35).
+Halation Style, Grain Gauge, Bloom Gauge, Damage Gauge는 같은 다섯 포맷을 씁니다. 메뉴는 크기 순서(s8mm, s16mm, s35mm, ff35mm, 65mm)입니다. ff35mm을 65mm 앞으로 옮기면서 저장된 값의 번호가 바뀌었으므로, 그 전에 저장한 프로젝트에서 65mm와 ff35mm를 고른 노드는 두 포맷이 서로 바뀌어 보입니다(Look을 다시 적용하면 맞춰집니다). 메뉴의 `s`는 Super를 뜻합니다(s35mm = Super 35).
 
 | 포맷 | 설명 |
 |---|---|
@@ -485,9 +496,31 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 **작업 규칙**: CPU 엔진과 GPU 커널은 항상 같은 수식으로 유지하고, 바꾼 뒤에는 위 세 테스트를 모두 실행합니다. 버전은 `src/Version.h`가 기준이고 `CMakeLists.txt`, `resources/Info.plist`, 설치 프로그램 스크립트와 일치해야 합니다(테스트가 확인).
 
-**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tests/`, `installer/`, `docs/`.
+**필름 데이터 다시 만들기(1.4.0)**: `src/FilmProfiles.h`는 손으로 고치지 않고 `tools/filmdata/`에서 만듭니다. 데이터시트 PDF(주소는 `tools/filmdata/sources.py`)를 한 폴더에 받은 뒤 `pip install pymupdf colour-science scipy pillow` → `python3 -I tools/filmdata/extract.py <PDF 폴더>`(곡선 추출, `tools/filmdata/data/*.json`) → `python3 -I tools/filmdata/gen.py`(행렬 계산과 헤더 생성). 새 스톡은 `sources.py`에 차트 위치를, `stocks.py`에 스톡 이름과 광원을 넣습니다.
+
+**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.4.0
+**Physical Film Engine: 제조사 데이터시트 실측 곡선**
+
+- **Grain의 Style과 Gauge 분리**: 포맷 x ISO 15가지가 한 메뉴였던 Style을 Style(50D / 250D / 500T)과 Gauge(8mm ~ 65mm) 두 메뉴로 나눴습니다. 이전 프로젝트는 불러올 때 두 메뉴가 저장된 포맷과 ISO로 맞춰지며 그림은 바뀌지 않습니다(이전 Style 메뉴는 숨겨진 채로 남음).
+- **Bleach Bypass 스톡 전용 그레인**: Film Stock이 Bleach Bypass이면 Grain Style이 Bleach Bypass 10% ~ Full(10% 단위 10개, 기본 30%)로 바뀌고, 50D / 250D / 500T 그레인 대신 블리치 바이패스 은 입자 그레인만 나옵니다(세고, 작고 또렷하며, 색이 빠지고, 밀도가 높은 곳에 더 붙음). 다른 스톡에서는 이 메뉴가 보이지 않습니다. 스톡이 없는 Halation & Grain Only 모드에서는 Style에서 50D / 250D / 500T와 Bleach Bypass 10% ~ Full을 함께 고를 수 있습니다. 포맷은 Gauge에서 고릅니다.
+
+- 데이터시트가 있는 18개 스톡(Vision3 50D / 250D / 200T / 500T, Cinestill 50D / 400D / 800T, Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100 / 400, Superia 400, Velvia 100)이 데이터시트의 **감광곡선(채널별 농도, PDF 벡터에서 추출)**을 씁니다. Cinestill은 같은 계열 Vision3 데이터를 상자 감도로 씁니다.
+- **분광 감도**는 미리 계산해 장면 → 층 노광 **색 섞임 행렬**로, **염료 분광 농도**는 네거티브 → 인화 농도 **프린트 보정 행렬**과 2383 염료 → 화면 변환으로 바꿔 넣었습니다(런타임 분광 계산 없음, RGB 농도 구조 유지).
+- **2383 프린트**도 Kodak의 실측 곡선(END)과 염료·분광 감도로 바꿨습니다. Print / Scan 메뉴의 이름이 "Kodak 2383 print (datasheet)"가 되었습니다(값은 그대로).
+- 데이터시트가 없는 스톡(스타일 프리셋, Reala Ace, Classic Neg, Lomography 등)은 프리셋 값을 그대로 쓰고, 프린트만 실측 2383을 거칩니다. 그래서 물리 모드에서 이 스톡들의 프린트 톤도 조금 바뀝니다(검은색이 약간 들뜸: -6스톱 0.047 → 0.074).
+- 디지털화 도구와 추출한 곡선은 `tools/filmdata/`에, 방법과 한계는 `docs/PHYSICAL_FILM_ENGINE_1.4.0.md`에 있습니다. CPU와 GPU가 같은 테이블과 식을 쓰며 패리티 테스트(67개 스톡 모두)를 통과합니다.
+
+**Physical Film Engine: 현상·프린트 효과 (spektrafilm 참고)**
+
+spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다루는 현상·프린트 단계의 개념을 참고해, CoGem Pro의 농도 모델에 맞는 식으로 새로 구현했습니다. spektrafilm의 코드, 스톡 데이터(스펙트럼·곡선), LUT는 쓰지 않았습니다.
+- **DIR 커플러**와 그 **확산**(층 사이 억제로 채도, 경계 인접 효과로 국부 대비), **네거티브·프린트 블리치 바이패스**(은 잔류), **프린트 프리플래시**, 물리 모드의 **Push/Pull 현상**을 추가했습니다(16장).
+- 새 항목은 모두 0이 기본이라 기존 프로젝트의 그림이 바뀌지 않습니다. 단, 물리 모드에서 Push/Pull이 0이 아닌 프로젝트(Look 중 Push/Pull을 쓰는 것 포함)는 이제 Push/Pull이 현상으로 반영됩니다.
+- 물리 모드의 네거티브가 세 단계(층 현상 → DIR → 염료·은)로 나뉘었고, 플레인은 네거티브 투과율 대신 농도를 담습니다(GPU 커널 `k_phys_layers` / `k_phys_dir` / `k_phys_finish`).
+- 버전의 주·부 번호가 바뀌어(1.4) Resolve가 새 파라미터를 다시 읽습니다.
+
 ### 1.3.2
 **Physical Film Engine 검수 수정**
 - **출력이 어둡고 흰색이 0.57에서 멈추던 문제**: 2383 프린트의 투과율(선형광)을 디스플레이 코드값으로 그대로 내보내, 18% 회색이 0.149(Look-based 0.458)였고 가장 밝은 흰색도 0.57이었습니다. 이제 프린트 베이스를 흰색으로 정규화하고 디스플레이 감마로 인코딩합니다. 2383의 최대 농도도 1.86에서 실제 2383 수준(약 4.1)으로 올려 검은색이 떠 보이지 않게 했고, 회색이 중성으로 프린트되도록 채널별 중심을 맞췄습니다(회색 0.462, -6스톱 0.047, +6스톱 0.939).
@@ -571,18 +604,18 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 ## 15. 면책과 상표
 이 플러그인은 독자 구현이며 Kodak, Fujifilm, Agfa, Ilford, Cinestill, Blackmagic Design, Filmbox, Dehancer와 관련이 없습니다. 스톡, 룩, 제품 이름은 비교와 설명을 위한 참고 이름일 뿐입니다. 스톡과 룩의 값은 측정값이 아닌 근사값입니다.
 
-## 16. Physical Film Engine (1.3.1, 1.3.2 수정)
+## 16. Physical Film Engine (1.3.1, 1.3.2 수정, 1.4.0 현상·프린트 효과와 데이터시트 프로파일)
 
 상단의 **Film Engine → Physical density**를 선택하면 기존 67개 스톡 프리셋 모두가 공통 농도 기반 파이프라인으로 처리됩니다. Look-based 경로를 별도로 유지하므로 기존 프로젝트의 기본 동작은 바뀌지 않습니다.
 
 ### 처리 흐름
 
 1. 입력 색공간을 작업 RGB로 변환하고 카메라 노출·화이트밸런스를 적용합니다.
-2. 선택한 필름 스톡의 기존 파라미터(채널별 기울기·색 편향·크로스토크·색 혼합 행렬·채도·모노크롬 가중치)를 네거티브 레이어 특성으로 변환합니다.
-3. 장면 노출을 로그 노출량으로 바꾸고 채널별 toe / straight-line / shoulder 응답으로 네거티브 농도를 계산합니다.
+2. 데이터시트가 있는 스톡: 분광 감도로 맞춘 색 섞임 행렬로 장면을 층별 노광으로 바꾸고, 층간 효과(추정값)를 더한 뒤 데이터시트의 채널별 감광곡선 테이블로 네거티브 농도를 구합니다. 데이터시트가 없는 스톡: 기존 파라미터(채널별 기울기·색 편향·크로스토크·색 혼합 행렬·채도·모노크롬 가중치)를 레이어 특성으로 변환합니다.
+3. 데이터시트가 없는 스톡은 장면 노출을 로그 노출량으로 바꾸고 채널별 toe / straight-line / shoulder 응답으로 네거티브 농도를 계산합니다.
 4. 할레이션·블룸·그레인·먼지는 네거티브를 노광하기 전에 장면 노출에 적용합니다(Look-based 엔진과 같은 위치·같은 방식이라 그레인의 톤별 양, 노출 보존, 먼지의 밝고 어두운 방향이 같음).
 5. 염료층 혼합과 채널 상호작용을 농도 영역에서 적용한 뒤 `T = 10^(-D)`로 네거티브 투과율을 구합니다.
-6. 네거티브 농도에서 프린터 노출을 계산하고 2383 스타일 프린트 특성곡선(투사광, 흰색 = 프린트 베이스) 또는 Neutral Positive Scan(기준 네거티브를 중심으로 반전한 장면 기준 선형값)을 적용합니다.
+6. 네거티브 농도를 프린트 보정 행렬로 인화 농도로 바꿔 프린터 노출을 계산하고(현상소처럼 각 네거티브의 회색이 중성으로 프린트되도록 타이밍), Kodak 2383 실측 특성곡선(END)과 염료 → 화면 변환(흰색 = 프린트 베이스)을 적용합니다. 또는 Neutral Positive Scan(스톡의 회색 농도를 중심으로 반전한 장면 기준 선형값)을 씁니다. 리버설(Velvia 100)은 프린트하지 않고 자체 염료로 영사한 모습을 보여 줍니다.
 7. 디스플레이 감마로 인코딩해 선택한 출력 색공간으로 변환합니다.
 
 모드별 동작: **Full**은 위 전체, **Negative**는 프린트 대신 네거티브의 포지티브 스캔(DaVinci Intermediate)을 내보내고, **Print**는 그 스캔을 다시 네거티브로 되돌려 프린트합니다(Negative → Print = Full). Negative 모드에서는 프린트 컨트롤이, Print 모드에서는 네거티브 컨트롤이 비활성화됩니다. Halation & Grain Only와 Camcorder에서는 Film Engine을 쓰지 않습니다.
@@ -590,15 +623,48 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 ### 사용 방법
 
 - **Negative > Stock:** Portra, Vision3, Ektar, Gold, Fuji, 흑백, 크로스 프로세스 등 기존 67개 프리셋에서 필름 룩을 선택합니다.
-- **Physical Film Engine > Print / Scan:** 2383-style print 또는 Neutral positive scan을 선택합니다.
+- **Physical Film Engine > Print / Scan:** Kodak 2383 print (datasheet) 또는 Neutral positive scan을 선택합니다.
 - **Exposure Offset / Negative Contrast:** 네거티브 노출과 콘트라스트를 조절합니다.
 - **Printer Exposure / Print Contrast:** 프린트 단계의 노출(+: 프린터 빛이 많아져 어두운 프린트)과 콘트라스트(회색을 중심으로)를 조절합니다. Print Contrast는 2383 프린트에서만 씁니다.
+- **Lab > Push/Pull (1.4.0):** 물리 모드에서는 현상으로 동작합니다. 같은 노출에서 농도가 늘고(+1에서 회색 0.46 → 0.61) 곡선이 가팔라지며 포그가 조금 늘어납니다. Pull은 반대입니다. 노출 부족을 푸시로 보정하는 실제 사용법과 같습니다.
+
+### 현상·프린트 효과 (1.4.0)
+
+모두 0이 기본이며, 0이면 그림이 1.3.2와 같습니다.
+
+| 항목 | 범위 | 하는 일 |
+|---|---|---|
+| DIR Couplers | 0 ~ 1 | 현상된 층이 내놓는 억제제가 같은 층(1/2)과 다른 두 층(각 1/4)의 현상을 늦춥니다. 회색 기준으로 계산해 무채색 평면의 농도는 그대로이고, 색이 있는 곳은 층 사이 차이가 커져 채도가 오릅니다(1에서 채도 약 +30%). |
+| DIR Diffusion | 0 ~ 10 px | 억제제가 퍼지는 거리(1920 폭 기준 px). 경계에서 어두운 쪽은 더 어둡고 밝은 쪽은 더 밝아지는 인접 효과로 국부 대비와 체감 선명도가 오릅니다. 0이면 경계 효과 없이 채도만 바뀝니다. |
+| Negative Bleach Bypass | 0 ~ 1 | 네거티브에 은을 남깁니다(현상 농도를 따르는 무채색 농도와 낮은 채도). 회색의 은은 타이밍처럼 빼서 회색 밝기는 그대로이고 대비가 오르며 색이 빠집니다. |
+| Print Preflash (%) | 0 ~ 10 | 프린트에 회색 노출의 몇 %를 고르게 미리 노광합니다. 하이라이트가 농도를 얻어 부드럽게 눌립니다. |
+| Print Bleach Bypass | 0 ~ 1 | 프린트에 은을 남깁니다. 검은색이 더 깊어지고 대비가 오르며 색이 빠집니다. |
+
+Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출을 자동으로 맞춰 회색이 원래 밝기로 프린트되게 하고, 2383 프린트에서만 씁니다(스캔에는 프린트가 없음). 네거티브 쪽 항목(DIR, Negative Bleach Bypass, Push/Pull)은 Full·Negative 모드에서, 프린트 쪽 항목은 Full·Print 모드에서 켜집니다. 처리 순서는 노출 → 층별 현상(Push/Pull) → DIR 억제(확산) → 염료·채도 → 은 잔류 → 프린트(프리플래시 → 프린트 곡선 → 은 잔류) → 디스플레이입니다. CPU와 GPU(CUDA·OpenCL·Metal)가 같은 식을 쓰며 패리티 테스트로 확인합니다.
 - **Lab > Light Red / Green / Blue, Invert Lights:** 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 방향은 Look-based 엔진과 같습니다(Invert Lights 포함).
 - **Use GPU:** 활성화하면 호스트 GPU 또는 플러그인 GPU 렌더러를 사용합니다. CUDA, OpenCL, Metal이 지원되며 실패 시 CPU 경로로 폴백합니다.
 
+### 데이터시트 프로파일 (1.4.0)
+
+| 스톡 | 데이터시트 | 비고 |
+|---|---|---|
+| Kodak Vision3 50D / 250D | 5203 / 5207 | 차트가 이미지뿐이라 이미지에서 선을 따라 읽음, 염료는 5219(같은 Vision3 염료) |
+| Kodak Vision3 200T / 500T | 5213 / 5219 | PDF 벡터 |
+| Cinestill 50D / 400D / 800T | 5203 / 5207 / 5219 | 상자 감도 기준(0 / -0.68 / -0.68스톱), 할레이션 배율은 기존 값 |
+| Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400 | E-4051 / E-4050 / E-4040, E-4046, E-7022, E-7023 | 중성 염료만 있어 단일 염료 모양은 5219에서 |
+| Kodak Tri-X 400, T-Max 100, T-Max 400 | F-4017, F-4016, F-4043 | 권장 현상(D-76) 곡선, 흑백은 중성으로 표시 |
+| Fuji Superia 400 | Superia X-TRA 400 | 상대 분광 감도(모양만), 프린트 보정은 Kodak 염료 모양 |
+| Fuji Velvia 100 | Velvia 100 | 리버설: 프린트 대신 자체 염료로 영사 |
+
+- **색 섞임**: ColorChecker 24색을 스톡의 기준 광원(T: 3200K, D: D55) 아래에서 데이터시트 분광 감도로 노광한 값에 맞춘 3x3 행렬(행 합 1, 무채색 유지). 평균 오차 0.03~0.09스톱.
+- **층간 효과**: 데이터시트는 무채색 노광만 차트로 내므로, 분광 겹침으로 빠지는 채도(약 30%)를 되찾는 값을 스톡마다 추정해 넣었습니다(무채색은 그대로). DIR Couplers는 여기에 더해집니다.
+- **프린트 보정**: 마스크가 상쇄하지 못하는 네거티브 염료의 불필요 흡수(노랑 염료 → 초록·빨강 인화 대역, 마젠타 → 빨강)를 3x3 행렬로 넣었습니다.
+- **2383 → 화면**: 염료 분광 농도를 D65·CIE 1931로 정확히 계산한 결과에 맞춘 두 3x3 행렬(평균 CIEDE2000 0.83).
+- 데이터시트를 받지 못했거나 읽을 수 없는 스톡: Ilford·Harman 전부(사이트가 스크립트 다운로드를 막음), Fomapan 400(곡선이 채운 윤곽선), Fuji Velvia 50·Provia 100F·C200·Acros(이미지 차트), Pro 400H·Pro 160NS·Astia·Neopan 400(이번에 하지 못함), Eterna·Reala 100, Kodak Ektachrome E100·ColorPlus·Pro Image·Gold 100·Plus-X·P3200·Kodachrome·Double-X. 이 스톡들은 프리셋 값을 씁니다. PDF를 `tools/filmdata/sources.py`에 추가하면 같은 방법으로 넣을 수 있습니다.
+
 ### 정확도 한계
 
-이 변경은 기존 67개 룩을 물리적 농도 파이프라인으로 통합한 것입니다. 각 스톡의 파라미터는 기존 스타일 프리셋에서 변환한 **룩 기반 근사 프로파일**입니다. 제조사의 감광곡선, 분광 감도, 염료 분광 농도, 스캐너 응답을 실제 측정·피팅한 데이터가 아니므로 이름이 같은 실제 필름과 동일한 재현을 보장하지 않습니다. 실측 기반 재현을 위해서는 각 스톡의 노출-농도 곡선, 현상 조건, 스캐너 프로파일 및 기준 스캔이 필요합니다.
+데이터시트 곡선은 표준 노광·현상 조건의 대표값이고, 벡터 차트는 차트 범위의 약 1%, 이미지 차트는 약 1픽셀 정밀도로 읽었습니다. 색 섞임·프린트 보정·화면 변환은 행렬 근사이고 층간 효과 강도는 추정값입니다. 할레이션과 그레인은 여전히 프리셋 값입니다. 데이터시트가 없는 스톡은 기존 룩 기반 근사 프로파일이며, 실제 필름과 같은 재현을 보장하려면 실제 네거티브·프린트의 측정 스캔이 필요합니다.
 
 ### GPU 구현
 

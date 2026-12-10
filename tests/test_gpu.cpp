@@ -69,6 +69,12 @@ int main() {
     { Params p; p.engineMode = 1; p.negStock = 66; p.physicalPrintStock = 0; p.pLight[0] = 3.0f; p.pLight[2] = -2.0f; p.instanceSeed = 104; add("Physical Fuji Classic Neg + printer lights", p); }
     { Params p; p.engineMode = 1; p.negStock = 9; p.dustStyle = 5; p.hairStyle = 3; p.scratchStyle = 2; p.grainStreaks = 0.6f; p.grainStrength = 1.4f;
       p.printerInvert = false; p.pLight[1] = -4.0f; p.physicalPrintContrast = 1.3f; p.halStrength = 1.2f; p.instanceSeed = 107; p.time = 6; add("Physical grain + dust + halation (1.3.2 order)", p); }
+    { Params p; p.engineMode = 1; p.negStock = 6; p.physicalDir = 0.8f; p.physicalDirSize = 10.0f; p.physicalNegBleach = 0.5f;
+      p.physicalPreflash = 4.0f; p.physicalPrintBleach = 0.6f; p.pushPull = 0.7f; p.instanceSeed = 108; p.time = 2; add("Physical 1.4 DIR + bleach + preflash + push", p); }
+    { Params p; p.engineMode = 1; p.negStock = 10; p.physicalDir = 1.0f; p.physicalDirSize = 3.0f; p.physicalNegBleach = 1.0f; p.mode = film::MODE_NEG_ONLY;
+      p.pushPull = -1.0f; p.instanceSeed = 109; add("Physical 1.4 DIR + bleach, Negative mode", p); }
+    { Params p; p.engineMode = 1; p.physicalPrintStock = 1; p.physicalDir = 0.5f; p.physicalPreflash = 6.0f; p.physicalPrintBleach = 1.0f;
+      p.instanceSeed = 110; add("Physical 1.4 scan (preflash / print bleach unused)", p); }
     { Params p; p.engineMode = 1; p.mode = film::MODE_NEG_ONLY; p.negStock = 60; p.instanceSeed = 105; add("Physical Ortho Plus negative only", p); }
     { Params p; p.engineMode = 1; p.mode = film::MODE_PRINT_ONLY; p.negStock = 8; p.physicalPrintStock = 0; p.instanceSeed = 106; add("Physical print only", p); }
     for (int stock = 0; stock < film::kNumStocks; ++stock) {
@@ -110,6 +116,9 @@ int main() {
     { Params p; p.instanceSeed = 45; p.time = 4; p.grainSoft = 0.1f; p.grainSize = 2.0f; p.grainDesq = 1.3f; add("grain Softness 0.1 + Size 2", p); }
     { Params p; p.instanceSeed = 41; p.time = 3; p.grainSize = 3.5f; p.grainStrength = 1.5f; add("grain Size 3.5x", p); }
     { Params p; p.instanceSeed = 42; p.time = 5; p.grainGauge = 0; p.grainIso = 2; p.grainSize = 0.4f; p.grainSat = 0.9f; p.grainDesq = 1.4f; add("grain Size 0.4x, 8mm ISO500, desq", p); }
+    { Params p; p.instanceSeed = 46; p.time = 6; p.grainBleach = 0.3f; p.negStock = 5; p.grainStrength = 1.5f; add("grain Bleach Bypass 30% (Bleach Bypass stock)", p); }
+    { Params p; p.instanceSeed = 47; p.time = 7; p.grainBleach = 1.0f; p.grainGauge = 0; p.grainStrength = 2.0f; p.engineMode = 1; p.negStock = 16; add("grain Bleach Bypass Full, 8mm, physical 500T", p); }
+    { Params p; p.instanceSeed = 48; p.time = 8; p.grainBleach = 0.6f; p.mode = film::MODE_HG_ONLY; p.grainSat = 0.9f; add("grain Bleach Bypass 60%, Halation & Grain Only", p); }
 
     int fails = 0;
     emu::EmuDevice dev;
@@ -122,7 +131,8 @@ int main() {
     const int sizes[3][2] = {{192, 108}, {1280, 720}, {192, 108}};
     for (int si = 0; si < 3; ++si)
     for (size_t ci = 0; ci < cases.size(); ++ci) {
-        if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name.c_str(), "grain S", 7) != 0) continue;   // large image: first cases + grain Size cases
+        if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name.c_str(), "grain S", 7) != 0 &&
+            std::strncmp(cases[ci].name.c_str(), "Physical 1.4", 12) != 0) continue;   // large image: first cases, grain Size, physical 1.4.0
         film::gpu::Renderer::directBoxMax() = si == 2 ? -1 : 12;
         const int W = sizes[si][0], H = sizes[si][1];
         Params p = cases[ci].p;

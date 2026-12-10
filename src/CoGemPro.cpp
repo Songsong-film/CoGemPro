@@ -37,6 +37,7 @@ public:
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
         syncDustLevel();
+        syncGrainMenus();
         updateEnabled();
     }
 
@@ -57,15 +58,20 @@ public:
         fetchChoiceParam("physicalPrintStock")->setEnabled(physPrint);
         fetchDoubleParam("physicalPrintExposure")->setEnabled(physPrint);
         fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printStock == 0);   // the scan has no print curve
+        fetchDoubleParam("physicalDir")->setEnabled(physNeg);
+        fetchDoubleParam("physicalDirSize")->setEnabled(physNeg);
+        fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
+        fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printStock == 0);
+        fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printStock == 0);
         fetchDoubleParam("gamutComp")->setEnabled(!physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;
             const bool inLab = std::strcmp(film::kDefs[i].group, "grpLab") == 0;
             const bool inPrint = std::strcmp(film::kDefs[i].group, "grpPrint") == 0;
-            if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan
+            if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan, and Push/Pull (development)
                 const char* n = film::kDefs[i].name;
                 const bool light = !std::strcmp(n, "pLightR") || !std::strcmp(n, "pLightG") || !std::strcmp(n, "pLightB") || !std::strcmp(n, "printerInvert");
-                const bool on = !physical || (light && physPrint);
+                const bool on = !physical || (light && physPrint) || (!std::strcmp(n, "pushPull") && physNeg);
                 if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
                 else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
             }
@@ -81,6 +87,13 @@ public:
                 else fetchDoubleParam(film::kDefs[i].name)->setEnabled(mode == film::MODE_CAMCORDER);
             }
         bool autoTime = true, dustOn = false;
+        {   // Grain Style: the Bleach Bypass stock has its own Style menu (Bleach Bypass 10% .. Full) in place of 50D / 250D / 500T
+            int stock = 0; fetchChoiceParam("negStock")->getValue(stock);
+            const bool bb = film::grainUsesBleach(mode, stock), hg = mode == film::MODE_HG_ONLY;   // H&G Only: one menu with both
+            fetchChoiceParam("grainType")->setIsSecret(bb || hg);
+            fetchChoiceParam("grainBbStyle")->setIsSecret(!bb);
+            fetchChoiceParam("grainHgStyle")->setIsSecret(!hg);
+        }
         fetchBooleanParam("grainAutoTime")->getValue(autoTime);
         fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
         fetchBooleanParam("dustEnable")->getValue(dustOn);
@@ -89,11 +102,33 @@ public:
 
     // The Grain Style menu and the Dust Enabled / Style controls are what the user sees; the engine reads the older gauge, ISO
     // and dust-style parameters (hidden), so projects saved before the menus were reorganised still look the same.
-    void writeGrainStyle() {
-        int st = 0;
-        fetchChoiceParam("grainStyle")->getValue(st);
-        setChoiceIfFree("grainGauge", film::grainStyleGauge(st));
-        setChoiceIfFree("grainIso", film::grainStyleIso(st));
+    // Style (50D / 250D / 500T) and Gauge write the hidden grainIso / grainGauge, which the engine reads. The Bleach Bypass Style
+    // menu (grainBbStyle) is read directly.
+    void writeGrainType() {
+        int t = 1; fetchChoiceParam("grainType")->getValue(t);
+        setChoiceIfFree("grainIso", t);
+        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
+        if (h < 3) setChoiceIfFree("grainHgStyle", t);                 // the H&G Only menu follows the ISO unless it is on Bleach Bypass
+    }
+    // Halation & Grain Only Style: 50D / 250D / 500T set the ISO (as the other Style menu does); Bleach Bypass is read directly
+    void writeGrainHgStyle() {
+        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
+        if (h < 3) { setChoiceIfFree("grainIso", h); setChoiceIfFree("grainType", h); }
+    }
+    void writeGrainFormat() {
+        int g = 2; fetchChoiceParam("grainFormat")->getValue(g);
+        setChoiceIfFree("grainGauge", g);
+    }
+    // the Style / Gauge menus show the hidden values (on load: projects saved with the older combined Style menu, or before 1.4.0)
+    void syncGrainMenus() {
+        int g = 2, iso = 1;
+        fetchChoiceParam("grainGauge")->getValue(g);
+        fetchChoiceParam("grainIso")->getValue(iso);
+        setChoiceIfFree("grainType", iso < 0 ? 0 : (iso > 2 ? 2 : iso));
+        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
+        if (h < 3) setChoiceIfFree("grainHgStyle", iso < 0 ? 0 : (iso > 2 ? 2 : iso));
+        setChoiceIfFree("grainFormat", g);
+        setChoiceIfFree("grainStyle", film::grainStyleFrom(g, iso));   // the old menu too (hidden)
     }
     void writeDustStyle() {
         bool on = false; int level = 0;
@@ -111,12 +146,10 @@ public:
     }
     // after a Look preset has written the older parameters: show the same values in the menus
     void readStyleMenus() {
-        int g = 0, iso = 0, dust = 0, level = 0;
-        fetchChoiceParam("grainGauge")->getValue(g);
-        fetchChoiceParam("grainIso")->getValue(iso);
+        int dust = 0, level = 0;
+        syncGrainMenus();
         fetchChoiceParam("dustStyle")->getValue(dust);
         fetchChoiceParam("dustLevel")->getValue(level);
-        setChoiceIfFree("grainStyle", film::grainStyleFrom(g, iso));
         OFX::BooleanParam* de = fetchBooleanParam("dustEnable");
         const bool want = film::dustEnabledFrom(dust);
         bool cur = false; de->getValue(cur);
@@ -313,13 +346,15 @@ public:
             OFX::ChoiceParam* lp = fetchChoiceParam("lookPreset");
             if (lp->getNumKeys() == 0) lp->setValue(0);
         }
-        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime") { updateEnabled(); return; }
+        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime" || name == "negStock") { updateEnabled(); return; }
         if (name == "dustEnable" || name == "dustLevel") {
             updateEnabled();
             if (args.reason == OFX::eChangeUserEdit) writeDustStyle();
             return;
         }
-        if (name == "grainStyle") { if (args.reason == OFX::eChangeUserEdit) writeGrainStyle(); return; }
+        if (name == "grainType") { if (args.reason == OFX::eChangeUserEdit) writeGrainType(); return; }
+        if (name == "grainHgStyle") { if (args.reason == OFX::eChangeUserEdit) writeGrainHgStyle(); return; }
+        if (name == "grainFormat") { if (args.reason == OFX::eChangeUserEdit) writeGrainFormat(); return; }
         if (name == "lookPrev" || name == "lookNext") { if (args.reason == OFX::eChangeUserEdit) stepLook(name == "lookNext" ? 1 : -1); return; }
         if (name == "lutGenerate") { if (args.reason == OFX::eChangeUserEdit) generateLut(args.time); return; }
         if (name != "lookPreset") return;

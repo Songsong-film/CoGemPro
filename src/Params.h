@@ -34,6 +34,11 @@ struct Params {
     float physicalNegContrast = 1.0f;
     float physicalPrintExposure = 0.0f;
     float physicalPrintContrast = 1.0f;
+    float physicalDir = 0.0f;           // 1.4.0: DIR couplers (0..1)
+    float physicalDirSize = 2.0f;       // their diffusion, px at 1920 wide (0 = none)
+    float physicalNegBleach = 0.0f;     // negative bleach bypass (0..1)
+    float physicalPrintBleach = 0.0f;   // print bleach bypass (0..1)
+    float physicalPreflash = 0.0f;      // print preflash, percent of the grey printer exposure (0..10)
     float gamutComp = 0.5f;
 
     // ---- halation / aura
@@ -53,6 +58,7 @@ struct Params {
     float grainTimeOffset = 0;
     float grainSoft = 0.5f, grainStreaks = 0, grainDesq = 1;
     int   grainIso = 1;        // 0 ISO 50, 1 ISO 250, 2 ISO 500
+    float grainBleach = 0;     // Bleach Bypass grain 0..1 (Bleach Bypass stock, Style 10% .. Full); > 0 replaces the ISO profile
     float grainSize = 1;       // manual grain size multiplier on top of Gauge / ISO / Softness (1 = unchanged)
     float gSh = 1, gMid = 1, gHi = 1;
     float chan[3] = {1, 1, 1};

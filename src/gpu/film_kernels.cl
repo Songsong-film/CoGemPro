@@ -483,32 +483,68 @@ __kernel void k_negcolor(__global float* R, __global float* G, __global float* B
 }
 
 /* ------------------------------------------------------------------ physical density-domain negative stage.
-   Profile values are translated from the selected legacy Stock preset so every look
-   uses this same density model. They remain artistic approximations until calibrated. */
-__kernel void k_physical_neg(__global float* R, __global float* G, __global float* B, __constant float* P) {
+   Datasheet stocks (P[PI_PHY_MEAS]): exposure matrix + measured curve tables (FilmProfiles.h); the others: the preset
+   translation (logistic layer curves). */
+/* sampled curve in the parameter block: n values from x0 in steps of dx, linear, held at the ends (PhysicalFilm.h) */
+static float physTab(__constant float* P, int o, int n, float x0, float dx, float x) {
+    float f = clampf((x - x0) / dx, 0.0f, (float)(n - 1));
+    int i = (int)f;
+    if (i > n - 2) i = n - 2;
+    f -= (float)i;
+    return P[o + i] + (P[o + i + 1] - P[o + i]) * f;
+}
+/* physical density engine, negative (PhysicalFilm.h): 1) layers, 2) DIR couplers, 3) dyes + retained silver.
+   The planes hold scene-linear light before and negative density after. */
+__kernel void k_phys_layers(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float v[3] = {fmax(R[i],1.0e-6f), fmax(G[i],1.0e-6f), fmax(B[i],1.0e-6f)};
-    float e[3] = {log2(v[0]/0.18f)+P[PI_PHY_EXPOSURE], log2(v[1]/0.18f)+P[PI_PHY_EXPOSURE], log2(v[2]/0.18f)+P[PI_PHY_EXPOSURE]};
-    float xt = clampf(P[PI_STK_XT],0.0f,0.35f), sat = clampf(P[PI_STK_SAT],0.0f,1.8f);
-    float avg = (e[0]+e[1]+e[2])/3.0f, d0[3];
-    for (int c=0;c<3;++c) {
-        float ec = e[c]*(1.0f-xt)+avg*xt;
-        float cast = P[PI_STK_CAST+c], slope = P[PI_STK_SLOPE+c];
-        float dmin = clampf(0.035f+P[PI_NEG_FOG]*0.65f+fmax(0.0f,-cast)*0.025f,0.0f,0.18f);
-        float dmax = clampf(1.48f+(slope-1.0f)*0.55f+(sat-1.0f)*0.08f+P[PI_STK_BLEACH]*0.05f,1.1f,2.05f);
-        float mid = -cast*0.55f, sc = clampf(1.38f/fmax(0.65f,slope),0.85f,1.9f);
-        float x = clampf((ec*P[PI_PHY_NEG_CONTRAST]-mid)/fmax(0.25f,sc),-18.0f,18.0f);
-        d0[c] = dmin+(dmax-dmin)/(1.0f+exp(-x));
+    float v[3] = {R[i], G[i], B[i]}, st[3], d[3];
+    if (P[PI_PHY_MEAS] > 0.5f) {
+        float e[3];
+        for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
+        for (int c = 0; c < 3; ++c) st[c] = log2(fmax(e[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE];
+        float mavg = (st[0] + st[1] + st[2]) / 3.0f, mxt = P[PI_PHY_NXT];          /* interimage (xt = -strength) */
+        for (int c = 0; c < 3; ++c)
+            d[c] = physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], (st[c] * (1.0f - mxt) + mavg * mxt) * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
+        R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
+        return;
     }
-    float d[3];
-    for (int c=0;c<3;++c) d[c]=P[PI_STK_MIX+c*3]*d0[0]+P[PI_STK_MIX+c*3+1]*d0[1]+P[PI_STK_MIX+c*3+2]*d0[2];
-    if (P[PI_STK_MONO]>0.5f) {
-        float m=P[PI_STK_MONOW]*d[0]+P[PI_STK_MONOW+1]*d[1]+P[PI_STK_MONOW+2]*d[2]; d[0]=m; d[1]=m; d[2]=m;
+    for (int c = 0; c < 3; ++c) st[c] = log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE];
+    float avg = (st[0] + st[1] + st[2]) / 3.0f, xt = P[PI_PHY_NXT];
+    for (int c = 0; c < 3; ++c) {
+        float x = clampf(((st[c] * (1.0f - xt) + avg * xt) * P[PI_PHY_NEG_CONTRAST] - P[PI_PHY_NMID + c]) / fmax(0.25f, P[PI_PHY_NSCALE + c]), -18.0f, 18.0f);
+        d[c] = P[PI_PHY_NDMIN + c] + (P[PI_PHY_NDMAX + c] - P[PI_PHY_NDMIN + c]) / (1.0f + exp(-x));
+    }
+    R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
+}
+
+__kernel void k_phys_dir(__global float* R, __global float* G, __global float* B,
+                         __global const float* bR, __global const float* bG, __global const float* bB, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float d[3] = {R[i], G[i], B[i]}, I[3], Ib[3] = {bR[i], bG[i], bB[i]}, o[3];
+    for (int c = 0; c < 3; ++c) { I[c] = d[c] - P[PI_PHY_NDMIN + c]; Ib[c] -= P[PI_PHY_NDMIN + c]; }
+    for (int c = 0; c < 3; ++c) {
+        float h = 0.5f * Ib[c] + 0.25f * (Ib[(c + 1) % 3] + Ib[(c + 2) % 3]);
+        o[c] = fmax(P[PI_PHY_NDMIN + c] * 0.5f, d[c] - P[PI_PHY_DIR] * 0.6f * (h - I[c]));
+    }
+    R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
+}
+
+__kernel void k_phys_finish(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float d[3] = {R[i], G[i], B[i]}, o[3];
+    for (int c = 0; c < 3; ++c) o[c] = P[PI_PHY_NMIX + c * 3] * d[0] + P[PI_PHY_NMIX + c * 3 + 1] * d[1] + P[PI_PHY_NMIX + c * 3 + 2] * d[2];
+    if (P[PI_STK_MONO] > 0.5f) {
+        float m = P[PI_STK_MONOW] * o[0] + P[PI_STK_MONOW + 1] * o[1] + P[PI_STK_MONOW + 2] * o[2]; o[0] = m; o[1] = m; o[2] = m;
     } else {
-        float L=0.2126f*d[0]+0.7152f*d[1]+0.0722f*d[2];
-        for (int c=0;c<3;++c) d[c]=L+(d[c]-L)*sat;
+        float L = 0.2126f * o[0] + 0.7152f * o[1] + 0.0722f * o[2], sat = P[PI_PHY_NSAT] * (1.0f - 0.35f * P[PI_PHY_NBLEACH]);
+        for (int c = 0; c < 3; ++c) o[c] = L + (o[c] - L) * sat;
     }
-    R[i]=pow(10.0f,-clampf(d[0],0.0f,3.5f)); G[i]=pow(10.0f,-clampf(d[1],0.0f,3.5f)); B[i]=pow(10.0f,-clampf(d[2],0.0f,3.5f));
+    float nb = P[PI_PHY_NBLEACH];
+    if (nb > 0.0f) {          /* retained silver, minus the grey's (timing) */
+        float silver = nb * 0.45f * fmax(0.0f, (o[0] - P[PI_PHY_NDMIN] + o[1] - P[PI_PHY_NDMIN + 1] + o[2] - P[PI_PHY_NDMIN + 2]) / 3.0f) - P[PI_PHY_NBREF];
+        for (int c = 0; c < 3; ++c) o[c] += silver;
+    }
+    R[i] = clampf(o[0], 0.0f, 4.5f); G[i] = clampf(o[1], 0.0f, 4.5f); B[i] = clampf(o[2], 0.0f, 4.5f);
 }
 
 /* ------------------------------------------------------------------ grain */
@@ -544,12 +580,13 @@ __kernel void k_grain_apply(__global float* R, __global float* G, __global float
     float lx = stopsOf(luma3(c[0], c[1], c[2]));
     float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
     float zg = v < 0.5f ? lerpf(P[PI_GR_TONE0], P[PI_GR_TONE1], v / 0.5f) : lerpf(P[PI_GR_TONE1], P[PI_GR_TONE2], (v - 0.5f) / 0.5f);
-    float amp = P[PI_GR_AMP] * zg;
     float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB];
     int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f;
     float dl = 0.67f + 0.18f * lx;
     float D = 0.03f + 0.1f * log(1.0f + exp(dl / 0.1f));
-    float w = tanh(0.5756463f * D);
+    float w0 = tanh(0.5756463f * D);
+    float amp = P[PI_GR_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);   /* Bleach Bypass: silver granularity follows the density */
+    float w = w0 + P[PI_GR_SFINE] * (1.0f - w0);
     float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
     float sa = P[PI_GR_STREAK];
     float sh[3];
@@ -630,12 +667,12 @@ __kernel void k_lab(__global float* R, __global float* G, __global float* B, __c
     B[i] = (L + (c[2] - L) * satGain) * dens;
 }
 
-/* physical density engine (PhysicalFilm.h): neutral positive scan around the reference negative, and its inverse */
-static float physScan(float negD, float light) {
-    return 0.18f * exp2(clampf((negD - 0.7575f) / 0.261775f - light, -30.0f, 30.0f));
+/* physical density engine (PhysicalFilm.h): positive scan around the stock's grey density (ref, slope), and its inverse */
+static float physScan(float negD, float light, float ref, float slope) {
+    return 0.18f * exp2(clampf((negD - ref) / slope - light, -30.0f, 30.0f));
 }
-static float physScanDensity(float lin) {
-    return clampf(0.7575f + 0.261775f * log2(fmax(lin, 1.0e-9f) / 0.18f), 0.0f, 3.5f);
+static float physScanDensity(float lin, float ref, float slope) {
+    return clampf(ref + slope * log2(fmax(lin, 1.0e-9f) / 0.18f), 0.0f, 4.5f);
 }
 
 /* ------------------------------------------------------------------ display: Rec.709 display code values -> the Output */
@@ -674,28 +711,45 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
     }
     int phys = P[PI_ENGINE_MODE] > 0.5f;
     if (mode == 1) {
-        if (phys) {                                   /* physical: positive scan of the negative (PhysicalFilm.h) */
-            c0 = physScan(-log10(fmax(c0, 1.0e-6f)), 0.0f); c1 = physScan(-log10(fmax(c1, 1.0e-6f)), 0.0f); c2 = physScan(-log10(fmax(c2, 1.0e-6f)), 0.0f);
+        if (phys) {                                                    /* density -> positive scan */
+            c0 = physScan(c0, 0.0f, P[PI_PHY_SREF], P[PI_PHY_SSLOPE]);
+            c1 = physScan(c1, 0.0f, P[PI_PHY_SREF + 1], P[PI_PHY_SSLOPE + 1]);
+            c2 = physScan(c2, 0.0f, P[PI_PHY_SREF + 2], P[PI_PHY_SSLOPE + 2]);
         }
         dst[o] = lin2di(c0); dst[o + 1] = lin2di(c1); dst[o + 2] = lin2di(c2);
         return;
     }
-    if (phys) {
-        float cc[3] = {c0, c1, c2}, out[3];
-        const float mn[3] = {0.055f, 0.060f, 0.065f}, mx[3] = {4.05f, 4.10f, 4.15f}, md[3] = {0.8404f, 0.88f, 0.92f}, sc[3] = {0.84f, 0.86f, 0.88f};
-        const float peGrey = 2.20f - 0.7575f * 3.321928095f;
-        for (int k = 0; k < 3; ++k) {
-            float negD = mode == 2 ? physScanDensity(cc[k]) : -log10(fmax(cc[k], 1.0e-6f));   /* Print mode: input is the scan */
-            float light = P[PI_PHY_PLIGHT_R + k], lin;
-            if (P[PI_PHY_PRINT_STOCK] > 0.5f) lin = physScan(negD, light);
-            else {
-                float pe = 2.20f - negD * 3.321928095f + light;
-                float pc = (pe - peGrey) * P[PI_PHY_PRINT_CONTRAST] + peGrey;
-                float x = clampf((pc - md[k]) / sc[k], -18.0f, 18.0f);
-                float pd = mn[k] + (mx[k] - mn[k]) / (1.0f + exp(-x));
-                lin = pow(10.0f, -(clampf(pd, 0.0f, 3.5f) - mn[k]));
+    if (phys) {          /* PhysicalFilm.h physicalPrintDensity: scan, 2383 print (datasheet) or reversal projection */
+        float cc[3] = {c0, c1, c2}, d[3], out[3];
+        int scan = P[PI_PHY_PRINT_STOCK] > 0.5f, rev = P[PI_PHY_REV] > 0.5f;
+        for (int k = 0; k < 3; ++k) d[k] = mode == 2 ? physScanDensity(cc[k], P[PI_PHY_SREF + k], P[PI_PHY_SSLOPE + k]) : cc[k];   /* Print mode: input is the scan */
+        if (scan) {
+            for (int k = 0; k < 3; ++k) out[k] = pow(fmax(physScan(d[k], P[PI_PHY_PLIGHT_R + k], P[PI_PHY_SREF + k], P[PI_PHY_SSLOPE + k]), 0.0f), 1.0f / 2.4f);
+        } else {
+            float a[3], v[3], t[3];
+            if (rev) {
+                for (int k = 0; k < 3; ++k) a[k] = d[k] - P[PI_PHY_PDMIN + k];
+                for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
+                for (int k = 0; k < 3; ++k) v[k] = (v[k] - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k] + P[PI_PHY_PLIGHT_R + k];
+            } else {
+                float e[3], pb = P[PI_PHY_PBLEACH];
+                for (int k = 0; k < 3; ++k) {
+                    float pd = P[PI_PHY_TMAT + k * 3] * d[0] + P[PI_PHY_TMAT + k * 3 + 1] * d[1] + P[PI_PHY_TMAT + k * 3 + 2] * d[2];
+                    float pe = 2.20f - pd * 3.321928095f + P[PI_PHY_PLIGHT_R + k];
+                    if (P[PI_PHY_FLASH + k] > 0.0f) pe = log2(exp2(pe) + P[PI_PHY_FLASH + k]);
+                    float pc = (pe - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k];
+                    e[k] = physTab(P, PI_PHY_PCURVE + k * PHY_PRINT_N, PHY_PRINT_N, P[PI_PHY_PX0], P[PI_PHY_PDX], pc);
+                }
+                if (pb > 0.0f) {      /* retained silver */
+                    float silver = pb * 0.35f * fmax(0.0f, (e[0] - P[PI_PHY_PDMIN] + e[1] - P[PI_PHY_PDMIN + 1] + e[2] - P[PI_PHY_PDMIN + 2]) / 3.0f);
+                    for (int k = 0; k < 3; ++k) e[k] += silver;
+                }
+                for (int k = 0; k < 3; ++k) a[k] = e[k] - P[PI_PHY_PDMIN + k];
+                for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
             }
-            out[k] = pow(fmax(lin, 0.0f), 1.0f / 2.4f);
+            for (int k = 0; k < 3; ++k) t[k] = pow(10.0f, -clampf(v[k], -1.0f, 6.0f));
+            for (int k = 0; k < 3; ++k) out[k] = pow(fmax(P[PI_PHY_M + k * 3] * t[0] + P[PI_PHY_M + k * 3 + 1] * t[1] + P[PI_PHY_M + k * 3 + 2] * t[2], 0.0f), 1.0f / 2.4f);
+            if (P[PI_PHY_PMONO] > 0.5f) { out[0] = out[1]; out[2] = out[1]; }      /* black-and-white: neutral */
         }
         float e[3]; dispEncode(out[0], out[1], out[2], P, e);
         dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2]; return;

@@ -86,7 +86,7 @@ public:
     EmuDevice() {
 #define R(n) k_[#n] = wrap(n)
         R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_boxHd); R(k_boxVd); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_madd); R(k_logluma);
-        R(k_acut_apply); R(k_hal_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_physical_neg); R(k_noise); R(k_scale);
+        R(k_acut_apply); R(k_hal_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_phys_layers); R(k_phys_dir); R(k_phys_finish); R(k_noise); R(k_scale);
         R(k_grain_apply); R(k_dust); R(k_lab); R(k_output); R(k_camc_video); R(k_camc_out);
 #undef R
     }
