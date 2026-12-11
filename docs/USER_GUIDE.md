@@ -41,7 +41,7 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 1. Color 페이지 > Effects > OpenFX > **CoGem Pro**를 노드에 끌어다 놓습니다.
 2. **Source**를 촬영한 영상의 색공간에 맞춥니다(14장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`, Resolve의 DaVinci Wide Gamut 작업 공간이면 `DaVinci Intermediate / DaVinci Wide Gamut`입니다.
 3. Display 그룹의 **Output**을 타임라인의 출력 색공간에 맞춥니다(보통 Rec.709).
-4. **Look** 메뉴에서 룩을 고르거나 `< Previous Look` / `Next Look >` 버튼으로 하나씩 넘겨 봅니다. 룩을 고르면 Film Engine이 자동으로 **Physical density**가 됩니다.
+4. **Look** 메뉴에서 룩을 고르거나 `< Previous Look` / `Next Look >` 버튼으로 하나씩 넘겨 봅니다. Film Engine은 기본값과 모든 룩이 **Physical density**입니다.
 5. 할레이션, 그레인, 먼지 같은 질감을 원하는 만큼 조절합니다. 슬라이더를 바꿔도 룩 이름은 그대로 유지됩니다.
 6. 같은 색감을 다른 곳에서 쓰려면 맨 아래 **LUT Generator**에서 `.cube` 파일을 만듭니다(13장).
 
@@ -137,13 +137,13 @@ Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록
 
 | 이름 | 기본값 | 설명 |
 |---|---|---|
-| Film Engine | Look-based | 필름을 계산하는 방식. 아래 설명 참고. 룩을 고르면 Physical density가 됩니다. Halation & Grain Only와 Camcorder 모드에서는 쓰이지 않아 비활성화됩니다. |
+| Film Engine | Physical density | 필름을 계산하는 방식. 아래 설명 참고. 모든 룩도 Physical density를 씁니다. Halation & Grain Only와 Camcorder 모드에서는 쓰이지 않아 비활성화됩니다. |
 | Stock | Neutral | 필름 스톡(67종). 바꾸면 Look 메뉴가 Custom이 됩니다. |
 | Gamut Comp | 0.5 | 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다(Look-based 엔진). |
 
 ### Film Engine
 - **Physical density**: 필름처럼 노광량 → 네거티브 농도 → Kodak 2383 프린트 순서로 계산합니다. 제조사 데이터시트를 구한 18개 스톡은 실측 감광 곡선과 분광 감도를 씁니다. 나머지 스톡은 프리셋 값을 농도 모델로 바꿔 씁니다. 모든 룩이 이 엔진을 씁니다.
-- **Look-based**: 이전 버전의 스타일 기반 처리입니다. Lab과 Print 그룹의 항목(11장)이 이 엔진에서 쓰입니다.
+- **Look-based**: 이전 버전(1.4.1까지의 기본값)의 스타일 기반 처리입니다. Lab과 Print 그룹의 항목(11장)이 이 엔진에서 쓰입니다.
 
 ### Stock 메뉴 순서
 맨 앞의 기본 스타일 7개(**Neutral, Warm, Vivid, Vintage, Cross-Process, Bleach Bypass, B&W**)는 그대로 두고, 나머지는 이름의 알파벳 순서입니다. 숫자는 크기 순서라서 `Vision3 50D → 200T → 250D → 500T`처럼 나옵니다.
