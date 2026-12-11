@@ -26,6 +26,10 @@ inline float smooth01(float a, float b, float x) {
 }
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline float luma3(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+// A decoded input value made safe for the blurs. A NaN or infinite pixel from the host (another node, a damaged file) used to
+// spread through the running sums of every blur after it (halation, bloom, grain, acutance): one bad pixel turned the rest of its
+// line segment into NaN, i.e. a black or white streak. NaN -> 0, +-Inf and anything beyond +-65504 -> +-65504. Same in film_kernels.cl.
+inline float finiteIn(float v) { return v == v ? (v < -65504.0f ? -65504.0f : (v > 65504.0f ? 65504.0f : v)) : 0.0f; }
 inline float stopsOf(float lin) { return fastLog2(lin > 1e-6f ? lin : 1e-6f) + 2.47393119f; }
 inline float fromStops(float x) { return 0.18f * fastExp2(x); }
 
@@ -677,7 +681,7 @@ struct GrainLut {
     std::vector<float> mu;                                    // [k][s][x]
     bool used = false;
     float at(int k, float x, float sg) const {
-        float fx = clampf((x - x0) / dx, 0.0f, (float)(NX - 1)), fs = smax > 0.0f ? clampf(sg / smax * (NS - 1), 0.0f, (float)(NS - 1)) : 0.0f;
+        float fx = physicalTableIndex((x - x0) / dx, (float)(NX - 1)), fs = smax > 0.0f ? physicalTableIndex(sg / smax * (NS - 1), (float)(NS - 1)) : 0.0f;   // NaN-safe
         int ix = std::min((int)fx, NX - 2), is = std::min((int)fs, NS - 2);
         fx -= (float)ix; fs -= (float)is;
         const float* m = &mu[((size_t)k * NS + is) * NX + ix];
@@ -834,6 +838,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             apply(CM.toWork[P.srcSpace], v, o);
             R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
         }
+        R[i] = finiteIn(R[i]); G[i] = finiteIn(G[i]); B[i] = finiteIn(B[i]);
     }
     });
 

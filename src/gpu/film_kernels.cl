@@ -10,6 +10,10 @@
 
 /* ------------------------------------------------------------------ helpers */
 static float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+/* table position clamped to 0..hi; NaN (a NaN pixel from the host) gives 0, so it can never index outside the table */
+static float clampIdx(float v, float hi) { return v > 0.0f ? (v < hi ? v : hi) : 0.0f; }
+/* decoded input: NaN -> 0, +-Inf and huge values -> +-65504 (FilmEngine.h finiteIn) */
+static float finiteIn(float v) { return v == v ? (v < -65504.0f ? -65504.0f : (v > 65504.0f ? 65504.0f : v)) : 0.0f; }
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 static float smooth01(float a, float b, float x) {
     float t = clampf((x - a) / (b - a), 0.0f, 1.0f);
@@ -241,6 +245,7 @@ __kernel void k_decode(__global const float* src, __global float* R, __global fl
         g = P[PI_TOWORK + 3] * v0 + P[PI_TOWORK + 4] * v1 + P[PI_TOWORK + 5] * v2;
         b = P[PI_TOWORK + 6] * v0 + P[PI_TOWORK + 7] * v1 + P[PI_TOWORK + 8] * v2;
     }
+    r = finiteIn(r); g = finiteIn(g); b = finiteIn(b);
     if (mode != 2) { r *= P[PI_GAIN_R]; g *= P[PI_GAIN_G]; b *= P[PI_GAIN_B]; }
     R[i] = r; G[i] = g; B[i] = b;
 }
@@ -503,7 +508,7 @@ static float physTabSlope(__constant float* P, int o, int n, int i) {
     return fabs(sum) > 1.0e-12f ? (2.0f * a * b / sum) : 0.0f;
 }
 static float physTab(__constant float* P, int o, int n, float x0, float dx, float x) {
-    float f = clampf((x - x0) / dx, 0.0f, (float)(n - 1));
+    float f = clampIdx((x - x0) / dx, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
     float f2 = f * f, f3 = f2 * f;
@@ -583,8 +588,8 @@ __kernel void k_scale(__global float* a, float g) {
 
 /* grain: exposure-preserving shift table (FilmEngine.h GrainLut: 193 exposures x 24 grain sigmas per channel, bilinear) */
 static float grainLutAt(__global const float* lut, int k, float x, float sg, __constant float* P) {
-    float fx = clampf((x - P[PI_GL_X0]) / P[PI_GL_DX], 0.0f, 192.0f);
-    float fs = P[PI_GL_SMAX] > 0.0f ? clampf(sg / P[PI_GL_SMAX] * 23.0f, 0.0f, 23.0f) : 0.0f;
+    float fx = clampIdx((x - P[PI_GL_X0]) / P[PI_GL_DX], 192.0f);
+    float fs = P[PI_GL_SMAX] > 0.0f ? clampIdx(sg / P[PI_GL_SMAX] * 23.0f, 23.0f) : 0.0f;
     int ix = (int)fx, is = (int)fs;
     ix = ix < 191 ? ix : 191; is = is < 22 ? is : 22;
     fx -= (float)ix; fs -= (float)is;

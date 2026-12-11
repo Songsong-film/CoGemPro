@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 using namespace film;
@@ -1423,6 +1424,58 @@ int main(int argc, char** argv) {
         ok &= okIso && okDen && okMean;
         std::printf("Bleach Bypass grain: grain sd %.4f -> %.4f (30%%) -> %.4f (Full), colour %.4f -> %.4f -> %.4f, neighbour corr %.2f -> %.2f, "
                     "silver gain dark x%.2f / bright x%.2f, ISO ignored, mean kept %s\n", s0, s3, sf, c0, c3, cf, k0, kf, sb / sd, sfb / s0b, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // NaN / infinite input pixels (a broken upstream node or file): no crash (a NaN used to index the datasheet curve tables
+    // far out of range), and the bad pixel does not spread along the blurs' running sums into a streak.
+    {
+        const int W = 96, H = 48;
+        bool ok = true; int bad = 0; double worst = 0;
+        for (int variant = 0; variant < 8; ++variant) {
+            film::Params p; p.instanceSeed = 3; p.time = 2; p.engineMode = variant & 1; p.negStock = (variant & 2) ? 8 : 20;
+            p.mode = (variant >> 1) == 3 ? film::MODE_HG_ONLY : ((variant >> 2) ? film::MODE_NEG_ONLY : film::MODE_FULL);
+            p.bloomEnable = true; p.auraStrength = 0.5f; p.fineDetail = 0.4f; p.coarseDetail = 0.3f; p.physicalDir = 0.6f;
+            std::vector<float> src((size_t)W * H * 4), clean, dirty((size_t)W * H * 4), a((size_t)W * H * 4), b((size_t)W * H * 4);
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                float* q = &src[((size_t)y * W + x) * 4];
+                const float v = (x > 30 && x < 50 && y > 10 && y < 30) ? 4.0f : 0.1f + 0.002f * x;
+                for (int c = 0; c < 3; ++c) q[c] = film::srcEncode(p.srcSpace, v * (1.0f - 0.2f * c));
+                q[3] = 1.0f;
+            }
+            clean = src;
+            const float nanv = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+            const int px[3][2] = {{10, 5}, {70, 20}, {40, 40}};
+            for (int k = 0; k < 3; ++k) { float* q = &src[((size_t)px[k][1] * W + px[k][0]) * 4]; q[0] = k == 0 ? nanv : (k == 1 ? inf : -inf); q[1] = k == 0 ? nanv : inf; q[2] = k == 0 ? nanv : -inf; }   // 0: NaN, 1 / 2: infinities
+            for (int k = 0; k < 3; ++k) { float* q = &clean[((size_t)px[k][1] * W + px[k][0]) * 4]; q[0] = q[1] = q[2] = 0.0f; }
+            film::renderFrame(p, src.data(), a.data(), W, H);
+            film::renderFrame(p, clean.data(), b.data(), W, H);
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (!std::isfinite(a[i])) { ++bad; continue; }
+                const size_t pix = i / 4; const int x = (int)(pix % W), y = (int)(pix / W);
+                bool nearBad = false;      // pixels within the blur reach of the clamped (huge) infinite pixels may differ
+                for (int k = 0; k < 3; ++k) nearBad |= std::abs(x - px[k][0]) < 30 && std::abs(y - px[k][1]) < 30 && k != 0;
+                if (!nearBad) worst = std::max(worst, (double)std::fabs(a[i] - b[i]));
+            }
+        }
+        ok = bad == 0 && worst < 1e-5;
+        std::printf("NaN / Inf input pixels: %d non-finite outputs, NaN pixel = black pixel (max diff %.1e) %s\n", bad, worst, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Windows file names: the Save To path is UTF-8 (OpenFX) and is converted to UTF-16 for _wfopen; the home folder back to UTF-8
+    {
+        bool ok = true;
+        const std::string ko = "C:\\Users\\\xEC\x86\xA1\xEC\x9D\xB8\xEC\x84\xAD\\LUT \xF0\x9F\x8E\x9E.cube";   // Korean name + an emoji (surrogate pair)
+        std::u16string w;
+        ok &= film::utf8ToUtf16(ko, w) && film::utf16ToUtf8(w) == ko;
+        ok &= ko.size() == 32 && w.size() == 24;          // 3 Korean letters: 3 bytes -> 1 unit each; emoji: 4 bytes -> 2 units
+        ok &= w[9] == (char16_t)0xC1A1;                    // U+C1A1
+        ok &= !film::utf8ToUtf16(std::string("\xC0\xAF"), w) && !film::utf8ToUtf16(std::string("\xED\xA0\x80"), w) && !film::utf8ToUtf16(std::string("abc\xE2\x82"), w);
+        // the file is written through the same path on every system
+        const std::string path = "openfilm_test_\xED\x95\x9C\xEA\xB8\x80.cube";
+        ok &= film::writeTextFile(path, "x\n");
+        { FILE* f = film::openFileUtf8(path, "rb"); ok &= f != nullptr; if (f) std::fclose(f); }
+        std::remove(path.c_str());
+        std::printf("UTF-8 file names (Korean folder names on Windows): %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);

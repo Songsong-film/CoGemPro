@@ -1,6 +1,7 @@
 // CoGem Pro - bake the colour part of the current settings into a 3D LUT (.cube)
 #pragma once
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "FilmEngine.h"
@@ -55,8 +56,77 @@ inline std::string cubeText(const std::vector<float>& lut, int N, const std::str
     return s;
 }
 
+// UTF-8 <-> UTF-16 (Windows file names). OpenFX strings, and so the Save To path and the Result text, are UTF-8. On Windows the
+// narrow fopen / getenv use the ANSI code page instead, so a folder with Korean (or any non-ASCII) letters in its name - including
+// a user folder such as C:\Users\<Korean name> - could not be written ("Could not write ...") or showed as broken text.
+// false: s is not valid UTF-8.
+inline bool utf8ToUtf16(const std::string& s, std::u16string& w) {
+    w.clear();
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = (unsigned char)s[i];
+        unsigned cp, n;
+        if (c < 0x80) { cp = c; n = 0; }
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 3; }
+        else return false;
+        if (i + n >= s.size()) return false;
+        for (unsigned k = 1; k <= n; ++k) {
+            const unsigned char d = (unsigned char)s[i + k];
+            if ((d & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (d & 0x3F);
+        }
+        static const unsigned kMin[4] = {0, 0x80, 0x800, 0x10000};
+        if (cp < kMin[n] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+        if (cp >= 0x10000) { cp -= 0x10000; w += (char16_t)(0xD800 + (cp >> 10)); w += (char16_t)(0xDC00 + (cp & 0x3FF)); }
+        else w += (char16_t)cp;
+        i += n + 1;
+    }
+    return true;
+}
+inline std::string utf16ToUtf8(const std::u16string& w) {
+    std::string s;
+    for (size_t i = 0; i < w.size(); ++i) {
+        unsigned cp = w[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < w.size() && w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (w[i + 1] - 0xDC00); ++i;
+        } else if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
+        if (cp < 0x80) s += (char)cp;
+        else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
+        else if (cp < 0x10000) { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+        else { s += (char)(0xF0 | (cp >> 18)); s += (char)(0x80 | ((cp >> 12) & 0x3F)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+    }
+    return s;
+}
+
+// the user's home folder as UTF-8 (Windows: USERPROFILE, read as UTF-16); empty if unknown
+inline std::string homeFolderUtf8() {
+#if defined(_WIN32)
+    const wchar_t* h = _wgetenv(L"USERPROFILE");
+    if (!h || !*h) return std::string();
+    std::u16string w;
+    for (; *h; ++h) w += (char16_t)*h;
+    return utf16ToUtf8(w);
+#else
+    const char* h = std::getenv("HOME");
+    return h ? std::string(h) : std::string();
+#endif
+}
+
+// path: UTF-8
+inline FILE* openFileUtf8(const std::string& path, const char* mode) {
+#if defined(_WIN32)
+    std::u16string w, m;
+    if (utf8ToUtf16(path, w) && utf8ToUtf16(mode, m)) {
+        const std::wstring wp(w.begin(), w.end()), wm(m.begin(), m.end());
+        return _wfopen(wp.c_str(), wm.c_str());
+    }
+#endif
+    return std::fopen(path.c_str(), mode);   // other systems take UTF-8 file names as they are (Windows: not valid UTF-8)
+}
+
 inline bool writeTextFile(const std::string& path, const std::string& text) {
-    FILE* f = std::fopen(path.c_str(), "wb");
+    FILE* f = openFileUtf8(path, "wb");
     if (!f) return false;
     const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     return std::fclose(f) == 0 && ok;

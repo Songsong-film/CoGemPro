@@ -148,6 +148,24 @@ int main() {
         if (!good) ++fails;
     }
     film::gpu::Renderer::directBoxMax() = 12;
+    {   // NaN / infinite input pixels: the GPU cleans them like the CPU (no NaN streaks along the blurs, no table index out of range)
+        bool ok = true; double maxd = 0;
+        for (int v = 0; v < 4; ++v) {
+            Params p; p.instanceSeed = 77; p.time = 3; p.engineMode = v & 1; p.negStock = (v & 2) ? 20 : 8; p.bloomEnable = true; p.auraStrength = 0.4f;
+            p.fineDetail = 0.3f; p.physicalDir = 0.5f;
+            const int W = 160, H = 90;
+            std::vector<float> src, cpu((size_t)W * H * 4), gpuOut((size_t)W * H * 4, -9.f);
+            makeScene(src, W, H, p.srcSpace);
+            for (int k = 0; k < 40; ++k) { float* q = &src[((size_t)((k * 37) % H) * W + (size_t)((k * 53) % W)) * 4]; q[k % 3] = (k & 1) ? NAN : (k & 2 ? INFINITY : -INFINITY); }
+            film::renderFrame(p, src.data(), cpu.data(), W, H);
+            film::gpu::Renderer r(dev);
+            ok &= r.render(p, src.data(), gpuOut.data(), W, H);
+            for (size_t k = 0; k < cpu.size(); ++k) { if (!std::isfinite(cpu[k]) || !std::isfinite(gpuOut[k])) { ok = false; break; } maxd = std::max(maxd, (double)std::fabs(cpu[k] - gpuOut[k])); }
+        }
+        ok &= maxd < 6e-3;
+        std::printf("NaN / Inf input pixels: CPU and GPU finite, max diff %.2e  %s\n", maxd, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // buffer pool: a steady size reuses its buffers; after a size change the old size is given back within a few frames
     {
         film::gpu::Renderer r(dev); Params p; p.instanceSeed = 9;

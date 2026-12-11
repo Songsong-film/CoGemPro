@@ -450,7 +450,7 @@ Halation Style, Grain Gauge, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 
 - 드라이버(`nvcuda`, `OpenCL`)와 시스템 Metal 프레임워크는 실행 시점에 찾습니다. 커널은 하나(`src/gpu/film_kernels.cl`)이고, Metal(MSL)로는 실행 시점에 자동 변환합니다. CUDA용은 빌드할 때 미리 변환해 PTX로 컴파일해 둡니다(13장).
 - **CUDA는 NVIDIA 드라이버만 있으면 됩니다.** 커널은 빌드할 때 PTX(compute_52, GTX 900 시리즈 이후 모든 NVIDIA GPU)로 미리 컴파일되어 플러그인에 들어 있고, 드라이버가 처음 실행할 때 설치된 GPU에 맞게 변환합니다. 특정 GPU용 설정은 없습니다. 공식 빌드는 CUDA 12.0으로 만들므로 드라이버 527.41(Windows) / 525.60(Linux) 이상이 필요합니다. 드라이버가 더 오래되어 PTX를 읽지 못하면 CUDA Toolkit의 NVRTC가 있을 때 실행 시점에 컴파일하고, 그것도 없으면 OpenCL(자체 장치 경로) 또는 CPU 엔진(Resolve GPU 프레임 경로)으로 처리합니다. 로그에 `Using the precompiled CUDA kernels`가 있으면 미리 컴파일된 커널로 동작 중입니다.
-- **자체 테스트**: 각 백엔드는 처음 쓰기 전에 **두 장**을 GPU와 CPU로 각각 렌더링해 비교하고, 하나라도 어긋나면 그 백엔드를 쓰지 않고 CPU로 처리합니다. 한 장은 작은 이미지(96x54), 다른 한 장은 960x540 프레임으로 줄을 여러 구간으로 나눈 블러, 해상도를 낮춰 하는 블러(할레이션 최대 반경, 블룸, 아우라, 아큐턴스), 그레인 Size 경로를 모두 켠 것입니다.
+- **자체 테스트**: 각 백엔드는 처음 쓰기 전에 **세 장**을 GPU와 CPU로 각각 렌더링해 비교하고, 하나라도 어긋나면 그 백엔드를 쓰지 않고 CPU로 처리합니다. 작은 이미지(96x54), Camcorder 모드(160x90), 그리고 960x540 프레임으로 줄을 여러 구간으로 나눈 블러, 해상도를 낮춰 하는 블러(할레이션 최대 반경, 블룸, 아우라, 아큐턴스), 그레인 Size 경로를 모두 켠 것입니다.
 - **로그**: `%TEMP%\CoGemPro_gpu.log`(Windows) 또는 `/tmp/CoGemPro_gpu.log`(Linux/macOS). 어떤 백엔드가 선택됐는지, 자체 테스트의 `Self-test (...)` 줄과 `FAILED` 여부, 실패 원인이 적힙니다.
 - **환경변수**: `OPENFILM_GPU_BACKEND=cuda|opencl|metal|cpu`(백엔드 강제, 진단용), `OPENFILM_DISABLE_HOST_GPU=1`(Resolve GPU 프레임 경로 끄기), `OPENFILM_THREADS=N`(CPU 스레드 수, 기본은 전체 코어).
 
@@ -467,13 +467,13 @@ Halation Style, Grain Gauge, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 - **그레인 Size/Softness**: 입자는 1픽셀보다 작아질 수 없습니다. HD의 기본 35mm 그레인은 이미 1픽셀 수준이라 Size를 1.0 아래로 내려도 변화가 거의 없고, Softness를 기본값 아래로 내리면 더 가늘어지는 대신 가장자리가 또렷한 거친 입자가 됩니다.
 - **CPU 경로**는 느립니다(해상도와 코어 수에 따라 다름). 실시간 재생은 GPU 경로를 권장하고, CPU는 캐시나 렌더용으로 생각하세요. 4K는 메모리를 많이 씁니다.
 - **출력 인코딩**은 Display 설정 그대로이므로 타임라인의 출력 색공간과 맞추세요.
-- **구현하지 않은 것**: 실측 필름 스톡 라이브러리(대신 근사 스톡 45종), Photo Mode, ACES / DaVinci Color Management(RCM) 전용 디스플레이 옵션, 100개 이상의 Looks 라이브러리(대신 23개 룩). Lab의 알고리즘 등 설명서에 수식이 없는 부분은 **제가 해석해서 새로 만든 것**입니다.
+- **구현하지 않은 것**: 전체 스톡의 실측 라이브러리(스톡 67종 중 Physical density 엔진에서 제조사 데이터시트 곡선을 쓰는 것은 18종, 나머지는 근사 프리셋), Photo Mode, ACES / DaVinci Color Management(RCM) 전용 디스플레이 옵션, 100개 이상의 Looks 라이브러리(대신 23개 룩). Lab의 알고리즘 등 설명서에 수식이 없는 부분은 **제가 해석해서 새로 만든 것**입니다.
 
 ## 12. 저장된 프로젝트와 호환성
 - **1.4.0 변경**: Camcorder 그룹이 Print 아래로 옮겨졌고(저장된 설정에는 영향 없음), 먼지, 머리카락, 스크래치의 양이 이전의 절반이 되었습니다. 이전 프로젝트에서 같은 설정이라도 흠집이 절반만 나옵니다.
 - 파라미터 ID와 메뉴 항목 순서는 바꾸지 않고, 새 항목은 메뉴 맨 뒤에 추가하는 방식으로 만들었습니다. 그래서 이전 버전에서 저장한 프로젝트의 설정이 유지됩니다.
 - Halation과 Grain 메뉴를 재구성하면서 다음 이전 파라미터는 **숨겨진 채로 남아 있습니다**: Halation Sharpness(이전 범위 0~1), Grain의 Shadows / Midtones / Highlights / Softness / Saturation(이전 범위), Gauge / ISO / Dust 메뉴. Grain Style과 Dust Enabled / Style 메뉴가 이 값들을 대신 써 줍니다.
-- 이전에 저장한 프로젝트에서 **Halation Sharpness와 Grain의 Shadows / Midtones / Highlights / Softness / Saturation에 바꿔 둔 값은 새 슬라이더로 옮겨지지 않고 기본값으로 돌아갑니다.** 이전에 정한 Gauge, ISO, Dust 단계는 그대로 적용되지만, 화면의 Style과 Dust 메뉴는 한 번 건드리기 전까지 기본값으로 보일 수 있습니다.
+- 이전에 저장한 프로젝트에서 **Halation Sharpness와 Grain의 Shadows / Midtones / Highlights / Softness / Saturation에 바꿔 둔 값은 새 슬라이더로 옮겨지지 않고 기본값으로 돌아갑니다.** 이전에 정한 Gauge, ISO, Dust 단계는 그대로 적용되고, 프로젝트를 열 때 화면의 Style, Gauge, Dust Enabled / Style 메뉴도 그 값으로 맞춰집니다.
 - 새 슬라이더가 이전 값과 대응하는 방식: Shadows와 Midtones = 입자량 x (1 + 값), Highlights = 입자량 x 값, Softness와 Saturation과 Sharpness = 이전 기본값에서 +-0.5 x 값. 그래서 기본값으로 만든 결과는 이전과 같습니다.
 
 ## 13. 개발자용: 빌드, 테스트, 서명
@@ -505,6 +505,13 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전 (1.4.1 이후)
+- **코드 리뷰 수정**:
+  - **NaN / 무한대 입력**: 앞 노드나 손상된 파일에서 NaN 픽셀이 들어오면 Physical density 엔진이 감광곡선 표 밖을 읽어 플러그인(과 Resolve)이 멈출 수 있었습니다. 또 NaN이나 무한대 픽셀 하나가 할레이션, 블룸, 그레인, 아큐턴스 블러의 누적합을 타고 그 줄의 나머지 구간을 NaN(검거나 흰 가로줄)으로 만들었습니다. 이제 디코드 직후 NaN은 0, 무한대와 ±65504를 넘는 값은 ±65504로 바꿉니다(CPU와 GPU 같은 식). 정상 프레임의 결과는 바뀌지 않습니다.
+  - **Metal**: 셰이더를 fast math 없이 컴파일합니다. Metal은 기본으로 fast math를 켜서 블러 누적합의 오차 보정(Kahan) 항이 지워질 수 있고 exp / log / pow 정밀도도 달랐습니다(CUDA, OpenCL, CPU는 원래 IEEE 규칙).
+  - **LUT 저장 경로(Windows)**: Save To 경로와 기본 저장 폴더를 UTF-8 / UTF-16으로 다룹니다. 한글 등 ASCII가 아닌 문자가 들어간 폴더(사용자 이름이 한글인 `C:\Users\...` 포함)에 저장하지 못하거나 Result 칸 글자가 깨지던 문제를 고쳤습니다.
+  - **색 행렬 초기화**: 여러 렌더 스레드가 처음에 동시에 색공간 행렬을 만들 때 다른 스레드가 덜 만들어진 행렬을 읽을 수 있던 경쟁 상태를 없앴습니다.
+  - **Dust Enabled(이전 프로젝트)**: 체크박스가 생기기 전에 저장한 프로젝트를 열면 먼지는 나오는데 체크박스가 꺼져 있고 Style이 비활성으로 보였습니다. 이제 열 때 저장된 먼지 값에 맞춰집니다.
+  - **Source / Stock 메뉴**: 한 메뉴를 바꾸면 그 메뉴의 숨김 값만 씁니다(이전에는 둘 다 다시 써서 다른 쪽에 오래된 값이 들어갈 수 있었음). 호스트가 숨김 값을 바꾸면(실행 취소 등) 화면 메뉴가 따라갑니다.
 - **Film Engine 기본값을 Physical density로**: 새로 넣은 플러그인과 Look이 Custom인 상태가 모든 룩과 같은 Physical density 엔진으로 시작합니다. 메뉴 번호(0 = Look-based, 1 = Physical density)와 파라미터 이름은 그대로이므로 저장된 프로젝트는 저장된 값을 씁니다. Look-based는 메뉴에서 계속 고를 수 있습니다.
 
 ### 1.4.1
