@@ -44,7 +44,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 - 설치 후 **Resolve를 다시 시작**하세요.
 
 ## 3. 빠른 시작
-**Film Engine 선택:** **Look-based**는 기존 룩 처리 경로입니다. **Physical density**를 선택하면 기존 67개 필름 프리셋 중 선택한 스톡의 특성을 공통 네거티브 농도 모델로 변환해 처리하고, 프린트/스캔 단계를 거칩니다. Physical density에서도 Negative 메뉴의 필름 스톡 선택을 그대로 사용하며, CUDA·OpenCL·Metal GPU 경로를 지원합니다. 프로파일 값은 기존 룩 파라미터에서 변환한 근사값이며 실측 감광곡선은 아닙니다(16장 참고).
+**Film Engine 선택:** 기본값은 **Physical density**입니다(1.4.1까지는 Look-based). **Look-based**는 기존 룩 처리 경로입니다. **Physical density**를 선택하면 기존 67개 필름 프리셋 중 선택한 스톡의 특성을 공통 네거티브 농도 모델로 변환해 처리하고, 프린트/스캔 단계를 거칩니다. Physical density에서도 Negative 메뉴의 필름 스톡 선택을 그대로 사용하며, CUDA·OpenCL·Metal GPU 경로를 지원합니다. 프로파일 값은 기존 룩 파라미터에서 변환한 근사값이며 실측 감광곡선은 아닙니다(16장 참고).
 
 1. Color 페이지 > Effects > OpenFX > CoGem Pro > **CoGem Pro**를 노드에 적용합니다.
 2. **Source**를 영상의 색공간에 맞춥니다(8장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`입니다. 타임라인의 출력 색공간에 맞게 **Display**(Display 그룹의 Output)도 확인하세요.
@@ -76,7 +76,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Mode | 메뉴 5개 | Full | 처리 방식. Full / Negative / Print / Halation & Grain Only / Camcorder (4장 참고). |
-| Film Engine | 메뉴 2개 | Look-based | 기존 스타일 기반 엔진 또는 별도 농도 기반 Physical density 엔진을 선택합니다. 기존 67개 스톡 모두 이 엔진에서 처리할 수 있습니다. |
+| Film Engine | 메뉴 2개 | Physical density | 기존 스타일 기반 엔진 또는 별도 농도 기반 Physical density 엔진을 선택합니다. 기존 67개 스톡 모두 이 엔진에서 처리할 수 있습니다. |
 | Source | 메뉴 23개 | DaVinci Intermediate / DaVinci Wide Gamut | 입력 영상의 색공간(로그 커브와 게이머트). 반드시 소스에 맞춰야 합니다(8장). Halation & Grain Only에서는 Rec.709 Gamma 2.4 / Rec.709로 고정되어 비활성화됩니다. |
 | Use GPU | 켜짐/꺼짐 | 켜짐 | Look-based 및 Physical density 엔진에서 CUDA / OpenCL / Metal GPU 사용. 실패 시 CPU로 폴백합니다. |
 | Look | 메뉴 24개 | Custom | 룩 프리셋. 고르면 그 룩의 값이 실제 파라미터에 기록되고, 이후 자유롭게 수정할 수 있습니다(6장). |
@@ -504,6 +504,9 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 다음 버전 (1.4.1 이후)
+- **Film Engine 기본값을 Physical density로**: 새로 넣은 플러그인과 Look이 Custom인 상태가 모든 룩과 같은 Physical density 엔진으로 시작합니다. 메뉴 번호(0 = Look-based, 1 = Physical density)와 파라미터 이름은 그대로이므로 저장된 프로젝트는 저장된 값을 씁니다. Look-based는 메뉴에서 계속 고를 수 있습니다.
+
 ### 1.4.1
 - **Look이 Custom으로 바뀌는 조건**: 룩을 고른 뒤 Negative의 Stock을 바꿀 때만 Custom이 됩니다. 다른 항목은 바꿔도 룩 이름이 유지됩니다.
 - **감광곡선 보간**: 네거티브, 리버설, Kodak 2383 표를 선형 대신 단조 3차 보간(PCHIP)으로 읽습니다. 데이터시트 샘플값은 그대로이고 샘플 사이에서 기울기가 꺾이지 않습니다(선형과의 차이 0.008D 이하). CPU와 GPU가 같은 식입니다.
@@ -622,7 +625,7 @@ spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다
 
 ## 16. Physical Film Engine (1.3.1, 1.3.2 수정, 1.4.0 현상·프린트 효과와 데이터시트 프로파일)
 
-상단의 **Film Engine → Physical density**를 선택하면 기존 67개 스톡 프리셋 모두가 공통 농도 기반 파이프라인으로 처리됩니다. Look-based 경로를 별도로 유지하므로 기존 프로젝트의 기본 동작은 바뀌지 않습니다.
+**Film Engine → Physical density**(새로 넣은 플러그인의 기본값)에서는 기존 67개 스톡 프리셋 모두가 공통 농도 기반 파이프라인으로 처리됩니다. Look-based 경로는 별도로 유지하며, 이미 저장된 노드는 저장된 Film Engine 값을 그대로 씁니다.
 
 ### 처리 흐름
 

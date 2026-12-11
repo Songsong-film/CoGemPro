@@ -66,7 +66,9 @@ static const ParamDef kDefs[] = {
     {PT_D, "camTint", "Tint", "grpCamera", 0, -100, 100, nullptr},
 
     // ---- negative colour & tone
-    {PT_C, "engineMode", "Film Engine", "grpNegative", 0, 0, 0, "Look-based|Physical density"},
+    // Film Engine defaults to Physical density (Look-based up to 1.4.1), the same engine every Look uses. The menu order stays
+    // 0 = Look-based, 1 = Physical density, so saved values keep their meaning
+    {PT_C, "engineMode", "Film Engine", "grpNegative", 1, 0, 0, "Look-based|Physical density"},
     // Stock: the shown menu is Neutral .. B&W in the old order, then the other stocks alphabetically; the hidden negStock keeps the old
     // numbering (what the engine reads, the Looks write and saved projects store)
     {PT_C, "stockMenu", "Stock", "grpNegative", 0, 0, 0,

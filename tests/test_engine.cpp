@@ -913,6 +913,24 @@ int main(int argc, char** argv) {
         std::printf("1.4.1: Source / Stock menus sorted (hidden numbering unchanged), Film Engine in Negative %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    {   // Film Engine defaults to Physical density (the engine of every Look); the menu numbering is unchanged for saved projects
+        auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        const film::ParamDef* e = def("engineMode");
+        bool ok = e && e->type == film::PT_C && (int)e->def == 1 && !e->hidden && !std::strcmp(e->opts, "Look-based|Physical density");
+        film::Params D = film::paramsFrom(
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+        ok &= D.engineMode == 1 && film::usesPhysicalFilm(D);
+        // a saved Look-based value still reads as Look-based
+        film::Params L = film::paramsFrom(
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+            [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+            [&](const char* n) { if (!std::strcmp(n, "engineMode")) return 0; const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+        ok &= L.engineMode == 0 && !film::usesPhysicalFilm(L);
+        std::printf("Film Engine default = Physical density, saved Look-based kept: %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // every parameter group starts closed
     {
         bool ok = true;
