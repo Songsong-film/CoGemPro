@@ -87,6 +87,22 @@ public:
                 else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
             }
         }
+        // groups a mode does not use: Halation & Grain Only has no camera stage and writes the Source encoding (no Display);
+        // Camcorder has no film stages (halation, bloom, grain, dust, weave, breath, acutance)
+        {
+            static const char* const kHgUnused[] = {"grpCamera", "grpDisplay"};
+            static const char* const kCamcUnused[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpDust", "grpGrainMore", "grpWeave", "grpAcutance"};
+            auto inList = [](const char* g, const char* const* list, size_t n) { for (size_t k = 0; k < n; ++k) if (!std::strcmp(g, list[k])) return true; return false; };
+            for (size_t i = 0; i < film::kNumDefs; ++i) {
+                const char* g = film::kDefs[i].group;
+                if (!g) continue;
+                const bool hgOff = inList(g, kHgUnused, sizeof(kHgUnused) / sizeof(kHgUnused[0]));
+                const bool camcOff = inList(g, kCamcUnused, sizeof(kCamcUnused) / sizeof(kCamcUnused[0]));
+                if (!hgOff && !camcOff) continue;
+                const bool on = !((hgOff && mode == film::MODE_HG_ONLY) || (camcOff && mode == film::MODE_CAMCORDER));
+                setDefEnabled(i, on);
+            }
+        }
         // the Camcorder controls only act in Mode = Camcorder
         for (size_t i = 0; i < film::kNumDefs; ++i)
             if (film::kDefs[i].group && std::strcmp(film::kDefs[i].group, "grpCamc") == 0) {
@@ -104,7 +120,13 @@ public:
         fetchBooleanParam("grainAutoTime")->getValue(autoTime);
         fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
         fetchBooleanParam("dustEnable")->getValue(dustOn);
-        fetchChoiceParam("dustLevel")->setEnabled(dustOn);
+        fetchChoiceParam("dustLevel")->setEnabled(dustOn && mode != film::MODE_CAMCORDER);
+    }
+    void setDefEnabled(size_t i, bool on) {
+        const film::ParamDef& d = film::kDefs[i];
+        if (d.type == film::PT_D) fetchDoubleParam(d.name)->setEnabled(on);
+        else if (d.type == film::PT_B) fetchBooleanParam(d.name)->setEnabled(on);
+        else if (d.type == film::PT_C) fetchChoiceParam(d.name)->setEnabled(on);
     }
 
     // The Grain Style menu and the Dust Enabled / Style controls are what the user sees; the engine reads the older gauge, ISO

@@ -512,7 +512,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
   - **색 행렬 초기화**: 여러 렌더 스레드가 처음에 동시에 색공간 행렬을 만들 때 다른 스레드가 덜 만들어진 행렬을 읽을 수 있던 경쟁 상태를 없앴습니다.
   - **Dust Enabled(이전 프로젝트)**: 체크박스가 생기기 전에 저장한 프로젝트를 열면 먼지는 나오는데 체크박스가 꺼져 있고 Style이 비활성으로 보였습니다. 이제 열 때 저장된 먼지 값에 맞춰집니다.
   - **Source / Stock 메뉴**: 한 메뉴를 바꾸면 그 메뉴의 숨김 값만 씁니다(이전에는 둘 다 다시 써서 다른 쪽에 오래된 값이 들어갈 수 있었음). 호스트가 숨김 값을 바꾸면(실행 취소 등) 화면 메뉴가 따라갑니다.
-- **쓰이지 않는 컨트롤 비활성화**: Halation & Grain Only와 Camcorder 모드에서는 Negative의 Stock과 Gamut Comp, Lab, Print 컨트롤이 회색으로 비활성화됩니다(값은 그대로 저장). Halation & Grain Only에서는 Push/Pull이 할레이션 세기에 계속 쓰이므로 활성으로 남습니다.
+- **쓰이지 않는 컨트롤 비활성화**: Halation & Grain Only와 Camcorder 모드에서는 Negative의 Stock과 Gamut Comp, Lab, Print 컨트롤이 회색으로 비활성화됩니다(값은 그대로 저장). Halation & Grain Only에서는 Push/Pull이 할레이션 세기에 계속 쓰이므로 활성으로 남습니다. 그 밖에 Halation & Grain Only에서는 Camera와 Display 그룹, Camcorder에서는 Halation(Color, Aura & Remjet 포함), Bloom, Grain(Dust, More Grain 포함), Weave & Breath, Acutance 그룹도 비활성화됩니다.
 - **Film Engine 기본값을 Physical density로**: 새로 넣은 플러그인과 Look이 Custom인 상태가 모든 룩과 같은 Physical density 엔진으로 시작합니다. 메뉴 번호(0 = Look-based, 1 = Physical density)와 파라미터 이름은 그대로이므로 저장된 프로젝트는 저장된 값을 씁니다. Look-based는 메뉴에서 계속 고를 수 있습니다.
 
 ### 1.4.1
