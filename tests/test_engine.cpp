@@ -760,11 +760,14 @@ int main(int argc, char** argv) {
             film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = s; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0; p.bloomEnable = false;
             std::vector<float> o; ramp(p, o);
             for (int k = 0; k < 3; ++k) worstGrey = std::max(worstGrey, (double)std::fabs(o[4 * 6 + k] - film::kPhysGreyCode));
-            for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+            // rising; a reversal stock reaches its clear base (D-min, flat) a few stops over the grey: there it may level off
+            for (int x = 1; x < W; ++x) ok &= (m->reversal && x > 9) ? o[4 * x + 1] >= o[4 * (x - 1) + 1] - 1e-5f : o[4 * x + 1] > o[4 * (x - 1) + 1];
+            for (int x = 0; x < W; ++x) for (int k = 0; k < 3; ++k) ok &= o[4 * x + k] <= 1.0001f;
             ok &= o[1] < 0.15f && o[4 * 12 + 1] > 0.85f;
             film::Params sp = p; sp.physicalPrintStock = 1; ramp(sp, o);
             for (int k = 0; k < 3; ++k) worstScan = std::max(worstScan, (double)std::fabs(o[4 * 6 + k] - std::pow(0.18f, 1.0f / 2.4f)));
-            for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1];
+            // the scan follows the negative's density: flat where the curve is (a toe charted flat, Pro 400H 5 stops under)
+            for (int x = 1; x < W; ++x) ok &= ((m->reversal && x > 9) || x <= 2) ? o[4 * x + 1] >= o[4 * (x - 1) + 1] - 1e-5f : o[4 * x + 1] > o[4 * (x - 1) + 1];
             const int w = 48, h = 27;
             std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size());
             for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.22f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.3f); src[4 * i + 2] = 0.05f + 0.004f * (x + y); src[4 * i + 3] = 1.0f; }

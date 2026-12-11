@@ -377,7 +377,7 @@ Negative > Stock 메뉴(67종):
 | Rollei Retro 400S | 빨강 감도가 높은 흑백, 피부가 밝고 파란 하늘이 어둡게 나옴 |
 
 - 스톡마다 그레인과 할레이션의 기본 강도가 다릅니다(예: Cinestill 800T는 할레이션이 강하고 Ektar와 Velvia는 그레인이 곱습니다). Grain과 Halation의 Strength는 그 위에 곱해집니다. Halation & Grain Only 모드에서는 스톡이 적용되지 않습니다.
-- Look-based 엔진에서는 모든 스톡이 **실제 필름을 측정한 데이터가 아닌 근사값**입니다. Physical density 엔진에서는 제조사 데이터시트를 구할 수 있었던 26개 스톡이 데이터시트의 실측 곡선을 씁니다(16장 "데이터시트 프로파일").
+- Look-based 엔진에서는 모든 스톡이 **실제 필름을 측정한 데이터가 아닌 근사값**입니다. Physical density 엔진에서는 제조사 데이터시트를 구할 수 있었던 35개 스톡이 데이터시트의 실측 곡선을 씁니다(16장 "데이터시트 프로파일").
 
 ## 8. Source 색공간
 Source 메뉴(23종)는 "입력 감마 / 입력 색공간" 형식으로 표시됩니다(메뉴 구분자가 `|`라서 `/`를 씁니다).
@@ -467,7 +467,7 @@ Halation Style, Grain Gauge, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 - **그레인 Size/Softness**: 입자는 1픽셀보다 작아질 수 없습니다. HD의 기본 35mm 그레인은 이미 1픽셀 수준이라 Size를 1.0 아래로 내려도 변화가 거의 없고, Softness를 기본값 아래로 내리면 더 가늘어지는 대신 가장자리가 또렷한 거친 입자가 됩니다.
 - **CPU 경로**는 느립니다(해상도와 코어 수에 따라 다름). 실시간 재생은 GPU 경로를 권장하고, CPU는 캐시나 렌더용으로 생각하세요. 4K는 메모리를 많이 씁니다.
 - **출력 인코딩**은 Display 설정 그대로이므로 타임라인의 출력 색공간과 맞추세요.
-- **구현하지 않은 것**: 전체 스톡의 실측 라이브러리(스톡 67종 중 Physical density 엔진에서 제조사 데이터시트 곡선을 쓰는 것은 26종, 나머지는 근사 프리셋), Photo Mode, ACES / DaVinci Color Management(RCM) 전용 디스플레이 옵션, 100개 이상의 Looks 라이브러리(대신 23개 룩). Lab의 알고리즘 등 설명서에 수식이 없는 부분은 **제가 해석해서 새로 만든 것**입니다.
+- **구현하지 않은 것**: 전체 스톡의 실측 라이브러리(스톡 67종 중 Physical density 엔진에서 제조사 데이터시트 곡선을 쓰는 것은 35종, 나머지는 근사 프리셋), Photo Mode, ACES / DaVinci Color Management(RCM) 전용 디스플레이 옵션, 100개 이상의 Looks 라이브러리(대신 23개 룩). Lab의 알고리즘 등 설명서에 수식이 없는 부분은 **제가 해석해서 새로 만든 것**입니다.
 
 ## 12. 저장된 프로젝트와 호환성
 - **1.4.0 변경**: Camcorder 그룹이 Print 아래로 옮겨졌고(저장된 설정에는 영향 없음), 먼지, 머리카락, 스크래치의 양이 이전의 절반이 되었습니다. 이전 프로젝트에서 같은 설정이라도 흠집이 절반만 나옵니다.
@@ -515,6 +515,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
   - **Source / Stock 메뉴**: 한 메뉴를 바꾸면 그 메뉴의 숨김 값만 씁니다(이전에는 둘 다 다시 써서 다른 쪽에 오래된 값이 들어갈 수 있었음). 호스트가 숨김 값을 바꾸면(실행 취소 등) 화면 메뉴가 따라갑니다.
 - **쓰이지 않는 컨트롤 비활성화**: Halation & Grain Only와 Camcorder 모드에서는 Negative의 Stock과 Gamut Comp, Lab, Print 컨트롤이 회색으로 비활성화됩니다(값은 그대로 저장). Halation & Grain Only에서는 Push/Pull이 할레이션 세기에 계속 쓰이므로 활성으로 남습니다. 그 밖에 Halation & Grain Only에서는 Camera와 Display 그룹, Camcorder에서는 Halation(Color, Aura & Remjet 포함), Bloom, Grain(Dust, More Grain 포함), Weave & Breath, Acutance 그룹도 비활성화됩니다.
 - **Ilford·Harman 흑백 8종 데이터시트 반영**: HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 400, Delta 3200, XP2 Super 400, Ortho Plus 80이 Physical density 엔진에서 ILFORD / HARMAN 기술 자료(사용자가 받은 PDF)의 감광곡선과 분광 감도를 씁니다(데이터시트 스톡 18 → 26종). Ortho Plus는 약 565nm 위로 반응하지 않아 빨강이 거의 검게 나옵니다. XP2 Super와 Delta 400 시트의 분광 감도 그림은 각각 HP5 Plus, Delta 3200 시트와 같은 이미지라 그대로 썼습니다. Kentmere Pan 400 시트에는 곡선이 없고 Harman Phoenix 200은 시트가 없어 프리셋 값을 유지합니다. 메뉴와 번호는 그대로입니다. 차트가 이미지뿐이고 노광 축이 상대값이라, 18% 회색 위치는 곡선의 ISO 감도점(D-min + 0.1)에서 Kodak 시트와 같은 규칙(14.5 / ISO)으로 정했습니다(추정). 분광 감도는 텅스텐(2850K) 웨지 스펙트로그램이라 광원을 나눠 등에너지 감도로 바꿨고, 그 결과 빨강에 덜, 파랑에 더 반응합니다(HP5 Plus R/G/B 가중치 약 0.10 / 0.31 / 0.59). Delta 3200은 DD-X 9분 곡선을 EI 3200으로 씁니다. HP5 Plus 400 룩도 이 곡선을 따릅니다. 그레인과 할레이션은 그대로입니다.
+- **Fujifilm·Kodak 9종 데이터시트 반영**: Fuji Velvia 50, Provia 100F, Pro 400H, Acros 100(Acros II 시트), Eterna 500T, Eterna Vivid, Eterna 250D와 Kodak Ektachrome E100, Double-X 5222가 Physical density 엔진에서 제조사 시트(사용자가 받은 PDF)의 감광곡선을 씁니다(데이터시트 스톡 26 → 35종). 메뉴와 번호는 그대로이고, 이 스톡을 쓰는 Velvia 50, Eterna 500T, Double-X 5222 룩도 새 곡선을 따릅니다. 추정이 들어간 부분: Fujifilm 영화 필름 매뉴얼에는 Eterna의 감광곡선만 있어 분광 감도는 같은 색온도의 Vision3(500T·Vivid는 5219, 250D는 5207)에서, 염료 모양은 Kodak 5219에서 빌렸습니다. Eterna Vivid는 매뉴얼에 있는 Vivid 160(8543) 곡선입니다. 리버설 3종(Velvia 50, Provia 100F, E100)은 회색을 ISO 감도 노광(10 / ISO)에 두면 영사한 베이스가 화면 흰색보다 밝아져, 베이스가 흰색에 닿도록 회색을 0.39 / 0.58 / 0.54스톱 늦게 둡니다(Velvia 100은 이미 맞아 그대로). Velvia 50과 Provia 100F 시트는 B(와 G) 곡선을 세 곡선이 겹치는 곳에서 그리지 않아 나머지의 평균으로 이었습니다. Pro 400H의 네 번째(시안 감광) 층은 따로 모델링하지 않습니다(층간 효과 추정에 포함). Acros II는 D-76 20°C 7분, Double-X는 D-96 6½분(γ 0.66, 권장 감마) 곡선이고, Acros II 분광 감도는 5400K 주광 스펙트로그램에서 광원을 5400K 흑체로 나눴습니다. 그레인과 할레이션은 그대로입니다.
 - **Film Engine 기본값을 Physical density로**: 새로 넣은 플러그인과 Look이 Custom인 상태가 모든 룩과 같은 Physical density 엔진으로 시작합니다. 메뉴 번호(0 = Look-based, 1 = Physical density)와 파라미터 이름은 그대로이므로 저장된 프로젝트는 저장된 값을 씁니다. Look-based는 메뉴에서 계속 고를 수 있습니다.
 
 ### 1.4.1
@@ -685,6 +686,10 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 | Ilford HP5 Plus, FP4 Plus, Pan F Plus, Delta 100 / 400 / 3200, XP2 Super, Ortho Plus | ILFORD / HARMAN 기술 자료(다음 버전에서 추가) | 이미지 차트, 상대 노광 축: 회색은 ISO 감도점에서 추정. 현상: HC 1+31 6½ / 8 / 4분, ID-11 8½분(Delta 100), 8분 24°C(Delta 400), 8분 Ḡ0.62(Ortho), DD-X 9분(Delta 3200, EI 3200), C-41(XP2). 분광 감도는 텅스텐 웨지 스펙트로그램에서 광원을 나눔 |
 | Fuji Superia 400 | Superia X-TRA 400 | 상대 분광 감도(모양만), 프린트 보정은 Kodak 염료 모양 |
 | Fuji Velvia 100 | Velvia 100 | 리버설: 프린트 대신 자체 염료로 영사 |
+| Fuji Velvia 50, Provia 100F, Kodak Ektachrome E100 | AF3-960E, AF3-036E, E-4000(다음 버전에서 추가) | 리버설, 자체 분광 감도·단일 염료. 베이스가 화면 흰색에 닿도록 회색 위치를 조정(+0.39 / +0.58 / +0.54스톱). Provia 100F는 이미지 차트(색별 마스크) |
+| Fuji Pro 400H | AF3-176E(다음 버전에서 추가) | 자체 분광 감도, 중성 염료만 있어 단일 염료 모양은 5219에서. 네 번째 층은 모델링하지 않음 |
+| Fuji Eterna 500T / Vivid / 250D | FUJIFILM Motion Picture Film Manual 8573 / 8543(Vivid 160) / 8563(다음 버전에서 추가) | 감광곡선만 있음: 분광 감도는 Vision3 5219 / 5219 / 5207, 염료 모양은 5219에서 빌림(추정) |
+| Fuji Acros 100, Kodak Double-X 5222 | AF3-0258E(Acros II), H-1-5222(다음 버전에서 추가) | 이미지 차트. D-76 20°C 7분 / D-96 6½분. Acros II 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
 | (프린트) Kodak Vision 2383 | H-61B, 2383 데이터시트 | END 곡선, 이미지 차트에서 분광 감도·염료 |
 | (프린트) Fujifilm Eterna-CP 3513DI | Fujifilm 영화 필름 매뉴얼(사용자 제공 PDF) | Status A 곡선만 있음: 절대 노광 축이 없고 G·B 1.0 log H 이동을 되돌림(가정), 분광 감도·염료는 2383에서 빌림(추정) |
 | (인화지) Kodak Endura Premier | E-4070(사용자 제공 PDF) | PDF 벡터, Status A 반사 농도, D50 관찰, 확대기 3200K로 인화 농도 계산 |
@@ -693,7 +698,7 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 - **층간 효과**: 데이터시트는 무채색 노광만 차트로 내므로, 분광 겹침으로 빠지는 채도(약 30%)를 되찾는 값을 스톡마다 추정해 넣었습니다(무채색은 그대로). DIR Couplers는 여기에 더해집니다.
 - **프린트 보정**: 마스크가 상쇄하지 못하는 네거티브 염료의 불필요 흡수(노랑 염료 → 초록·빨강 인화 대역, 마젠타 → 빨강)를 3x3 행렬로 넣었습니다.
 - **2383 → 화면**: 염료 분광 농도를 D65·CIE 1931로 정확히 계산한 결과에 맞춘 두 3x3 행렬(평균 CIEDE2000 0.83).
-- 데이터시트를 받지 못했거나 읽을 수 없는 스톡: Harman Phoenix 200(시트 없음), Kentmere 400(시트에 곡선 없음), Fomapan 400(곡선이 채운 윤곽선), Fuji Velvia 50·Provia 100F·C200·Acros(이미지 차트), Pro 400H·Pro 160NS·Astia·Neopan 400(이번에 하지 못함), Eterna·Reala 100, Kodak Ektachrome E100·ColorPlus·Pro Image·Gold 100·Plus-X·P3200·Kodachrome·Double-X. 이 스톡들은 프리셋 값을 씁니다. PDF를 `tools/filmdata/sources.py`에 추가하면 같은 방법으로 넣을 수 있습니다.
+- 데이터시트를 받지 못했거나 읽을 수 없는 스톡: Harman Phoenix 200(시트 없음), Kentmere 400(시트에 곡선 없음), Fomapan 400(곡선이 채운 윤곽선), Fuji C200·Pro 160NS·Astia·Neopan 400·Reala 100·Reala Ace·Classic Neg, Kodak ColorPlus·Pro Image·Gold 100·Plus-X·P3200·Kodachrome. 이 스톡들은 프리셋 값을 씁니다. PDF를 `tools/filmdata/sources.py`에 추가하면 같은 방법으로 넣을 수 있습니다.
 
 ### 정확도 한계
 

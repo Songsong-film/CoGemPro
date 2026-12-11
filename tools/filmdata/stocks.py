@@ -3,7 +3,9 @@
 illuminant: the light the stock is balanced for (its spectral sensitivities are weighted by it): BB3200 = 3200 K tungsten,
 D55 = daylight. speed: exposure offset in stops (a stock rated at another speed than its base). dyes_from: single-dye spectra
 borrowed from another datasheet when the stock's own sheet charts only the neutral (only the dyes' shapes are used, for the
-print correction; Kodak's colour negatives share the coupler dye set charted on the Vision3 sheets).
+print correction; Kodak's colour negatives share the coupler dye set charted on the Vision3 sheets). sens_from: spectral
+sensitivities borrowed the same way when the stock's sheet charts none (Fujifilm's motion picture manual charts only the
+characteristic curves: Eterna takes the Vision3 stock of its balance - an estimate).
 Stocks not listed keep their preset values (no datasheet, or none reachable / readable - see docs/PHYSICAL_FILM_ENGINE_1.4.0.md).
 """
 KODAK_DYES = "kodak_5219"
@@ -42,6 +44,16 @@ STOCKS = [
     # Fujifilm
     dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),
+    # 1.4.2
+    dict(name="Fuji Velvia 50", data="fuji_velvia50", illuminant="D55", reversal=True),
+    dict(name="Fuji Provia 100F", data="fuji_provia100f", illuminant="D55", reversal=True),
+    dict(name="Fuji Pro 400H", data="fuji_pro400h", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji Acros 100", data="fuji_acros2", illuminant="D55", mono=True),
+    dict(name="Fuji Eterna 500T", data="fuji_eterna500", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES),
+    dict(name="Fuji Eterna Vivid", data="fuji_eternavivid160", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES),
+    dict(name="Fuji Eterna 250D", data="fuji_eterna250d", illuminant="D55", sens_from="kodak_5207", dyes_from=KODAK_DYES),
+    dict(name="Kodak Ektachrome E100", data="kodak_e100", illuminant="D55", reversal=True),
+    dict(name="Kodak Double-X 5222", data="kodak_5222", illuminant="D55", mono=True),
 ]
 
 # print films, in the engine's print index order (never reorder: append). view: the viewing illuminant of the dye fit
