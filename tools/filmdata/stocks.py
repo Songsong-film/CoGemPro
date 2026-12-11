@@ -36,6 +36,9 @@ STOCKS = [
     dict(name="Ilford Pan F Plus 50", data="ilford_panf", illuminant="D55", mono=True),
     dict(name="Ilford Delta 100", data="ilford_delta100", illuminant="D55", mono=True),
     dict(name="Ilford Delta 3200", data="ilford_delta3200", illuminant="D55", mono=True),
+    dict(name="Ilford Delta 400", data="ilford_delta400", illuminant="D55", mono=True),
+    dict(name="Ilford XP2 Super 400", data="harman_xp2", illuminant="D55", mono=True),
+    dict(name="Ilford Ortho Plus 80", data="ilford_ortho", illuminant="D55", mono=True),
     # Fujifilm
     dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),

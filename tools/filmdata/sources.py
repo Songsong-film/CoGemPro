@@ -221,4 +221,23 @@ SOURCES = [
                           "speed point is taken as EI 3200 (Ilford: ISO 1000 in ID-11; EI 3200 with extended development)"),
            sens=dict(page=0, xref=23, frame_px=(15, 8, 442, 192), xcal=((77.5, 400), (380.5, 650)), ycal=((54, 1.0), (116, 0.5)),
                      source_K=2856.0, note="wedge spectrogram to tungsten light (2856 K on this sheet); x from the tick marks below the frame")),
+    ilford("ilford_delta400", "ILFORD Delta 400 Professional", "ILFORD_DELTA_400.pdf", "undated",
+           char=dict(page=5, xref=24, frame_px=(10, 10, 440, 293), xcal=((104, 1.0), (392, 4.0)), ycal=((293, 0.0), (198.5, 1.0)),
+                     seed_x=300, seeds=[131.5], xlim=(0.0, 4.3), note="ID-11 stock 8 min at 24 C, intermittent agitation"),
+           sens=dict(page=0, xref=59, frame_px=(15, 8, 442, 192), xcal=((77.5, 400), (380.5, 650)), ycal=((54, 1.0), (116, 0.5)),
+                     note="wedge spectrogram to tungsten light (2850 K); the image is the same as on the Delta 3200 sheet")),
+    ilford("harman_xp2", "HARMAN XP2 Super", "HARMAN_XP2_SUPER.pdf", "undated",
+           char=dict(page=2, xref=10, frame_px=(8, 5, 253, 168), xcal=((63, 1.0), (227, 4.0)), ycal=((168, 0.0), (60, 2.0)),
+                     seed_x=150, seeds=[97.5], xlim=(0.0, 4.33), mask_rows=(5, 33, 60, 87, 114, 141, 168),
+                     note="chromogenic (dye image), standard C-41; density as charted (diffuse)"),
+           sens=dict(page=1, xref=4, frame_px=(13, 11, 418, 186), xcal=((72.5, 400), (359.5, 650)), ycal=((72, 1.0), (129, 0.5)),
+                     source_K=2856.0, note="wedge spectrogram to tungsten light (2856 K); the image is the same as on the HP5 "
+                                           "Plus sheet")),
+    ilford("ilford_ortho", "ILFORD Ortho Plus", "ILFORD_ORTHO_PLUS.pdf", "undated",
+           char=dict(page=2, xref=8, frame_px=(98, 22, 521, 323), xcal=((98.5, 0.0), (520.5, 4.0)), ycal=((322.5, 0.0), (22.5, 3.5)),
+                     thr=100, seed_x=380, seeds=[243.5, 256.0], pick=1, xlim=(0.0, 4.0),
+                     note="pictorial contrast: ID-11 stock 8 min at 20 C (G-bar 0.62; the 10 min / 0.70 curve not used); "
+                          "grey grid lines left out by the darkness threshold"),
+           sens=dict(page=0, xref=544, frame_px=(10, 8, 506, 220), xcal=((82.5, 400), (366.5, 600)), ycal=((73, 1.0), (150, 0.5)),
+                     note="wedge spectrogram to tungsten light (2850 K); orthochromatic: no response above about 565 nm")),
 ]
