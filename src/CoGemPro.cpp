@@ -338,7 +338,7 @@ public:
     // Look value) used to overwrite the user's settings, so this only reacts to a real change of the menu and leaves
     // parameters that already carry keyframes alone.
     void changedParam(const OFX::InstanceChangedArgs& args, const std::string& name) override {
-        // the user changed something a Look sets (or could set): the picture is no longer that Look, so the menu says Custom.
+        // the user changed the Negative Stock: the picture is no longer that Look, so the menu says Custom (other edits fine-tune it).
         // Only user edits count: applying a Look, the style menus written from it and loading a project are plug-in / host
         // changes. Setting the menu to Custom applies nothing (Custom writes no values).
         if (args.reason == OFX::eChangeUserEdit && lastLook_ > 0 && film::editMakesLookCustom(name.c_str())) {

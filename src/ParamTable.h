@@ -382,22 +382,9 @@ static const LookSet* const kLooks[kNumLooks] = {nullptr, kLookClean, kLookIdeal
     kLookPortra400, kLookVision3500T, kLookVelvia50, kLookCinestill800T, kLookTriX400, kLookEterna500T,
     kLookHP5, kLookDoubleX, kLookVista200, kLookFullFrame35, kLookNeonDusk, kLookSunFaded, kLookSilverAsh, kLookGoldenHaze, kLookColdSteel, kLookPastelPop, kLookCleanWhite, kLookMintPastel};
 
-// Does a user edit of this parameter turn the Look menu to Custom (the picture no longer is the chosen Look)? Every shown
-// parameter that changes the picture does, except the setup that a Look never sets and that does not belong to a look:
-// Mode, Film Engine, Source, Use GPU, Display / HDR, the Camcorder controls (a Look does not act in that mode), the grain's
-// time controls, the Look controls themselves and the LUT generator. Buttons, text fields and hidden parameters never do.
-inline bool editMakesLookCustom(const char* name) {
-    static const char* const keep[] = {"mode", "engineMode", "srcSpace", "useGpu", "display", "hdrUnroll",
-                                       "grainAutoTime", "grainTimeOffset", "lookPreset", "lookPrev", "lookNext",
-                                       "lutSize", "lutPath", "lutGenerate", "lutStatus"};
-    for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); ++i) if (!std::strcmp(name, keep[i])) return false;
-    for (size_t i = 0; i < kNumDefs; ++i) {
-        const ParamDef& d = kDefs[i];
-        if (std::strcmp(d.name, name) != 0) continue;
-        if (d.hidden || d.type == PT_P || d.type == PT_S) return false;
-        return !(d.group && !std::strcmp(d.group, "grpCamc"));
-    }
-    return false;                                                  // not one of ours
-}
+// Does a user edit of this parameter turn the Look menu to Custom?
+// 1.4.1: only a change of the Negative Stock leaves the Look (the menu turns to Custom). Every other control is a fine-tune of the
+// chosen Look and keeps its name.
+inline bool editMakesLookCustom(const char* name) { return name && !std::strcmp(name, "negStock"); }
 
 } // namespace film

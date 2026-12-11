@@ -860,23 +860,12 @@ int main(int argc, char** argv) {
         std::printf("1.4.0: Camcorder follows Print, Look engine, dust amounts %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // Look menu -> Custom: which user edits leave the chosen Look (CoGemPro.cpp changedParam)
+    // Look menu -> Custom (1.4.1): only a user change of the Negative Stock leaves the chosen Look; every other control keeps it
     {
-        bool ok = true;
-        for (int l = 1; l < film::kNumLooks; ++l)                       // everything a Look sets: shown -> Custom, hidden -> not editable
-            for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) {
-                const film::ParamDef* d = nullptr;
-                for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, q->name)) d = &film::kDefs[i];
-                ok &= d && (d->hidden || !std::strcmp(q->name, "engineMode") ? !film::editMakesLookCustom(q->name) : film::editMakesLookCustom(q->name));   // Film Engine is setup (a Look sets it to Physical)
-            }
-        static const char* const custom[] = {"grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "dustEnable", "dustLevel", "halStrength", "grainSize", "pLightR", "printerInvert",
-                                             "negStock", "physicalExposure", "physicalPrintStock", "gamutComp", "pTone", "chanG"};
-        static const char* const keep[] = {"mode", "engineMode", "srcSpace", "useGpu", "display", "hdrUnroll", "lookPreset", "lookPrev",
-                                           "lookNext", "lutSize", "lutPath", "lutGenerate", "lutStatus", "grainAutoTime", "grainTimeOffset",
-                                           "camcStyle", "camcNoise", "grainGauge", "grainStyle", "dustStyle", "noSuchParam"};
-        for (const char* n : custom) ok &= film::editMakesLookCustom(n);
-        for (const char* n : keep) ok &= !film::editMakesLookCustom(n);
-        std::printf("Look -> Custom on user edits: look parameters and their menus yes, setup / Camcorder / LUT / hidden no %s\n", ok ? "OK" : "FAIL");
+        bool ok = film::editMakesLookCustom("negStock") && !film::editMakesLookCustom(nullptr);
+        int others = 0;
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (std::strcmp(film::kDefs[i].name, "negStock")) { ok &= !film::editMakesLookCustom(film::kDefs[i].name); ++others; }
+        std::printf("Look -> Custom on user edits: Negative Stock only (%d other parameters keep the Look) %s\n", others, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // every parameter group starts closed
