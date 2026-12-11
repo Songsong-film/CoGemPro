@@ -82,9 +82,11 @@ Kodak's Log H Ref where given; otherwise log10(14.5 / ISO), the relation Kodak's
 
 Style presets, Fuji Reala Ace / Classic Neg (camera film simulations), Lomography, Agfa, Rollei (no allowed source), and:
 
-- **Ilford / Harman** (HP5 Plus, FP4 Plus, Pan F Plus, Delta 100 / 400 / 3200, XP2 Super, Ortho Plus, Kentmere 400, Phoenix
-  200): ilfordphoto.com answers scripted downloads with a browser challenge and harmanphoto.com was not reachable from the
-  build machine. The sheets can be added by placing the PDFs in the datasheet folder and adding entries to `sources.py`.
+- **Ilford / Harman** (Delta 400, XP2 Super, Ortho Plus, Kentmere 400, Phoenix 200): ilfordphoto.com answers scripted
+  downloads with a browser challenge and harmanphoto.com was not reachable from the build machine. The sheets can be added
+  by placing the PDFs in the datasheet folder and adding entries to `sources.py`. (After 1.4.1, HP5 Plus, FP4 Plus, Pan F
+  Plus, Delta 100 and Delta 3200 were added from PDFs the user supplied: see `sources.ilford` for how their relative-exposure
+  raster charts and tungsten wedge spectrograms are read.)
 - **Fomapan 400**: its curves are filled outlines (no centre line to read) and relative exposure only.
 - **Fuji Velvia 50, Provia 100F, C200, Acros 100 II**: raster charts; **Pro 400H, Pro 160NS, Astia 100F, Neopan 400**: not
   done in this pass (outlined axis text / Japanese sheets); **Eterna** stocks, **Reala 100**: no sheet on fujifilm.com.

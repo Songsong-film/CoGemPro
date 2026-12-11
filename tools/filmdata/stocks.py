@@ -30,6 +30,12 @@ STOCKS = [
     dict(name="Kodak Tri-X 400", data="kodak_trix400", illuminant="D55", mono=True),
     dict(name="Kodak T-Max 100", data="kodak_tmax100", illuminant="D55", mono=True),
     dict(name="Kodak T-Max 400", data="kodak_tmax400", illuminant="D55", mono=True),
+    # ILFORD black-and-white (relative-exposure sheets: grey from the speed point, see sources.ilford)
+    dict(name="Ilford HP5 Plus 400", data="ilford_hp5", illuminant="D55", mono=True),
+    dict(name="Ilford FP4 Plus 125", data="ilford_fp4", illuminant="D55", mono=True),
+    dict(name="Ilford Pan F Plus 50", data="ilford_panf", illuminant="D55", mono=True),
+    dict(name="Ilford Delta 100", data="ilford_delta100", illuminant="D55", mono=True),
+    dict(name="Ilford Delta 3200", data="ilford_delta3200", illuminant="D55", mono=True),
     # Fujifilm
     dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),

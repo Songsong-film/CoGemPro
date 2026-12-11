@@ -152,7 +152,18 @@ def char_curve(xy, ch, monotone):
     if ch.get("xunit") == "logH":
         ref = ch["logHref"] if "logHref" in ch else np.log10(14.5 / ch["iso"])   # Kodak's Log H Ref convention: 14.5 / ISO
         c[:, 0] = (c[:, 0] - ref) * LOG2_10                    # stops from the grey
+    elif ch.get("xunit") == "logH_rel":                         # relative log H only (Ilford): grey from the ISO speed point
+        c[:, 0] = (c[:, 0] - grey_rel(c)) * LOG2_10            # stops from the grey
     return c
+
+
+def grey_rel(c):
+    """Relative log H of the grey on a curve charted without absolute exposure: the ISO speed point (D-min + 0.1, at 0.8 / ISO)
+    plus log10(14.5 / 0.8), i.e. the grey at 14.5 / ISO as for the Kodak sheets. c: clean, monotone curve."""
+    fog = float(c[:, 1].min())
+    i = int(np.argmax(c[:, 1] >= fog + 0.1))                   # first point above the speed density
+    (x0, y0), (x1, y1) = c[i - 1], c[i]
+    return float(x0 + (fog + 0.1 - y0) * (x1 - x0) / (y1 - y0)) + np.log10(14.5 / 0.8)
 
 
 def sens_curve(runs):
@@ -225,7 +236,7 @@ def extract_raster(src, folder, part, out):
     pix = pymupdf.Pixmap(doc, ch["xref"])
     if pix.n > 3:
         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-    img = np.asarray(Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("L")).astype(float)
+    img = np.asarray(Image.frombytes("RGB" if pix.n == 3 else "L", (pix.width, pix.height), pix.samples).convert("L")).astype(float)
     (px0, wx0), (px1, wx1) = ch["xcal"]
     (py0, vy0), (py1, vy1) = ch["ycal"]
     X = lambda w: px0 + (np.asarray(w, float) - wx0) * (px1 - px0) / (wx1 - wx0)
@@ -235,15 +246,35 @@ def extract_raster(src, folder, part, out):
     res = {}
     if ch.get("mode") == "parallel":                           # negative characteristic curves: never cross
         fx0, fy0, fx1, fy1 = ch["frame_px"]
-        cs = rastrace.track_parallel(img, ch.get("seed_x", int(fx0) + 100), 3, int(fx0) + 3, int(fx1) - 3, thr=ch.get("thr", 150),
-                                     ymin=int(fy0) + 3, ymax=int(fy1) - 3)
-        for k, c in zip("BGR", cs):                            # top (smallest row) = highest density = B
+        seeds = ch.get("seeds")                                # rows in column seed_x, top to bottom (default: the lowest 3)
+        cs = rastrace.track_parallel(img, ch.get("seed_x", int(fx0) + 100), len(seeds) if seeds else 3, int(fx0) + 3, int(fx1) - 3,
+                                     thr=ch.get("thr", 150), ymin=int(fy0) + 3, ymax=int(fy1) - 3, seeds=seeds,
+                                     mask_rows=ch.get("mask_rows", ()), maxrun=ch.get("maxrun", 12))
+        if ch.get("mono"):                                     # black-and-white: one curve ('pick': which of the seeded ones)
+            cs = [cs[ch.get("pick", 0)]]
+        if "xlim" in ch:                                       # the drawn curve's x extent (data units): past it the
+            cs = [[(x, y) for x, y in c if ch["xlim"][0] <= Wf(x) <= ch["xlim"][1]] for c in cs]   # tracer would follow grid lines
+        for k, c in zip("N" if ch.get("mono") else "BGR", cs):  # top (smallest row) = highest density = B
             c = np.array(c, float)
             d = np.column_stack([Wf(c[:, 0]), Vf(c[:, 1])])
             res[k] = char_curve(d, ch, "up").tolist()
         out[part] = res
         out[part + "_meta"] = {"raster": True, "note": ch.get("note", ""),
-                               **{kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "density", "illuminant")}}
+                               **{kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "iso", "density", "illuminant")}}
+        if ch.get("xunit") == "logH_rel":
+            out[part + "_meta"]["grey_logH_rel"] = round(grey_rel(vecdig.clean_curve(d, "up")), 4)
+        return
+    if ch.get("mode") == "column":                             # one curve, no grid (Ilford wedge spectrograms): column centres
+        fx0, fy0, fx1, fy1 = ch["frame_px"]
+        m = ch.get("margin", 3)
+        pts = rastrace.column_centres(img, int(fx0) + m, int(fx1) - m, int(fy0) + m, int(fy1) - m, thr=ch.get("thr", 128))
+        d = np.array([(Wf(x), Vf(y)) for x, y in pts])
+        if "source_K" in ch:                                   # charted to a light source: divide it out (equal-energy)
+            bb = lambda w: (np.asarray(w, float) * 1e-9) ** -5 / np.expm1(1.4387769e-2 / (np.asarray(w, float) * 1e-9 * ch["source_K"]))
+            d[:, 1] -= np.log10(bb(d[:, 0]) / bb(560.0))
+        res["N"] = sens_curve(d).tolist()
+        out[part] = res
+        out[part + "_meta"] = {"raster": True, "note": ch.get("note", "")}
         return
     for k, an in ch["guides"].items():
         an = np.array(an, float)

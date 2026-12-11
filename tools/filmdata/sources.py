@@ -23,6 +23,22 @@ def kodak_still(sid, name, url, file, char, sens, dyes, ref, page=3, sens_page=N
     return dict(id=sid, name=name, url=url, file=file, char=c, sens=s, dyes=d)
 
 
+I_TI = "https://www.ilfordphoto.com (technical information sheet; supplied as a PDF: the site blocks scripted downloads) "
+
+
+def ilford(sid, name, file, date, char, sens):
+    """ILFORD (HARMAN technology) black-and-white sheet: raster charts only. Characteristic curve: diffuse density against
+    relative log exposure (no absolute exposure): the grey is placed from the curve's own ISO speed point (D-min + 0.1 at
+    0.8 / ISO), at 14.5 / ISO as for the Kodak sheets (Ilford rates its films by a practical test, not by the speed point:
+    an estimate). Spectral sensitivity: a wedge spectrogram to tungsten light (2850 K): read as log sensitivity (the height
+    of a wedge spectrogram is proportional to log exposure; the sheet's scale has no units: 1.0 per log10 taken) with the
+    source divided out (equal-energy, as on Kodak's sheets)."""
+    c = dict(dict(raster=True, mode="parallel", mono=True, xunit="logH_rel", density="diffuse visual", illuminant="daylight",
+                  file=file), **char)
+    s = dict(dict(raster=True, mode="column", source_K=2850.0, file=file), **sens)
+    return dict(id=sid, name=name, url=I_TI + "(" + date + ")", file=file, char=c, sens=s)
+
+
 SOURCES = [
     dict(id="kodak_5219", name="Kodak Vision3 500T 5219", url=K_MP + "VISION3-500T-Color-Negative-Film-7219-TECHNICAL-DATA.pdf",
          file="VISION3-500T-Color-Negative-Film-7219-TECHNICAL-DATA.pdf",
@@ -175,4 +191,34 @@ SOURCES = [
          dyes=dict(page=7, frame=(333.2, 449.4, 534.4, 596.8), xcal=((345.0, 400), (522.2, 700)), ycal=((596.8, 0.0), (477.7, 1.0)),
                    draws=[22], split_runs=True, single_dyes=True, min_items=4, min_span=50, note="separated dyes, peak-normalized")),
 
+    # ILFORD black-and-white (raster charts; x from the labelled grid lines, 0.5 log H and 0.5 D per grid step)
+    ilford("ilford_hp5", "ILFORD HP5 Plus", "ILFORD_HP5_PLUS.pdf", "Nov 2018",
+           char=dict(page=4, xref=18, frame_px=(8, 7, 414, 276), xcal=((98, 1.0), (370, 4.0)), ycal=((276, 0.0), (98, 2.0)),
+                     seed_x=200, seeds=[197.5], xlim=(0.0, 4.08), note="ILFOTEC HC (1+31) 6 1/2 min at 20 C, intermittent agitation (35 mm)"),
+           sens=dict(page=0, xref=55, frame_px=(13, 11, 418, 186), xcal=((72.5, 400), (359.5, 650)), ycal=((72, 1.0), (129, 0.5)),
+                     note="wedge spectrogram to tungsten light (2850 K); x from the tick marks below the frame")),
+    ilford("ilford_fp4", "ILFORD FP4 Plus", "ILFORD_FP4_PLUS.pdf", "Nov 2018",
+           char=dict(page=4, xref=38, frame_px=(8, 7, 395, 263), xcal=((94, 1.0), (353, 4.0)), ycal=((263, 0.0), (94, 2.0)),
+                     seed_x=200, seeds=[195.5], xlim=(0.0, 4.12), note="roll film, ILFOTEC HC (1+31) 8 min at 20 C, intermittent agitation"),
+           sens=dict(page=0, xref=17, frame_px=(10, 12, 394, 178), xcal=((66.5, 400), (338.5, 650)), ycal=((54, 1.0), (109, 0.5)),
+                     note="wedge spectrogram to tungsten light (2850 K); x from the tick marks below the frame")),
+    ilford("ilford_panf", "ILFORD Pan F Plus", "ILFORD_PANF_PLUS.pdf", "undated",
+           char=dict(page=3, xref=48, frame_px=(11, 42, 417, 317), xcal=((101, 1.0), (372, 4.0)), ycal=((317, 0.0), (133, 2.0)),
+                     seed_x=300, seeds=[223.5], xlim=(0.0, 4.3), note="roll film, ILFOTEC HC (1+31) 4 min at 20 C, intermittent agitation"),
+           sens=dict(page=0, xref=32, frame_px=(9, 8, 848, 363), margin=5, xcal=((130.5, 400), (734.5, 650)),
+                     ycal=((129, 1.0), (245.5, 0.5)), note="wedge spectrogram to tungsten light (2850 K); x from the tick marks")),
+    ilford("ilford_delta100", "ILFORD Delta 100 Professional", "ILFORD_DELTA_100.pdf", "Apr 2023",
+           char=dict(page=3, xref=37, frame_px=(10, 10, 442, 294), xcal=((104.5, 1.0), (393.5, 4.0)), ycal=((293.5, 0.0), (198.5, 1.0)),
+                     seed_x=300, seeds=[196.0], xlim=(0.0, 3.98), note="roll film, ID-11 stock 8 1/2 min at 20 C, intermittent agitation; the "
+                     "'2.0' density label is printed one grid step low (the '1.0' label and the other Ilford sheets: 0.5 per step)"),
+           sens=dict(page=0, xref=16, frame_px=(8, 11, 437, 192), xcal=((71.5, 400), (378.5, 650)), ycal=((65, 1.0), (131, 0.5)),
+                     note="wedge spectrogram to tungsten light (2850 K); x from the tick marks below the frame")),
+    ilford("ilford_delta3200", "ILFORD Delta 3200 Professional", "ILFORD_DELTA_3200.pdf", "Jun 2025",
+           char=dict(page=4, xref=47, frame_px=(7, 11, 498, 334), xcal=((114, 1.0), (443, 4.0)), ycal=((334, 0.0), (118, 2.0)),
+                     seed_x=400, seeds=[84.5, 102.0, 130.5, 152.5], pick=2, xlim=(0.0, 4.2), maxrun=30,
+                     mask_rows=(11, 64, 118, 172, 226, 280, 334),
+                     note="ILFOTEC DD-X 1+4, the 9 min curve of 7 / 9 / 12 / 16 min (EI 3200 is 9 1/2 min); the curve's "
+                          "speed point is taken as EI 3200 (Ilford: ISO 1000 in ID-11; EI 3200 with extended development)"),
+           sens=dict(page=0, xref=23, frame_px=(15, 8, 442, 192), xcal=((77.5, 400), (380.5, 650)), ycal=((54, 1.0), (116, 0.5)),
+                     source_K=2856.0, note="wedge spectrogram to tungsten light (2856 K on this sheet); x from the tick marks below the frame")),
 ]
