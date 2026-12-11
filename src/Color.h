@@ -76,10 +76,17 @@ struct ColorMats {
     M3 workToDisp[DISP_COUNT]; // Rec.709 working -> display gamut (linear)
 };
 
+// Built once, on first use. Resolve renders on several threads at once: the table is a function-local static initialised by a
+// function call, which C++11 guarantees to run exactly once and to be complete before any thread reads it (before, a plain
+// "init" flag let a second thread read the matrices while the first was still writing them).
+inline ColorMats makeColorMats();
 inline const ColorMats& mats() {
-    static ColorMats cm;
-    static bool init = false;
-    if (!init) {
+    static const ColorMats cm = makeColorMats();
+    return cm;
+}
+inline ColorMats makeColorMats() {
+    ColorMats cm;
+    {
         const double D65[2] = {0.3127, 0.3290};
         Prim p709 = {{0.640, 0.330}, {0.300, 0.600}, {0.150, 0.060}, {0.3127, 0.3290}};
         Prim dwg  = {{0.8000, 0.3130}, {0.1682, 0.9877}, {0.0790, -0.1155}, {0.3127, 0.3290}};
@@ -109,7 +116,6 @@ inline const ColorMats& mats() {
         }
         const Prim* dsp[DISP_COUNT] = {&p709, &p709, &p3, &r2020};
         for (int i = 0; i < DISP_COUNT; ++i) cm.workToDisp[i] = mul(inv(rgbToXyz(*dsp[i])), x709);
-        init = true;
     }
     return cm;
 }

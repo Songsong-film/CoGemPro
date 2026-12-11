@@ -33,6 +33,13 @@ public:
             const std::string msl = translateKernels(clSource, DIALECT_METAL);
             NSError* err = nil;
             MTLCompileOptions* opts = [[MTLCompileOptions alloc] init];
+            // Metal compiles with fast math by default (OpenCL and NVRTC do not): it may reorder float arithmetic, which removes
+            // the compensation term of the blurs' Kahan running sums (kadd), assumes there are no NaNs and uses less precise
+            // exp / log / pow. Same IEEE rules as the CPU engine and the other backends.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
             lib_ = [dev_ newLibraryWithSource:[NSString stringWithUTF8String:msl.c_str()] options:opts error:&err];
             if (!lib_) {
                 log += std::string("Metal shader compile failed: ") + (err ? [[err localizedDescription] UTF8String] : "unknown error") + "\n";

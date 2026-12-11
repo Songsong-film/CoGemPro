@@ -52,8 +52,11 @@ inline float physicalTableSlope(const float* t, int n, int i) {
     const float sum = a + b;
     return std::fabs(sum) > 1.0e-12f ? (2.0f * a * b / sum) : 0.0f;
 }
+// Table position clamped to 0..hi. A NaN (a NaN pixel handed over by the host) gives 0: before, the NaN went through the clamp
+// and was cast to an index far outside the table, which crashed the plug-in (and DaVinci Resolve with it). Same in film_kernels.cl.
+inline float physicalTableIndex(float v, float hi) { return v > 0.0f ? (v < hi ? v : hi) : 0.0f; }
 inline float physicalTable(const float* t, int n, float x0, float dx, float x) {
-    float f = physicalClamp((x - x0) / dx, 0.0f, (float)(n - 1));
+    float f = physicalTableIndex((x - x0) / dx, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
     const float f2 = f * f, f3 = f2 * f;

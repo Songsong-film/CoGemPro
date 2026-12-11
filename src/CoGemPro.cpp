@@ -54,6 +54,8 @@ public:
         const bool physical = engine == 1 && engineUsed;
         int printStock = 0; fetchChoiceParam("physicalPrintStock")->getValue(printStock);
         fetchChoiceParam("engineMode")->setEnabled(engineUsed);
+        // Halation & Grain Only and Camcorder have no film stock, lab or print stage: Stock, Lab and Print are greyed out there
+        fetchChoiceParam("stockMenu")->setEnabled(engineUsed);
         // physical: the negative controls act in Full / Negative, the print / scan controls in Full / Print
         const bool physNeg = physical && mode != film::MODE_PRINT_ONLY, physPrint = physical && mode != film::MODE_NEG_ONLY;
         fetchDoubleParam("physicalExposure")->setEnabled(physNeg);
@@ -66,7 +68,7 @@ public:
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
         fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printStock == 0);
         fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printStock == 0);
-        fetchDoubleParam("gamutComp")->setEnabled(!physical);
+        fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;
             const bool inLab = std::strcmp(film::kDefs[i].group, "grpLab") == 0;
@@ -74,13 +76,31 @@ public:
             if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan, and Push/Pull (development)
                 const char* n = film::kDefs[i].name;
                 const bool light = !std::strcmp(n, "pLightR") || !std::strcmp(n, "pLightG") || !std::strcmp(n, "pLightB") || !std::strcmp(n, "printerInvert");
-                const bool on = !physical || (light && physPrint) || (!std::strcmp(n, "pushPull") && physNeg);
+                // Halation & Grain Only still scales the halation by Push/Pull (pushHal), so that one stays active there
+                const bool push = !std::strcmp(n, "pushPull");
+                const bool on = engineUsed ? (!physical || (light && physPrint) || (push && physNeg)) : (push && mode == film::MODE_HG_ONLY);
                 if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
                 else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
             }
             if (inPrint) {
-                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(!physical);
-                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(!physical);
+                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
+                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
+            }
+        }
+        // groups a mode does not use: Halation & Grain Only has no camera stage and writes the Source encoding (no Display);
+        // Camcorder has no film stages (halation, bloom, grain, dust, weave, breath, acutance)
+        {
+            static const char* const kHgUnused[] = {"grpCamera", "grpDisplay"};
+            static const char* const kCamcUnused[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpDust", "grpGrainMore", "grpWeave", "grpAcutance"};
+            auto inList = [](const char* g, const char* const* list, size_t n) { for (size_t k = 0; k < n; ++k) if (!std::strcmp(g, list[k])) return true; return false; };
+            for (size_t i = 0; i < film::kNumDefs; ++i) {
+                const char* g = film::kDefs[i].group;
+                if (!g) continue;
+                const bool hgOff = inList(g, kHgUnused, sizeof(kHgUnused) / sizeof(kHgUnused[0]));
+                const bool camcOff = inList(g, kCamcUnused, sizeof(kCamcUnused) / sizeof(kCamcUnused[0]));
+                if (!hgOff && !camcOff) continue;
+                const bool on = !((hgOff && mode == film::MODE_HG_ONLY) || (camcOff && mode == film::MODE_CAMCORDER));
+                setDefEnabled(i, on);
             }
         }
         // the Camcorder controls only act in Mode = Camcorder
@@ -100,7 +120,13 @@ public:
         fetchBooleanParam("grainAutoTime")->getValue(autoTime);
         fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
         fetchBooleanParam("dustEnable")->getValue(dustOn);
-        fetchChoiceParam("dustLevel")->setEnabled(dustOn);
+        fetchChoiceParam("dustLevel")->setEnabled(dustOn && mode != film::MODE_CAMCORDER);
+    }
+    void setDefEnabled(size_t i, bool on) {
+        const film::ParamDef& d = film::kDefs[i];
+        if (d.type == film::PT_D) fetchDoubleParam(d.name)->setEnabled(on);
+        else if (d.type == film::PT_B) fetchBooleanParam(d.name)->setEnabled(on);
+        else if (d.type == film::PT_C) fetchChoiceParam(d.name)->setEnabled(on);
     }
 
     // The Grain Style menu and the Dust Enabled / Style controls are what the user sees; the engine reads the older gauge, ISO
@@ -141,17 +167,11 @@ public:
     }
     // The Dust Style menu's order changed in 1.2.0 (Minimum first); a saved project's menu index then means another entry.
     // dustStyle, which the engine reads, kept its numbers, so on load the menu is set again from it (nothing changes if dust is off).
+    // Dust Enabled follows dustStyle too: a project saved before the checkbox existed has dust (dustStyle > 0) with the box at its
+    // default (off), so the dust rendered while the box showed off and the Style menu was greyed out. A user edit of the box writes
+    // dustStyle (0 when off), so the two only disagree in such projects.
     void syncDustLevel() {
         int dust = 0, level = 0;
-        fetchChoiceParam("dustStyle")->getValue(dust);
-        fetchChoiceParam("dustLevel")->getValue(level);
-        setChoiceIfFree("dustLevel", film::dustLevelFrom(dust, level));
-    }
-    // after a Look preset has written the older parameters: show the same values in the menus
-    void readStyleMenus() {
-        int dust = 0, level = 0;
-        syncGrainMenus();
-        syncSortedMenus();
         fetchChoiceParam("dustStyle")->getValue(dust);
         fetchChoiceParam("dustLevel")->getValue(level);
         OFX::BooleanParam* de = fetchBooleanParam("dustEnable");
@@ -159,17 +179,27 @@ public:
         bool cur = false; de->getValue(cur);
         if (cur != want && de->getNumKeys() == 0) de->setValue(want);
         setChoiceIfFree("dustLevel", film::dustLevelFrom(dust, level));
+    }
+    // after a Look preset has written the older parameters: show the same values in the menus
+    void readStyleMenus() {
+        syncGrainMenus();
+        syncSortedMenus();
+        syncDustLevel();
         updateEnabled();
     }
     // Source and Stock are shown sorted; the hidden srcSpace / negStock keep the engine numbering (see ParamTable.h).
     // A user edit of the shown menu writes the hidden value; a Look, a loaded project or the host writes the hidden value and the
     // shown menu follows it.
-    void writeSortedMenus() {
+    // Only the menu the user changed is written: writing both could put a stale shown value into the other hidden parameter.
+    void writeSortedMenu(const std::string& name) {
         int m = 0;
-        fetchChoiceParam("srcMenu")->getValue(m);
-        setChoiceIfFree("srcSpace", film::menuToEngine(film::kSrcMenuOrder, film::SRC_COUNT, m));
-        fetchChoiceParam("stockMenu")->getValue(m);
-        setChoiceIfFree("negStock", film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, m));
+        if (name == "srcMenu") {
+            fetchChoiceParam("srcMenu")->getValue(m);
+            setChoiceIfFree("srcSpace", film::menuToEngine(film::kSrcMenuOrder, film::SRC_COUNT, m));
+        } else {
+            fetchChoiceParam("stockMenu")->getValue(m);
+            setChoiceIfFree("negStock", film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, m));
+        }
     }
     void syncSortedMenus() {
         int v = 0;
@@ -344,8 +374,8 @@ public:
                 ok = film::writeTextFile(path, text);
             } else {
                 const std::string file = "CoGemPro_" + lookNameForFile(look) + "_" + std::to_string(N) + ".cube";
-                const char* home = std::getenv("USERPROFILE"); if (!home) home = std::getenv("HOME");
-                const std::string h = home ? home : ".";
+                std::string h = film::homeFolderUtf8();              // UTF-8 (Windows: read as UTF-16, so a Korean user name works)
+                if (h.empty()) h = ".";
                 const std::string tries[2] = {h + "/Documents/" + file, h + "/" + file};     // Documents if it exists, else the home folder
                 for (int k = 0; k < 2 && !ok; ++k) { ok = film::writeTextFile(tries[k], text); if (ok) path = tries[k]; }
             }
@@ -368,11 +398,13 @@ public:
             if (lp->getNumKeys() == 0) lp->setValue(0);
         }
         if (name == "srcMenu" || name == "stockMenu") {
-            if (args.reason == OFX::eChangeUserEdit) writeSortedMenus();
+            if (args.reason == OFX::eChangeUserEdit) writeSortedMenu(name);
             updateEnabled();
             return;
         }
-        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime" || name == "negStock") { updateEnabled(); return; }
+        // the hidden values changed by the host (undo, pasted attributes): the shown menus follow them
+        if (name == "srcSpace" || name == "negStock") { syncSortedMenus(); updateEnabled(); return; }
+        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime") { updateEnabled(); return; }
         if (name == "dustEnable" || name == "dustLevel") {
             updateEnabled();
             if (args.reason == OFX::eChangeUserEdit) writeDustStyle();
