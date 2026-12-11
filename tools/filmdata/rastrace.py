@@ -131,14 +131,17 @@ def guided(img, guide, x_lo, x_hi, tol=10.0, thr=140, ymin=0, ymax=None, thick=4
     return pts
 
 
-def track_parallel(img, x_seed, n, x_lo, x_hi, thr=140, ymin=0, ymax=None, win=6.0, seeds=None):
+def track_parallel(img, x_seed, n, x_lo, x_hi, thr=140, ymin=0, ymax=None, win=6.0, seeds=None, mask_rows=(), maxrun=12):
     """n curves that never cross (e.g. a negative's R, G, B characteristic curves): seeded with the lowest n dark runs in
     column x_seed (or given seed rows), each is followed to both sides, taking the run nearest its predicted row (linear
-    prediction from its last points). Dotted curves leave gaps; text and labels are not followed. Returns n point lists."""
+    prediction from its last points). Dotted curves leave gaps; text and labels are not followed. mask_rows: horizontal grid
+    lines (a thin run on one is not a candidate); maxrun: longest run taken (curves that merge give longer runs). Returns n
+    point lists."""
     ymax = img.shape[0] - 1 if ymax is None else ymax
 
     def centres(x):
-        return [0.5 * (a + b) for a, b in dark_runs(img[:, x], thr) if a >= ymin and b <= ymax and b - a < 12]
+        return [0.5 * (a + b) for a, b in dark_runs(img[:, x], thr) if a >= ymin and b <= ymax and b - a < maxrun
+                and not (b - a < 3 and any(abs(0.5 * (a + b) - m) <= 1.5 for m in mask_rows))]
     if seeds is None:
         c = sorted(centres(x_seed), reverse=True)[:n]       # rows grow downwards: the lowest n
         seeds = sorted(c)
@@ -168,3 +171,16 @@ def track_parallel(img, x_seed, n, x_lo, x_hi, thr=140, ymin=0, ymax=None, win=6
             else:
                 curves[k] = sorted(pts[1:] + curves[k])
     return curves
+
+
+def column_centres(img, x_lo, x_hi, y_lo, y_hi, thr=128):
+    """One curve on a chart with no grid inside the frame (y_lo .. y_hi): in each column, the centre of the longest dark run.
+    A steep stretch gives a long run whose centre is the line's centre at that column. Returns [(x, y)] in pixels."""
+    pts = []
+    for x in range(x_lo, x_hi + 1):
+        ys = np.nonzero(img[y_lo:y_hi + 1, x] < thr)[0]
+        if len(ys):
+            runs = np.split(ys, np.nonzero(np.diff(ys) > 1)[0] + 1)
+            r = max(runs, key=len)
+            pts.append((x, y_lo + 0.5 * (r[0] + r[-1])))
+    return pts

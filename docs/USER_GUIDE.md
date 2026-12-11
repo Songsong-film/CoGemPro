@@ -142,7 +142,7 @@ Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록
 | Gamut Comp | 0.5 | 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다(Look-based 엔진). |
 
 ### Film Engine
-- **Physical density**: 필름처럼 노광량 → 네거티브 농도 → Kodak 2383 프린트 순서로 계산합니다. 제조사 데이터시트를 구한 18개 스톡은 실측 감광 곡선과 분광 감도를 씁니다. 나머지 스톡은 프리셋 값을 농도 모델로 바꿔 씁니다. 모든 룩이 이 엔진을 씁니다.
+- **Physical density**: 필름처럼 노광량 → 네거티브 농도 → Kodak 2383 프린트 순서로 계산합니다. 제조사 데이터시트를 구한 26개 스톡은 실측 감광 곡선과 분광 감도를 씁니다. 나머지 스톡은 프리셋 값을 농도 모델로 바꿔 씁니다. 모든 룩이 이 엔진을 씁니다.
 - **Look-based**: 이전 버전(1.4.1까지의 기본값)의 스타일 기반 처리입니다. Lab과 Print 그룹의 항목(11장)이 이 엔진에서 쓰입니다.
 
 ### Stock 메뉴 순서
@@ -162,7 +162,7 @@ Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록
 | Rollei | Retro 400S |
 
 ### 데이터시트 실측 스톡(Physical density 엔진)
-Kodak Vision3 50D / 200T / 250D / 500T, Cinestill 50D / 400D / 800T(Vision3 기반), Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100, T-Max 400, Fuji Superia 400, Fuji Velvia 100(리버설: 프린트 없이 슬라이드 그대로).
+Kodak Vision3 50D / 200T / 250D / 500T, Cinestill 50D / 400D / 800T(Vision3 기반), Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100, T-Max 400, Ilford HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 400, Delta 3200, XP2 Super 400, Ortho Plus 80, Fuji Superia 400, Fuji Velvia 100(리버설: 프린트 없이 슬라이드 그대로).
 
 ### 특징이 뚜렷한 스톡
 | 스톡 | 특징 |
