@@ -321,7 +321,7 @@ Film Engine이 **Look-based**일 때 쓰는 현상소와 프린트 단계입니�
 
 | 이름 | 기본값 | 설명 |
 |---|---|---|
-| System | Cinema | Cinema(영화 프린트) / Telecine(텔레시네) / Linear(프린트 없는 선형) / Cineon Film Log / Kodak 2383 / Fujifilm 3513DI / Kodak Endura Premier Paper. 뒤의 다섯 개를 고르면 Style과 곡선 항목은 쓰이지 않습니다. |
+| System | Kodak 2383 | Cinema(영화 프린트) / Telecine(텔레시네) / Linear(프린트 없는 선형) / Cineon Film Log / Kodak 2383 / Fujifilm 3513DI / Kodak Endura Premier Paper. 뒤의 다섯 개를 고르면 Style과 곡선 항목은 쓰이지 않습니다. |
 | Style | Standard | Full(가장 강한 대비) / Standard / Extended(부드러운 양 끝) / Custom. |
 | Tone Curve, Color, Neutral Bal, Black Point | | Style이 Custom일 때 쓰는 값. |
 | Rolloff, Print Color, Tele Black | | System이 Telecine일 때 쓰는 값. |

@@ -186,7 +186,7 @@ static const ParamDef kDefs[] = {
     {PT_D, "coarseSize", "Coarse Size", "grpAcutance", 1, 0.5, 4, nullptr},
 
     // ---- print
-    {PT_C, "printSystem", "System", "grpPrint", 0, 0, 0, "Cinema|Telecine|Linear|Cineon Film Log|Kodak 2383 Print Film|Fujifilm 3513DI Print Film|Kodak Endura Premier Paper"},
+    {PT_C, "printSystem", "System", "grpPrint", 4, 0, 0, "Cinema|Telecine|Linear|Cineon Film Log|Kodak 2383 Print Film|Fujifilm 3513DI Print Film|Kodak Endura Premier Paper"},
     {PT_C, "printStyle", "Style", "grpPrint", 1, 0, 0, "Full|Standard|Extended|Custom"},
     {PT_D, "pTone", "Tone Curve", "grpPrint", -0.3, -1, 1, nullptr},
     {PT_D, "pColor", "Color", "grpPrint", 0.35, 0, 1, nullptr},

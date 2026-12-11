@@ -248,7 +248,7 @@ Remjet 종류와 아우라.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| System | 메뉴 7개 | Cinema | Cinema(영화 프린트) / Telecine(텔레시네 곡선) / Linear / Cineon Film Log / Kodak 2383 Print Film / Fujifilm 3513DI Print Film / Kodak Endura Premier Paper. Linear는 프린트 없이 장면 기준 선형값(18% 회색 = 0.18, Output은 원색만 적용), Cineon Film Log는 Kodak Cineon 로그 곡선의 코드값(Output 무시), 프린트 필름 3종은 Physical 엔진과 같은 데이터시트 곡선으로 인화합니다(회색 기준 타이밍). Style과 아래 곡선 항목은 Cinema / Telecine에서만 씁니다. |
+| System | 메뉴 7개 | Kodak 2383 Print Film | Cinema(영화 프린트) / Telecine(텔레시네 곡선) / Linear / Cineon Film Log / Kodak 2383 Print Film / Fujifilm 3513DI Print Film / Kodak Endura Premier Paper. Linear는 프린트 없이 장면 기준 선형값(18% 회색 = 0.18, Output은 원색만 적용), Cineon Film Log는 Kodak Cineon 로그 곡선의 코드값(Output 무시), 프린트 필름 3종은 Physical 엔진과 같은 데이터시트 곡선으로 인화합니다(회색 기준 타이밍). Style과 아래 곡선 항목은 Cinema / Telecine에서만 씁니다. |
 | Style | 메뉴 4개 | Standard | 프린트 스타일: Full(가장 강한 대비) / Standard / Extended(하이라이트와 그림자가 부드러움) / Custom(아래 값으로 직접). |
 | Tone Curve | -1 ~ 1 | -0.3 | Custom: 톤 커브. |
 | Color | 0 ~ 1 | 0.35 | Custom: 프린트가 더하는 색의 양. |
@@ -505,7 +505,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전 (1.4.1 이후)
-- **출력 옵션 추가(Print > System, Physical density > Print / Scan)**: 두 엔진 모두에 **Linear**(장면 기준 선형), **Cineon Film Log**(Kodak Cineon 로그 코드값), **Fujifilm Eterna-CP 3513DI** 프린트 필름, **Kodak Endura Premier** 인화지를 추가했고, Look-based 엔진에는 **Kodak 2383**도 넣었습니다. 기존 항목은 번호와 결과가 그대로이고(main과 비트 단위로 같음 확인) 새 항목은 메뉴 끝에 붙어 저장된 프로젝트는 바뀌지 않습니다. 3513DI는 Fujifilm 영화 필름 매뉴얼의 특성곡선(Status A)을 쓰고, 매뉴얼에 분광 감도와 염료 농도가 없어 2383의 것을 빌렸습니다(추정). Endura는 Kodak E-4070의 특성곡선, 분광 감도, 염료 농도를 모두 썼고 D50 관찰 광원 기준으로 화면에 맞췄습니다. 두 PDF는 사용자가 제공했습니다. Look-based 엔진의 프린트 필름 출력은 그 엔진의 선형 이미지를 기준 네거티브(감마 0.87)로 보고 인화합니다. Linear / Cineon / 스캔에서는 Print Contrast, Preflash, Print Bleach Bypass가, Cineon에서는 Output 메뉴가 비활성화됩니다.
+- **출력 옵션 추가(Print > System, Physical density > Print / Scan)**: 두 엔진 모두에 **Linear**(장면 기준 선형), **Cineon Film Log**(Kodak Cineon 로그 코드값), **Fujifilm Eterna-CP 3513DI** 프린트 필름, **Kodak Endura Premier** 인화지를 추가했고, Look-based 엔진에는 **Kodak 2383**도 넣었습니다. 새로 넣은 플러그인은 두 메뉴 모두 Kodak 2383으로 시작합니다(Print > System 기본값 Cinema → Kodak 2383; 룩은 지금처럼 System을 Cinema로 둠). 기존 항목은 번호와 결과가 그대로이고(main과 비트 단위로 같음 확인) 새 항목은 메뉴 끝에 붙어 저장된 프로젝트는 바뀌지 않습니다. 3513DI는 Fujifilm 영화 필름 매뉴얼의 특성곡선(Status A)을 쓰고, 매뉴얼에 분광 감도와 염료 농도가 없어 2383의 것을 빌렸습니다(추정). Endura는 Kodak E-4070의 특성곡선, 분광 감도, 염료 농도를 모두 썼고 D50 관찰 광원 기준으로 화면에 맞췄습니다. 두 PDF는 사용자가 제공했습니다. Look-based 엔진의 프린트 필름 출력은 그 엔진의 선형 이미지를 기준 네거티브(감마 0.87)로 보고 인화합니다. Linear / Cineon / 스캔에서는 Print Contrast, Preflash, Print Bleach Bypass가, Cineon에서는 Output 메뉴가 비활성화됩니다.
 - **코드 리뷰 수정**:
   - **NaN / 무한대 입력**: 앞 노드나 손상된 파일에서 NaN 픽셀이 들어오면 Physical density 엔진이 감광곡선 표 밖을 읽어 플러그인(과 Resolve)이 멈출 수 있었습니다. 또 NaN이나 무한대 픽셀 하나가 할레이션, 블룸, 그레인, 아큐턴스 블러의 누적합을 타고 그 줄의 나머지 구간을 NaN(검거나 흰 가로줄)으로 만들었습니다. 이제 디코드 직후 NaN은 0, 무한대와 ±65504를 넘는 값은 ±65504로 바꿉니다(CPU와 GPU 같은 식). 정상 프레임의 결과는 바뀌지 않습니다.
   - **Metal**: 셰이더를 fast math 없이 컴파일합니다. Metal은 기본으로 fast math를 켜서 블러 누적합의 오차 보정(Kahan) 항이 지워질 수 있고 exp / log / pow 정밀도도 달랐습니다(CUDA, OpenCL, CPU는 원래 IEEE 규칙).

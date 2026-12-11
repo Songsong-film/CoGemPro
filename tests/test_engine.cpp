@@ -795,6 +795,15 @@ int main(int argc, char** argv) {
         auto menu = [](const char* name) { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, name)) return std::string(film::kDefs[i].opts); return std::string(); };
         ok &= menu("printSystem").rfind("Cinema|Telecine|Linear|Cineon Film Log|Kodak 2383", 0) == 0;
         ok &= menu("physicalPrintStock").rfind("Kodak 2383 print (datasheet)|Neutral positive scan|Linear|Cineon Film Log|", 0) == 0;
+        {   // both menus start on Kodak 2383 (Print > System default 4; Print / Scan default 0)
+            int sysDef = -1, stockDef = -1;
+            for (size_t i = 0; i < film::kNumDefs; ++i) {
+                if (!std::strcmp(film::kDefs[i].name, "printSystem")) sysDef = (int)film::kDefs[i].def;
+                if (!std::strcmp(film::kDefs[i].name, "physicalPrintStock")) stockDef = (int)film::kDefs[i].def;
+            }
+            ok &= sysDef == 4 && film::lookOutKind(sysDef) == film::LOOK_OUT_PRINT && film::lookPrintIndex(sysDef) == 0;
+            ok &= stockDef == 0 && film::physicalOutKind(stockDef) == film::PHYS_OUT_PRINT && film::physicalPrintIndex(stockDef) == 0;
+        }
         ok &= film::physicalOutKind(0) == film::PHYS_OUT_PRINT && film::physicalOutKind(1) == film::PHYS_OUT_SCAN && film::physicalOutKind(2) == film::PHYS_OUT_LINEAR &&
               film::physicalOutKind(3) == film::PHYS_OUT_CINEON && film::physicalOutKind(4) == film::PHYS_OUT_PRINT && film::physicalOutKind(5) == film::PHYS_OUT_PRINT;
         ok &= film::physicalPrintIndex(0) == 0 && film::physicalPrintIndex(4) == 1 && film::physicalPrintIndex(5) == 2;
