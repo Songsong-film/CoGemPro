@@ -42,11 +42,13 @@ public:
         updateEnabled();
     }
 
-    // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode
+    // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode; Print hides it (see below)
     void updateEnabled() {
         int mode = 0;
         fetchChoiceParam("mode")->getValue(mode);
-        fetchChoiceParam("srcMenu")->setEnabled(mode != 3);
+        fetchChoiceParam("srcMenu")->setEnabled(mode != film::MODE_HG_ONLY);
+        // Print reads the Negative mode's output (DaVinci Intermediate), so its Source menu is not shown
+        fetchChoiceParam("srcMenu")->setIsSecret(mode == film::MODE_PRINT_ONLY);
         int engine = 0; fetchChoiceParam("engineMode")->getValue(engine);
         const bool engineUsed = mode != film::MODE_HG_ONLY && mode != film::MODE_CAMCORDER;
         const bool physical = engine == 1 && engineUsed;

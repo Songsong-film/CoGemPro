@@ -6,7 +6,7 @@
 #include "../src/ParamTable.h"
 #include "../src/ParamRead.h"
 #include <cstring>
-#include <strings.h>
+#include <cctype>
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
@@ -39,6 +39,22 @@ static void savePPM(const std::string& path, const std::vector<float>& img, int 
     std::fclose(f);
 }
 
+static bool natLess(const std::string& a, const std::string& b) {     // natural order: letters case-insensitive, numbers by value
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (std::isdigit((unsigned char)a[i]) && std::isdigit((unsigned char)b[j])) {
+            size_t i2 = i, j2 = j; long x = 0, y = 0;
+            while (i2 < a.size() && std::isdigit((unsigned char)a[i2])) x = x * 10 + (a[i2++] - '0');
+            while (j2 < b.size() && std::isdigit((unsigned char)b[j2])) y = y * 10 + (b[j2++] - '0');
+            if (x != y) return x < y;
+            i = i2; j = j2; continue;
+        }
+        const int ca = std::tolower((unsigned char)a[i]), cb = std::tolower((unsigned char)b[j]);
+        if (ca != cb) return ca < cb;
+        ++i; ++j;
+    }
+    return a.size() - i < b.size() - j;
+}
 int main(int argc, char** argv) {
     std::string out = argc > 1 ? argv[1] : "/tmp/ofx_out";
     const int W = 640, H = 360;
@@ -881,12 +897,12 @@ int main(int argc, char** argv) {
             ok &= sm[(size_t)i] == se[(size_t)film::kStockMenuOrder[i]];
             ok &= film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, film::kStockMenuOrder[i]) == i;
             ok &= film::kStockMenuOrder[i] == i || i >= 7;                // Neutral .. B&W keep their place
-            if (i > 7) ok &= strcasecmp(sm[(size_t)i - 1].c_str(), sm[(size_t)i].c_str()) < 0;   // the rest is alphabetical
+            if (i > 7) ok &= natLess(sm[(size_t)i - 1], sm[(size_t)i]);   // the rest is alphabetical (numbers by value)
         }
         for (int i = 0; ok && i < film::SRC_COUNT; ++i) {
             ok &= pm[(size_t)i] == pe[(size_t)film::kSrcMenuOrder[i]];
             ok &= film::engineToMenu(film::kSrcMenuOrder, film::SRC_COUNT, film::kSrcMenuOrder[i]) == i;
-            if (i > 0) ok &= strcasecmp(pm[(size_t)i - 1].c_str(), pm[(size_t)i].c_str()) < 0;
+            if (i > 0) ok &= natLess(pm[(size_t)i - 1], pm[(size_t)i]);
         }
         ok &= sm[0] == "Neutral" && sm[6] == "B&W" && sm[7] == "Agfa APX 100";
         ok &= pe[0] == "DaVinci Intermediate / DaVinci Wide Gamut" && pm[(size_t)def("srcMenu")->def] == pe[0];   // default = same entry

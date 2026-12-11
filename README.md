@@ -59,7 +59,7 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 |---|---|
 | Full | 카메라 → 네거티브 → 랩 → 프린트 → 디스플레이 전체 |
 | Negative | 프린트 이전까지만 처리. 출력은 DaVinci Intermediate 로그(Rec.709 게이머트)로 인코딩된 "네거티브 스캔" |
-| Print | 위 Negative 출력을 받아 프린트와 디스플레이만 처리 |
+| Print | 위 Negative 출력(DaVinci Intermediate)을 받아 프린트와 디스플레이만 처리. 입력 감마가 정해져 있어 Source 메뉴는 숨겨집니다 |
 | **Halation & Grain Only** | 색 처리를 전부 끄고 **Halation, Aura, Grain, Dust, Bloom, Gate Weave, Film Breath, Acutance만** 적용 |
 | **Camcorder** | 필름 처리를 모두 건너뛰고 카메라 → **캠코더(비디오 톤, 해상도, 윤곽 강조, 색 번짐, 비디오 노이즈, 인터레이스)** → 디스플레이로 처리(1.1에서 추가) |
 
@@ -510,6 +510,8 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 - **D-min 하한**: DIR 커플러와 염료 단계에서 농도가 베이스 + 포그(D-min) 아래로 내려가지 않습니다(이전에는 DIR에서 D-min의 절반까지 내려갈 수 있었음). 강한 DIR에서 Velvia 100 등의 하이라이트 색이 조금 바뀝니다.
 - **할레이션 광원**: 베이스까지 닿아 돌아오는 빛은 대부분 빨강이라, 광원을 luma 대신 `0.72 R + 0.23 G + 0.05 B`로 계산합니다. 흰 빛은 이전과 같고(Film Look Creator 기준 모양 유지), 빨간 빛은 강하게, 파란 빛은 거의 할레이션이 생기지 않습니다. 아우라도 같은 광원을 씁니다.
 - 메뉴·선택 항목(1.4.1): 슬라이더가 아닌 항목(메뉴, 체크박스, 문자열)에는 키프레임이 걸리지 않습니다. **Film Engine**은 Negative 그룹 맨 위로 옮겼습니다. **Source** 메뉴는 알파벳 순, **Stock** 메뉴는 Neutral ~ B&W까지 기존 순서 뒤에 나머지 스톡을 알파벳 순으로 보여 줍니다. 화면용 메뉴와 별도로 이전 번호를 쓰는 숨김 항목(`srcSpace`, `negStock`)을 그대로 두어서 저장된 프로젝트와 Look의 값은 바뀌지 않습니다.
+- 사용자용 설명서 `docs/USER_GUIDE.md`(개발자용 내용 제외). Source와 Stock 메뉴의 정렬은 숫자를 크기 순으로 둡니다(Vision3 50D → 200T → 250D → 500T).
+- Print 모드(1.4.1): 입력은 항상 Negative 모드의 출력(DaVinci Intermediate 감마)으로 읽으므로 **Source** 메뉴를 숨깁니다.
 - 검토 후 되돌린 것: 그레인 점유율 계수(`sqrt(u(1-u))`, 그레인이 회색에서 24 %, 하이라이트에서 절반 이상 약해짐)와 양의 다중 스케일 할레이션 PSF(밝지만 클리핑되지 않은 평평한 면 전체가 주황색으로 밝아짐). 이유와 측정은 `docs/PHYSICAL_FILM_ENGINE_1.4.1.md`.
 
 ### 1.4.0

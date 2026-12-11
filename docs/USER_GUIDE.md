@@ -1,0 +1,433 @@
+# CoGem Pro 1.4.1 사용자 설명서
+
+CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입니다. 카메라 영상에 필름의 색과 톤, 프린트, 할레이션, 그레인, 블룸, 먼지와 흠집, 필름의 흔들림을 입힙니다. 23개의 룩 프리셋과 67종의 필름 스톡이 들어 있습니다. 제조사 데이터시트의 실측 곡선을 쓰는 **Physical density** 엔진도 있습니다. 색 처리를 `.cube` LUT로 내보낼 수 있고, 영상을 가정용 캠코더 느낌으로 바꾸는 **Camcorder** 모드도 있습니다.
+
+## 목차
+1. [설치와 제거](#1-설치와-제거)
+2. [빠른 시작](#2-빠른-시작)
+3. [화면 구성](#3-화면-구성)
+4. [Mode: 처리 방식](#4-mode-처리-방식)
+5. [Look 프리셋](#5-look-프리셋)
+6. [Negative: 필름 엔진과 스톡](#6-negative-필름-엔진과-스톡)
+7. [Physical Film Engine](#7-physical-film-engine)
+8. [Halation, Aura, Bloom](#8-halation-aura-bloom)
+9. [Grain과 Dust](#9-grain과-dust)
+10. [Weave & Breath, Acutance](#10-weave--breath-acutance)
+11. [Lab과 Print (Look-based 엔진)](#11-lab과-print-look-based-엔진)
+12. [Camcorder](#12-camcorder)
+13. [Display와 LUT Generator](#13-display와-lut-generator)
+14. [Source 색공간 목록](#14-source-색공간-목록)
+15. [키프레임과 저장된 프로젝트](#15-키프레임과-저장된-프로젝트)
+16. [문제 해결](#16-문제-해결)
+17. [알아 두면 좋은 점과 면책](#17-알아-두면-좋은-점과-면책)
+
+---
+
+## 1. 설치와 제거
+
+| 운영체제 | 설치 | 설치 위치 |
+|---|---|---|
+| Windows | `CoGemPro-Setup-1.4.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.4.1.pkg` 실행 | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.4.1_amd64.deb` | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+
+- 설치한 뒤에는 **Resolve를 다시 시작**합니다.
+- **제거**: Windows는 설정 > 앱에서 제거합니다. macOS와 Linux는 위 위치의 `CoGemPro.ofx.bundle` 폴더를 지웁니다.
+- 서명하지 않은 설치 파일이면 Windows SmartScreen이나 macOS Gatekeeper 경고가 뜰 수 있습니다.
+- 예전 이름(OpenFilm Emulator)으로 설치했던 플러그인은 따로 지워야 합니다. 예전 이름으로 저장한 노드는 CoGem Pro에 연결되지 않으므로 다시 적용해야 합니다.
+
+## 2. 빠른 시작
+
+1. Color 페이지 > Effects > OpenFX > **CoGem Pro**를 노드에 끌어다 놓습니다.
+2. **Source**를 촬영한 영상의 색공간에 맞춥니다(14장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`, Resolve의 DaVinci Wide Gamut 작업 공간이면 `DaVinci Intermediate / DaVinci Wide Gamut`입니다.
+3. Display 그룹의 **Output**을 타임라인의 출력 색공간에 맞춥니다(보통 Rec.709).
+4. **Look** 메뉴에서 룩을 고르거나 `< Previous Look` / `Next Look >` 버튼으로 하나씩 넘겨 봅니다. 룩을 고르면 Film Engine이 자동으로 **Physical density**가 됩니다.
+5. 할레이션, 그레인, 먼지 같은 질감을 원하는 만큼 조절합니다. 슬라이더를 바꿔도 룩 이름은 그대로 유지됩니다.
+6. 같은 색감을 다른 곳에서 쓰려면 맨 아래 **LUT Generator**에서 `.cube` 파일을 만듭니다(13장).
+
+> **Source가 틀리면** 색과 밝기가 어긋나고, 할레이션이 거의 안 보이거나 지나치게 강해집니다. 결과가 이상하면 먼저 Source를 확인하세요.
+
+## 3. 화면 구성
+
+맨 위에 기본 항목이 있고, 그 아래 그룹이 다음 순서로 이어집니다. 모든 그룹은 처음에 접혀 있습니다.
+
+**Camera → Negative → Physical Film Engine → Halation → Bloom → Grain → Weave & Breath → Lab → Acutance → Print → Camcorder → Display → LUT Generator**
+
+### 맨 위 항목
+
+| 이름 | 기본값 | 설명 |
+|---|---|---|
+| Mode | Full | 처리 방식(4장). |
+| Source | DaVinci Intermediate / DaVinci Wide Gamut | 입력 영상의 감마와 색공간. 메뉴는 알파벳 순입니다(14장). **Print** 모드에서는 숨겨지고, **Halation & Grain Only** 모드에서는 비활성화됩니다. |
+| Use GPU | 켜짐 | GPU(CUDA / OpenCL / Metal)로 처리합니다. GPU에 문제가 있으면 자동으로 CPU로 처리합니다. |
+| Look | Custom | 룩 프리셋(5장). |
+| < Previous Look / Next Look > | - | 룩을 하나씩 넘기며 바로 적용합니다. |
+
+### Camera
+필름에 들어가기 전의 노출과 색입니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Exposure | -4 ~ 4 | 0 | 필름에 들어가는 빛의 양(스톱). +는 밝게. |
+| Temp (K) | -2000 ~ 2000 | 0 | 색온도 보정. +는 따뜻하게, -는 차갑게. |
+| Tint | -100 ~ 100 | 0 | +는 마젠타, -는 초록 쪽. |
+
+## 4. Mode: 처리 방식
+
+| Mode | 동작 |
+|---|---|
+| **Full** | 카메라 → 네거티브 → 현상 → 프린트 → 디스플레이까지 한 노드에서 처리합니다. 일반적으로 이 모드를 씁니다. |
+| **Negative** | 프린트 전까지만 처리하고, 네거티브를 스캔한 영상을 DaVinci Intermediate 감마로 내보냅니다. |
+| **Print** | Negative 모드의 출력을 받아 프린트와 디스플레이만 처리합니다. 입력은 항상 DaVinci Intermediate로 읽으므로 **Source 메뉴가 보이지 않습니다.** |
+| **Halation & Grain Only** | 색은 건드리지 않고 할레이션, 아우라, 그레인, 먼지, 블룸, 위브, 브리딩, 아큐턴스만 입힙니다. |
+| **Camcorder** | 필름 처리 없이 영상을 Hi8, MiniDV, VHS-C, HDV 캠코더 느낌으로 바꿉니다(12장). |
+
+**두 노드 작업(Negative → Print)**
+노드 1을 **Negative**, 노드 2를 **Print**로 두고, 그 사이에 다른 노드로 그레이딩할 수 있습니다. 그레이딩을 하지 않으면 두 노드의 결과는 Full 한 노드와 같습니다. 그레인, 할레이션, 현상 설정은 노드 1에서 적용되고, 프린트 설정은 노드 2에서 적용됩니다. 노드 2는 노드 1의 출력 감마를 그대로 받으므로 Source를 따로 맞출 필요가 없습니다. 두 노드의 Negative Stock은 같게 두세요. Print 모드도 스톡의 회색 기준으로 스캔을 되돌리기 때문입니다.
+
+**Halation & Grain Only**
+입력을 Rec.709(감마 2.4)로 보고 처리한 뒤 Rec.709로 내보냅니다. 로그 영상에 쓰려면 Rec.709로 변환한 뒤(예: Color Space Transform 노드 뒤)에 두세요. 효과를 모두 끄면 출력이 입력과 같습니다.
+
+## 5. Look 프리셋
+
+Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록됩니다. 그 뒤로는 어떤 항목이든 자유롭게 다듬을 수 있습니다.
+
+- 할레이션, 그레인, 노출 같은 항목을 바꿔도 **룩 이름은 유지됩니다.**
+- **Negative의 Stock을 바꾸면** 그 룩이 아니게 되므로 Look 메뉴가 **Custom**으로 바뀝니다. 다른 값은 그대로 남습니다.
+- **Custom**은 값을 바꾸지 않는 상태이고, `< Previous Look` / `Next Look >` 버튼으로 넘길 때 건너뜁니다.
+- 키프레임이 걸린 슬라이더는 룩이 건드리지 않습니다.
+- 모든 룩은 **Physical density** 엔진으로 동작합니다.
+
+### 필름 룩 15개
+스톡, 할레이션, 그레인, 위브, 먼지를 정합니다. 나머지 항목은 현재 값을 그대로 둡니다.
+
+| Look | 내용 |
+|---|---|
+| Clean | 65mm의 곱은 입자와 약한 번짐. 깨끗한 상업 영상 |
+| Ideal 35mm | Neutral 스톡, 35mm 그레인과 중간 세기의 할레이션 |
+| Full 35mm | Warm 스톡, 35mm 그레인과 할레이션, 약한 위브와 먼지 |
+| 16mm | Warm 스톡, 16mm 그레인과 번짐, 위브, 먼지 |
+| 8mm | Vintage 스톡, 8mm 그레인, 아우라, 위브와 브리딩, 많은 먼지 |
+| Portra 400 | Kodak Portra 400 |
+| Vision3 500T | Kodak Vision3 500T, 약한 위브 |
+| Velvia 50 | Fuji Velvia 50, 채도가 높은 슬라이드 느낌 |
+| Cinestill 800T | 강한 붉은 할레이션 |
+| Tri-X 400 | Kodak Tri-X 400 흑백, 16mm 입자 |
+| Eterna 500T | Fuji Eterna 500T, 약한 위브 |
+| HP5 Plus 400 | Ilford HP5 Plus 400 흑백 |
+| Double-X 5222 | Kodak Double-X 흑백, 16mm 입자, 위브와 브리딩, 먼지 |
+| Agfa Vista 200 | Agfa Vista 200, 약한 먼지 |
+| Full Frame 35 | 풀프레임 35mm의 곱고 약한 입자와 번짐 |
+
+### 오리지널 룩 8개
+특정 필름을 흉내 내지 않은 룩입니다. 색, 글로우, 그레인, 흠집, 프린트를 모두 직접 정하므로, 룩끼리 바꿔도 이전 룩의 값이 남지 않습니다.
+
+| Look | 느낌 |
+|---|---|
+| Neon Dusk | 밤의 도시. 청록 그림자와 마젠타 하이라이트, 분홍빛 할레이션과 넓은 블룸 |
+| Sun-Faded | 햇빛에 바랜 인화본. 우윳빛 검정, 낮은 대비, 따뜻하고 차분한 색 |
+| Silver Ash | 거의 흑백에 가까운 블리치 바이패스. 강한 대비, 굵은 그레인과 흠집 |
+| Golden Haze | 몽환적인 골든아워. 따뜻한 빛, 호박색 할레이션과 부드러운 글로우 |
+| Cold Steel | 차갑고 깔끔한 룩. 빠진 색, 청록빛 그림자, 또렷한 대비 |
+| Pastel Pop | 밝은 노출, 우윳빛 검정, 파스텔 색 |
+| Clean White | 밝고 중립적인 흰색, 부드러운 대비, 그레인과 글로우가 거의 없음 |
+| Mint Pastel | 밝은 저대비 파스텔, 그림자와 글로우에 살짝 도는 민트빛 |
+
+## 6. Negative: 필름 엔진과 스톡
+
+| 이름 | 기본값 | 설명 |
+|---|---|---|
+| Film Engine | Look-based | 필름을 계산하는 방식. 아래 설명 참고. 룩을 고르면 Physical density가 됩니다. Halation & Grain Only와 Camcorder 모드에서는 쓰이지 않아 비활성화됩니다. |
+| Stock | Neutral | 필름 스톡(67종). 바꾸면 Look 메뉴가 Custom이 됩니다. |
+| Gamut Comp | 0.5 | 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다(Look-based 엔진). |
+
+### Film Engine
+- **Physical density**: 필름처럼 노광량 → 네거티브 농도 → Kodak 2383 프린트 순서로 계산합니다. 제조사 데이터시트를 구한 18개 스톡은 실측 감광 곡선과 분광 감도를 씁니다. 나머지 스톡은 프리셋 값을 농도 모델로 바꿔 씁니다. 모든 룩이 이 엔진을 씁니다.
+- **Look-based**: 이전 버전의 스타일 기반 처리입니다. Lab과 Print 그룹의 항목(11장)이 이 엔진에서 쓰입니다.
+
+### Stock 메뉴 순서
+맨 앞의 기본 스타일 7개(**Neutral, Warm, Vivid, Vintage, Cross-Process, Bleach Bypass, B&W**)는 그대로 두고, 나머지는 이름의 알파벳 순서입니다. 숫자는 크기 순서라서 `Vision3 50D → 200T → 250D → 500T`처럼 나옵니다.
+
+| 제조사 | 스톡 |
+|---|---|
+| Agfa | APX 100, APX 400, Optima 200, Precisa CT100, Vista 200, Vista 400 |
+| Cinestill | 50D, 400D, 800T |
+| Fomapan | 400 |
+| Fuji | Acros 100, Astia 100F, C200, Classic Neg, Eterna 250D, Eterna 500T, Eterna Vivid, Neopan 400, Pro 160NS, Pro 400H, Provia 100F, Reala 100, Reala Ace, Superia 400, Velvia 50, Velvia 100 |
+| Harman | Phoenix 200 |
+| Ilford | Delta 100, Delta 400, Delta 3200, FP4 Plus 125, HP5 Plus 400, Ortho Plus 80, Pan F Plus 50, XP2 Super 400 |
+| Kentmere | 400 |
+| Kodak | ColorPlus 200, Double-X 5222, Ektachrome E100, Ektar 100, Gold 100, Gold 200, Kodachrome 64, Plus-X 125, Portra 160, Portra 400, Portra 800, Pro Image 100, T-Max 100, T-Max 400, T-Max P3200, Tri-X 400, Ultramax 400, Vision3 50D, Vision3 200T, Vision3 250D, Vision3 500T |
+| Lomography | Color 800, Metropolis |
+| Rollei | Retro 400S |
+
+### 데이터시트 실측 스톡(Physical density 엔진)
+Kodak Vision3 50D / 200T / 250D / 500T, Cinestill 50D / 400D / 800T(Vision3 기반), Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100, T-Max 400, Fuji Superia 400, Fuji Velvia 100(리버설: 프린트 없이 슬라이드 그대로).
+
+### 특징이 뚜렷한 스톡
+| 스톡 | 특징 |
+|---|---|
+| Bleach Bypass | 현상에서 표백을 건너뛴 느낌. 빠진 색과 높은 대비. 그레인도 은 입자 그레인으로 바뀝니다(9장) |
+| Cinestill 50D / 400D / 800T | 렘젯이 없는 영화 필름이라 붉은 할레이션이 강함 |
+| Harman Phoenix 200 | 높은 대비와 주황 기운, 굵은 그레인, 매우 강한 할레이션 |
+| Fuji Reala Ace / Classic Neg | 후지 디지털 카메라의 필름 시뮬레이션을 참고한 색 |
+| Ilford Ortho Plus 80 | 빨강에 거의 반응하지 않아 빨간 물체와 입술이 어둡게 나옴 |
+| Rollei Retro 400S | 빨강 감도가 높아 피부는 밝고 파란 하늘은 어두움 |
+| Kodak Kodachrome 64 | 높은 대비, 진한 빨강과 따뜻한 톤 |
+
+스톡마다 그레인과 할레이션의 기본 세기가 다릅니다. Grain과 Halation의 Strength는 그 위에 곱해집니다.
+
+## 7. Physical Film Engine
+
+Film Engine이 **Physical density**일 때 쓰는 항목입니다. 네거티브 쪽 항목은 Full과 Negative 모드에서, 프린트 쪽 항목은 Full과 Print 모드에서 켜집니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Print / Scan | 메뉴 | Kodak 2383 print | **Kodak 2383 print**: 영화관 프린트 필름(데이터시트 곡선)으로 인화합니다. **Neutral positive scan**: 프린트 없이 네거티브를 반전한 부드러운 스캔입니다. |
+| Exposure Offset (stops) | -5 ~ 5 | 0 | 네거티브 노출. |
+| Negative Contrast | 0.5 ~ 1.5 | 1 | 네거티브 대비. |
+| Printer Exposure (stops) | -3 ~ 3 | 0 | 프린트 노출. +면 프린터 빛이 많아져 화면이 어두워집니다. |
+| Print Contrast | 0.5 ~ 1.5 | 1 | 프린트 대비(2383 프린트에서만). |
+| DIR Couplers | 0 ~ 1 | 0 | 층 사이의 현상 억제 효과. 무채색은 그대로 두고 색의 채도를 올립니다(1에서 약 +30%). |
+| DIR Diffusion | 0 ~ 10 | 2 | 억제 효과가 퍼지는 거리(px). 경계의 국부 대비와 체감 선명도가 올라갑니다. |
+| Negative Bleach Bypass | 0 ~ 1 | 0 | 네거티브에 은을 남깁니다. 회색 밝기는 그대로, 대비는 올라가고 색은 빠집니다. |
+| Print Preflash (%) | 0 ~ 10 | 0 | 프린트를 미리 약하게 노광합니다. 하이라이트가 부드럽게 눌립니다. |
+| Print Bleach Bypass | 0 ~ 1 | 0 | 프린트에 은을 남깁니다. 검정이 깊어지고 대비가 오르며 색이 빠집니다. |
+
+Physical density 엔진에서 함께 쓰이는 Lab 항목:
+- **Push/Pull**: 증감 현상입니다. +1이면 같은 노출에서 화면이 밝아지고 대비가 오르며 포그가 조금 늘어납니다. 노출이 부족한 장면을 푸시로 살리는 실제 방식과 같습니다.
+- **Light Red / Green / Blue, Invert Lights**: 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 7포인트가 1스톱입니다.
+
+## 8. Halation, Aura, Bloom
+
+### Halation
+밝은 부분의 바깥쪽 가장자리에 생기는 붉은 호박색 빛 번짐입니다. 빛이 필름 베이스에서 반사되어 생깁니다. 밝은 면 안쪽은 밝아지지 않고 가장자리 바깥에만 생깁니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Enabled | 켜짐/꺼짐 | 켜짐 | 할레이션 켜기/끄기. |
+| Style | s8mm / s16mm / s35mm / ff35mm / 65mm | s35mm | 필름 포맷(s = Super). 포맷이 클수록 화면 대비 번짐이 작고 약합니다. |
+| Radius | 0.25 ~ 4 | 1 | 번짐 반경 배율. |
+| Strength | 0 ~ 2 | 1 | 번짐 세기. |
+| Sharpness | -1 ~ 1 | 0 | +면 더 밝은 곳만, -면 덜 밝은 곳까지 번집니다. |
+| Color > Saturation | 0 ~ 2 | 1 | 번짐 색의 채도. 0이면 흰색 번짐. |
+| Color > Red / Green / Blue | 0 ~ 3 | 1 | 번짐 색의 밸런스. |
+| Aura & Remjet > Remjet | 메뉴 | Standard | **No Remjet**은 할레이션 방지층이 없는 필름처럼 번짐이 훨씬 강하고 넓습니다. |
+| Aura & Remjet > Aura Strength | 0 ~ 2 | 0 | 아주 넓고 옅은 빛 번짐(아우라). 기본은 꺼짐. |
+| Aura & Remjet > Aura Size | 0.25 ~ 4 | 1 | 아우라 크기. |
+| Aura & Remjet > Aura Green | 0 ~ 1 | 0.3 | 아우라의 초록 성분. |
+
+### Bloom
+할레이션보다 넓고 부드러운 중립색 글로우입니다. 기본은 꺼져 있습니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Enable | 켜짐/꺼짐 | 꺼짐 | 블룸 켜기/끄기. |
+| Gauge | 8mm ~ 65mm | 35mm | 포맷별 반경과 세기. |
+| Strength | 0 ~ 2 | 1 | 세기. |
+| Radius | 0.25 ~ 4 | 1 | 반경 배율. |
+
+## 9. Grain과 Dust
+
+### Grain
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Enabled | 켜짐/꺼짐 | 켜짐 | 그레인 켜기/끄기. |
+| Style | 50D / 250D / 500T | 250D | 그레인 종류. ISO가 높을수록 입자가 크고 셉니다. |
+| Gauge | 8mm / 16mm / 35mm / ff35mm / 65mm | 35mm | 필름 포맷. 작을수록 입자가 크고 셉니다. Style과 따로 고릅니다. |
+| Strength | 0 ~ 3 | 1 | 그레인 세기. |
+| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. |
+| Shadows / Midtones | -1 ~ 1 | 0 | 어두운 부분, 중간 밝기의 그레인 양. |
+| Highlights | -1 ~ 1 | 0.8 | 밝은 부분의 그레인 양. |
+| Softness | -1 ~ 1 | 0 | +는 부드럽고 크게, -는 또렷하고 거칠게. |
+| Saturation | -1 ~ 1 | 0 | 그레인의 색 양. -는 흑백 입자, +는 색 입자. |
+| Desqueeze | 1 ~ 2 | 1 | 입자를 세로로 늘립니다(아나모픽 영상용). |
+| Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 클립마다 그레인 패턴이 달라지도록 자동으로 정합니다. |
+| Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치(자동 오프셋을 끄면 보임). |
+
+**Style 메뉴가 바뀌는 경우**
+- Stock이 **Bleach Bypass**이면 Style 메뉴가 **Bleach Bypass 10% ~ Full**(10% 단위)로 바뀝니다. 이때 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스의 은 입자 그레인만 나옵니다.
+- **Halation & Grain Only** 모드에서는 Style 메뉴에 50D / 250D / 500T와 Bleach Bypass 10% ~ Full이 함께 나옵니다.
+
+**Bleach Bypass 그레인**: 퍼센트는 필름에 남긴 은의 비율입니다. 높을수록 입자가 세지고(Full에서 250D의 약 1.6배), 작고 날카로워지며, 색이 빠지고(Full은 거의 흑백), 밝은 부분에 은 입자가 더 붙습니다.
+
+**그레인의 특징**
+- 그레인을 넣어도 화면의 평균 밝기는 바뀌지 않습니다.
+- 그림자에서는 입자 덩어리가 드러나고, 하이라이트에서는 더 곱습니다.
+- 해상도가 달라도 화면 대비 입자 크기는 같습니다.
+
+### Grain > Dust
+먼지, 머리카락, 세로 스크래치입니다. 프레임마다 위치가 바뀝니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Enabled | 켜짐/꺼짐 | 꺼짐 | 먼지 켜기/끄기. |
+| Style | Minimum ~ Very Heavy | Normal | 먼지의 양. |
+| Strength | 0 ~ 1 | 1 | 먼지, 머리카락, 스크래치의 진하기. |
+| Hair | Off / Light / Normal / Heavy | Off | 머리카락 흠집. |
+| Scratches | Off / Light / Normal / Heavy | Off | 세로 스크래치. |
+| Damage Gauge | 8mm ~ 65mm | 35mm | 흠집의 포맷. 작을수록 흠집이 크고 자주 생깁니다. |
+
+### Grain > More Grain
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Streaks | 0 ~ 1 | 0 | 넓게 번진 얼룩 같은 입자 무늬. |
+| Mix Red / Green / Blue | 0 ~ 2 | 1 | 채널별 그레인 양. |
+| Granule Bright | -1 ~ 1 | 0 | -는 어두운 알갱이, +는 밝은 알갱이. |
+
+## 10. Weave & Breath, Acutance
+
+### Weave & Breath
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Weave | Off / 35mm / 16mm / 8mm / 65mm | Off | 필름이 게이트에서 미세하게 흔들리는 움직임. 가장자리가 보이지 않게 화면을 살짝 확대합니다. |
+| Weave Strength | 0 ~ 2 | 1 | 흔들림 세기. |
+| Breath | Off / 8mm / 16mm / 35mm / 65mm | Off | 프레임마다 노출과 색이 미세하게 달라지는 효과. 작은 포맷일수록 큽니다. |
+| Breath Strength | 0 ~ 2 | 1 | 브리딩 세기. |
+
+### Acutance
+필름 특유의 선명도입니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Fine Detail | -1 ~ 1 | 0 | 세밀한 질감. +는 또렷하게, -는 부드럽게. |
+| Fine Edge | 0 ~ 1 | 0.5 | 강한 윤곽 근처에서 과한 선명화를 막는 정도. |
+| Fine Size | 0.5 ~ 4 | 1 | 세밀한 질감의 크기. |
+| Coarse Detail / Edge / Size | | | 큰 구조에 대한 같은 조절. |
+
+## 11. Lab과 Print (Look-based 엔진)
+
+Film Engine이 **Look-based**일 때 쓰는 현상소와 프린트 단계입니다. Physical density 엔진에서는 Lab의 **Push/Pull**과 **Light Red / Green / Blue, Invert Lights**만 쓰입니다(7장).
+
+### Lab
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Neutralize | 0 ~ 1 | 0 | 스톡이 만드는 색 치우침을 줄입니다. |
+| Richness | -1 ~ 1 | 0 | 색의 풍부함. |
+| Vibrance | -1 ~ 1 | 0 | 채도가 낮은 색을 주로 조절하는 스마트 채도. |
+| Color Density | -1 ~ 1 | 0 | 색의 농도. |
+| Contrast | -1 ~ 1 | 0 | 대비. |
+| Push/Pull | -2 ~ 2 | 0 | 증감 현상(스톱). |
+| De-Fog | 0 ~ 1 | 0 | 검정을 들어 올려 안개 낀 느낌을 줍니다. |
+| Split Amount / Hue / Highs / Shadows / Pivot / Deadzone | | | 스플릿 톤. 그림자와 하이라이트에 서로 반대되는 색을 넣습니다(기본 Hue 200: 청록 그림자, 주황 하이라이트). |
+| Invert Lights | 켜짐/꺼짐 | 켜짐 | 켜면 Light 값이 +일 때 그 색이 밝아집니다. |
+| Light Red / Green / Blue | -25 ~ 25 | 0 | 프린터 라이트(7포인트 = 1스톱). |
+
+### Print
+
+| 이름 | 기본값 | 설명 |
+|---|---|---|
+| System | Cinema | Cinema(영화 프린트) / Telecine(텔레시네). |
+| Style | Standard | Full(가장 강한 대비) / Standard / Extended(부드러운 양 끝) / Custom. |
+| Tone Curve, Color, Neutral Bal, Black Point | | Style이 Custom일 때 쓰는 값. |
+| Rolloff, Print Color, Tele Black | | System이 Telecine일 때 쓰는 값. |
+
+## 12. Camcorder
+
+Mode가 **Camcorder**일 때만 켜집니다. 슬라이더는 고른 Style에 곱하는 배율이라 1이 그 기기의 기본 모양입니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Style | Hi8 / MiniDV / VHS-C / HDV | MiniDV | 캠코더 종류. |
+| Gamma | Video / Natural | Video | **Video**는 중간 톤이 조금 어둡고 대비가 강한 비디오 커브, **Natural**은 원본 톤을 유지합니다. |
+| Softness | 0 ~ 2 | 1 | 해상도 감소(흐림). |
+| Detail | 0 ~ 2 | 1 | 윤곽 강조(경계의 밝고 어두운 테두리). |
+| Chroma Bleed | 0 ~ 2 | 1 | 색 번짐(주로 가로). |
+| Noise | 0 ~ 3 | 1 | 비디오 노이즈. 어두운 곳일수록 강합니다. |
+| Saturation | 0 ~ 2 | 1 | 채도. |
+| Highlight Clip | 0 ~ 1 | 0.5 | 하이라이트 압축. |
+| Black Lift | 0 ~ 3 | 1 | 검정이 들뜨는 정도. |
+| Interlace | 0 ~ 1 | 0.25 | 인터레이스 줄무늬. |
+
+| Style | 특징 |
+|---|---|
+| Hi8 | 부드러운 아날로그 SD, 중간 정도의 색 번짐과 노이즈 |
+| MiniDV | 선명한 디지털 SD, 강한 윤곽 강조, 가로 색 번짐 |
+| VHS-C | 가장 흐리고 색 번짐과 노이즈가 큼, 검정이 많이 들뜸 |
+| HDV | 초기 HD, 해상도가 높고 노이즈가 적음 |
+
+화면 비율과 프레임 레이트는 바꾸지 않습니다. 4:3 화면이 필요하면 Resolve의 타임라인 설정에서 처리하세요.
+
+## 13. Display와 LUT Generator
+
+### Display
+
+| 이름 | 기본값 | 설명 |
+|---|---|---|
+| Output | Rec.709 | 출력 색공간: Rec.709 / sRGB / P3-D65 / Rec.2020 PQ. 타임라인의 출력과 맞추세요. |
+| HDR Unroll | 0 | Rec.2020 PQ 출력에서 하이라이트를 펼칩니다(HDR 전용). |
+
+### LUT Generator
+지금 설정의 **색 처리 부분**을 3D LUT(.cube)로 저장합니다.
+
+1. **LUT Size**를 고릅니다: 17(빠름) / 33(표준) / 65(정밀).
+2. **Save To**에 파일 경로를 적습니다. 비워 두면 문서 폴더(없으면 홈 폴더)에 `CoGemPro_<룩 이름>_<크기>.cube`로 저장합니다.
+3. **Generate LUT**를 누르면 저장하고, **Result**에 저장 위치나 오류를 보여 줍니다.
+
+- **LUT에 들어가는 것**: Camera, Negative(스톡과 필름 엔진), Lab, Print, Display. 입력은 Source 색공간, 출력은 Display 색공간 기준입니다.
+- **들어가지 않는 것**: 할레이션, 아우라, 블룸, 그레인, 먼지, 흠집, 위브, 브리딩, 아큐턴스. 주변 픽셀이나 프레임에 따라 달라지는 효과라 LUT로 만들 수 없습니다.
+- 이 플러그인에서 만든 LUT를 같은 플러그인 위에 다시 얹으면 색이 두 번 적용됩니다.
+
+## 14. Source 색공간 목록
+
+Source 메뉴는 "감마 / 색공간" 형식이며 알파벳 순서로 나열됩니다.
+
+| 메뉴 | 주로 쓰는 카메라·환경 |
+|---|---|
+| ACEScct / ACES AP1 | ACES 작업 공간 |
+| Apple Log / Rec.2020 | iPhone 15 Pro 이후 Apple Log |
+| ARRI LogC3 EI800 / ARRI Wide Gamut 3 | ALEXA Mini, ALEXA LF 등 |
+| ARRI LogC4 / ARRI Wide Gamut 4 | ALEXA 35 |
+| BMDFilm Gen 5 / BMD Wide Gamut | Blackmagic 카메라(Gen 5) |
+| Canon Log / Cinema Gamut | Canon Log 1세대 |
+| Canon Log 2 / Cinema Gamut | Canon Log 2 |
+| Canon Log 3 / Cinema Gamut | Canon Log 3 |
+| DaVinci Intermediate / DaVinci Wide Gamut | Resolve의 DaVinci Wide Gamut 작업 공간(기본값) |
+| DJI D-Log / D-Gamut | DJI D-Log |
+| Fujifilm F-Log / Rec.2020 | Fujifilm F-Log |
+| Fujifilm F-Log2 / Rec.2020 | Fujifilm F-Log2 |
+| Leica L-Log / Rec.2020 | Leica L-Log |
+| Linear / ACES AP1 (ACEScg) | 선형 ACEScg |
+| Linear / Rec.709 | 선형 Rec.709 |
+| Nikon N-Log / Rec.2020 | Nikon N-Log |
+| Panasonic V-Log / V-Gamut | Panasonic V-Log |
+| Rec.709 Gamma 2.4 / Rec.709 | 일반 Rec.709 영상 |
+| RED Log3G10 / REDWideGamut | RED IPP2 |
+| Sony S-Log2 / S-Gamut | Sony S-Log2 |
+| Sony S-Log3 / S-Gamut3 | Sony S-Log3 + S-Gamut3 |
+| Sony S-Log3 / S-Gamut3.Cine | Sony S-Log3 + S-Gamut3.Cine |
+| sRGB Gamma / Rec.709 | sRGB 이미지 |
+
+- DJI D-Log M, D-Log2, GoPro Protune, Z CAM Z-Log2는 아직 없습니다. 이런 영상은 Resolve의 Color Space Transform으로 DaVinci Wide Gamut / Intermediate로 바꾼 뒤 `DaVinci Intermediate / DaVinci Wide Gamut`을 고르세요.
+- Source는 Print 모드에서는 숨겨지고(Negative 출력을 그대로 받음), Halation & Grain Only 모드에서는 Rec.709로 고정됩니다.
+
+## 15. 키프레임과 저장된 프로젝트
+
+- **키프레임은 슬라이더에만 걸 수 있습니다.** 메뉴, 체크박스, 경로 입력은 키프레임 대상이 아닙니다. 장면마다 스톡이나 룩을 바꾸려면 노드나 클립을 나누세요.
+- 룩을 고를 때 키프레임이 걸린 슬라이더는 건드리지 않습니다.
+- 그레인, 위브, 브리딩, 먼지는 프레임 번호를 기준으로 만들어져 같은 프레임은 항상 같은 결과가 나옵니다.
+- **이전 버전 프로젝트**: Source와 Stock 메뉴의 순서가 바뀌었지만, 저장된 선택은 그대로 같은 항목으로 열립니다. 메뉴에 키프레임을 걸어 둔 이전 프로젝트는 그 키프레임이 더 이상 반영되지 않을 수 있습니다.
+- 1.4.0부터 먼지, 머리카락, 스크래치의 양이 이전의 절반입니다.
+
+## 16. 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| 색이나 밝기가 크게 어긋남, 할레이션이 안 보이거나 너무 강함 | **Source**가 영상과 맞는지, **Output**이 타임라인과 맞는지 |
+| Print 노드의 결과가 이상함 | 앞 노드가 **Negative** 모드인지, 두 노드의 Stock이 같은지 |
+| 화면에 가로줄이나 이상한 무늬 | **Use GPU**를 끄고 다시 확인합니다. 사라지면 GPU 경로 문제이니 로그와 함께 알려 주세요 |
+| 재생이 느림 | Use GPU가 켜져 있는지 확인합니다. CPU 처리는 렌더용으로 생각하세요. 4K는 메모리를 많이 씁니다 |
+| 플러그인이 목록에 없음 | Resolve를 다시 시작합니다. 예전 OpenFilm Emulator가 남아 있으면 지웁니다 |
+
+- GPU 로그: Windows `%TEMP%\CoGemPro_gpu.log`, macOS / Linux `/tmp/CoGemPro_gpu.log`. 어떤 GPU 백엔드를 썼는지, 시작할 때의 자체 테스트가 통과했는지가 적힙니다.
+- NVIDIA GPU는 드라이버 527.41(Windows) / 525.60(Linux) 이상을 권장합니다.
+
+## 17. 알아 두면 좋은 점과 면책
+
+- Physical density 엔진에서 데이터시트 곡선을 쓰는 스톡도 표준 노광·현상 조건의 대표값을 근사한 것입니다. 실제 필름과 똑같은 결과를 보장하지는 않습니다. 나머지 스톡, 룩, 캠코더 값은 측정값이 아니라 근사값입니다.
+- 할레이션은 DaVinci Resolve Film Look Creator의 할레이션 모양을 참고해 맞췄습니다.
+- 이 플러그인은 독자 구현이며 Kodak, Fujifilm, Agfa, Ilford, Harman, Foma, Cinestill, Lomography, Rollei, Blackmagic Design, Filmbox, Dehancer와 관련이 없습니다. 필름과 제품 이름은 설명을 위한 참고 이름입니다.
