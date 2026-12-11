@@ -54,6 +54,8 @@ public:
         const bool physical = engine == 1 && engineUsed;
         int printStock = 0; fetchChoiceParam("physicalPrintStock")->getValue(printStock);
         fetchChoiceParam("engineMode")->setEnabled(engineUsed);
+        // Halation & Grain Only and Camcorder have no film stock, lab or print stage: Stock, Lab and Print are greyed out there
+        fetchChoiceParam("stockMenu")->setEnabled(engineUsed);
         // physical: the negative controls act in Full / Negative, the print / scan controls in Full / Print
         const bool physNeg = physical && mode != film::MODE_PRINT_ONLY, physPrint = physical && mode != film::MODE_NEG_ONLY;
         fetchDoubleParam("physicalExposure")->setEnabled(physNeg);
@@ -66,7 +68,7 @@ public:
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
         fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printStock == 0);
         fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printStock == 0);
-        fetchDoubleParam("gamutComp")->setEnabled(!physical);
+        fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;
             const bool inLab = std::strcmp(film::kDefs[i].group, "grpLab") == 0;
@@ -74,13 +76,15 @@ public:
             if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan, and Push/Pull (development)
                 const char* n = film::kDefs[i].name;
                 const bool light = !std::strcmp(n, "pLightR") || !std::strcmp(n, "pLightG") || !std::strcmp(n, "pLightB") || !std::strcmp(n, "printerInvert");
-                const bool on = !physical || (light && physPrint) || (!std::strcmp(n, "pushPull") && physNeg);
+                // Halation & Grain Only still scales the halation by Push/Pull (pushHal), so that one stays active there
+                const bool push = !std::strcmp(n, "pushPull");
+                const bool on = engineUsed ? (!physical || (light && physPrint) || (push && physNeg)) : (push && mode == film::MODE_HG_ONLY);
                 if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
                 else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
             }
             if (inPrint) {
-                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(!physical);
-                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(!physical);
+                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
+                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
             }
         }
         // the Camcorder controls only act in Mode = Camcorder
