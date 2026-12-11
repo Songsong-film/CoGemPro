@@ -78,7 +78,7 @@ static const ParamDef kDefs[] = {
     {PT_D, "gamutComp", "Gamut Comp", "grpNegative", 0.5, 0, 1, nullptr},
 
     // ---- physical density-domain engine. Curves are explicitly identified as approximations until calibrated.
-    {PT_C, "physicalPrintStock", "Print / Scan", "grpPhysical", 0, 0, 0, "Kodak 2383 print (datasheet)|Neutral positive scan"},
+    {PT_C, "physicalPrintStock", "Print / Scan", "grpPhysical", 0, 0, 0, "Kodak 2383 print (datasheet)|Neutral positive scan|Linear|Cineon Film Log|Fujifilm 3513DI print (datasheet)|Kodak Endura Premier paper (datasheet)"},
     {PT_D, "physicalExposure", "Exposure Offset (stops)", "grpPhysical", 0.0, -5, 5, nullptr},
     {PT_D, "physicalNegContrast", "Negative Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
     {PT_D, "physicalPrintExposure", "Printer Exposure (stops)", "grpPhysical", 0.0, -3, 3, nullptr},
@@ -186,7 +186,7 @@ static const ParamDef kDefs[] = {
     {PT_D, "coarseSize", "Coarse Size", "grpAcutance", 1, 0.5, 4, nullptr},
 
     // ---- print
-    {PT_C, "printSystem", "System", "grpPrint", 0, 0, 0, "Cinema|Telecine"},
+    {PT_C, "printSystem", "System", "grpPrint", 4, 0, 0, "Cinema|Telecine|Linear|Cineon Film Log|Kodak 2383 Print Film|Fujifilm 3513DI Print Film|Kodak Endura Premier Paper"},
     {PT_C, "printStyle", "Style", "grpPrint", 1, 0, 0, "Full|Standard|Extended|Custom"},
     {PT_D, "pTone", "Tone Curve", "grpPrint", -0.3, -1, 1, nullptr},
     {PT_D, "pColor", "Color", "grpPrint", 0.35, 0, 1, nullptr},
