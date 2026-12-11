@@ -8,6 +8,7 @@ sens: spectral sensitivity (log sensitivity) of each layer, keyed by the channel
 dyes: spectral dye density, keys Y / M / C (single dyes), N (mid-scale or visual neutral), Dmin.
 Bands are page rectangles (x0, y0, x1, y1) holding the axis tick labels; plot is the chart's frame.
 """
+import numpy as np
 
 K_MP = "https://www.kodak.com/content/products-brochures/Film/"
 K_AL = "https://imaging.kodakalaris.com/sites/default/files/files/products/"     # redirects to business.kodakmoments.com
@@ -22,6 +23,9 @@ def kodak_still(sid, name, url, file, char, sens, dyes, ref, page=3, sens_page=N
     d = dict(dict(page=dyes_page if dyes_page is not None else page, note="mid-scale neutral and D-min only"), **dyes)
     return dict(id=sid, name=name, url=url, file=file, char=c, sens=s, dyes=d)
 
+
+F_DS = "https://www.fujifilm.com (data sheet; supplied as a PDF) "
+F_MP = "https://www.fujifilm.com (FUJIFILM Motion Picture Film Manual, Ref. No. KB-0707E; supplied as a PDF)"
 
 I_TI = "https://www.ilfordphoto.com (technical information sheet; supplied as a PDF: the site blocks scripted downloads) "
 
@@ -240,4 +244,76 @@ SOURCES = [
                           "grey grid lines left out by the darkness threshold"),
            sens=dict(page=0, xref=544, frame_px=(10, 8, 506, 220), xcal=((82.5, 400), (366.5, 600)), ycal=((73, 1.0), (150, 0.5)),
                      note="wedge spectrogram to tungsten light (2850 K); orthochromatic: no response above about 565 nm")),
+    # ---- 1.4.2: Fujifilm sheets supplied as PDFs (fujifilm.com blocks scripted downloads), Kodak sheets likewise (kodak.com)
+    dict(id="fuji_velvia50", name="Fujichrome Velvia 50 (RVP)", url=F_DS + "(AF3-960E)", file="velvia50.pdf",
+         char=dict(page=6, frame=(82.0, 106.9, 281.9, 286.1), xcal=((82.01, -3.0), (260.94, 1.0)), ycal=((286.08, 0.0), (106.89, 4.0)),
+                   map={9: "R", 10: "G", 11: "B"}, min_items=4, monotone="down", xunit="logH", logHref=float(np.log10(10 / 50)),
+                   extend={"B": ["R", "G"]}, density="Status A (E-6)", illuminant="daylight",
+                   note="reversal; axis text outlined: x / y from the grid lines (0.5 log H, 0.5 D); the B curve is drawn only "
+                        "down to D 1.5, where the three merge: continued along the mean of R and G; grey at log10(10 / ISO) "
+                        "as for Velvia 100"),
+         sens=dict(page=6, frame=(345.7, 106.3, 525.7, 285.5), xcal=((345.74, 400), (525.71, 700)), ycal=((225.77, 0.0), (166.77, 1.0)),
+                   map={191: "B", 192: "G", 193: "R"}, min_items=4, note="log sensitivity from the grid lines; Status A, D = 1.0 above D-min"),
+         dyes=dict(page=6, frame=(333.7, 410.1, 534.6, 556.9), xcal=((346.05, 400), (522.37, 700)), ycal=((498.61, 0.5), (439.87, 1.0)),
+                   map={485: "Y", 487: "M", 486: "C"}, min_items=4, note="separated dyes, peak-normalized")),
+    dict(id="fuji_provia100f", name="Fujichrome Provia 100F (RDP III)", url=F_DS + "(AF3-036E)", file="FUJICHROME_PROVIA_100F.pdf",
+         char=dict(raster=True, mode="mask", page=5, masks={52: "R", 51: "G", 53: "B"}, frame_px=(127, 37, 967, 782),
+                   xcal=((220, -3.0), (967, 1.0)), ycal=((781.5, 0.0), (37, 4.0)), monotone="down", xunit="logH", logHref=-1.0,
+                   extend={"G": ["R"], "B": ["R", "G"]}, density="Status A (E-6)", illuminant="daylight",
+                   note="raster chart drawn as one 1-bit mask per colour (the curves are dashed: gaps interpolated); G and B are "
+                        "drawn only down to D 1.85 / 2.6, where they merge with R: continued along R; grey at log10(10 / ISO)"),
+         sens=dict(page=5, frame=(338.2, 172.0, 538.3, 348.9), xcal=((349.63, 400), (527.86, 700)), ycal=((263.13, 0.0), (203.74, 1.0)),
+                   map={25: "B", 24: "G", 23: "R"}, min_items=4, note="log sensitivity from the grid lines; Status A, D = 1.0 above D-min"),
+         dyes=dict(raster=True, mode="mask", page=5, masks={56: "Y", 57: "M", 58: "C"}, frame_px=(113, 12, 951, 628),
+                   xcal=((163, 400), (903.5, 700)), ycal=((628.5, 0.0), (127.5, 1.0)), note="separated dyes, peak-normalized; 1-bit masks")),
+    dict(id="fuji_pro400h", name="Fujicolor Pro 400H", url=F_DS + "(AF3-176E)", file="FUJICOLOR_PRO_400H.pdf",
+         char=dict(page=7, frame=(78.6, 105.0, 285.5, 249.1), xcal=((78.63, -4.0), (285.52, 1.0)), ycal=((249.09, 0.0), (105.04, 3.5)),
+                   draws=[66], split_runs=True, min_items=4, min_span=1.0, xunit="logH", iso=400, density="Status M (C-41)",
+                   illuminant="daylight", note="grey at log10(14.5 / ISO) (no reference on the sheet)"),
+         sens=dict(page=7, frame=(323.8, 104.7, 515.7, 258.1), xcal=((346.87, 400), (504.48, 700)), ycal=((206.96, 0.0), (155.83, 1.0)),
+                   draws=[365], split_runs=True, min_items=4, min_span=20,
+                   note="relative log sensitivity (the sheet's 1.0 bar); Status M, D = 1.0 above D-min; the fourth (cyan-sensitive) "
+                        "layer, dashed, is not modelled (it works through the interimage effect)"),
+         dyes=dict(page=7, frame=(334.7, 374.4, 533.9, 538.7), xcal=((334.86, 400), (522.71, 700)), ycal=((538.69, 0.0), (386.04, 2.0)),
+                   draws=[624], split_runs=True, min_items=4, min_span=50, note="mid-scale neutral and D-min only")),
+    dict(id="fuji_acros2", name="Fujifilm Neopan 100 Acros II", url=F_DS + "(AF3-0258E)", file="NEOPAN_100_ACROSII_135.pdf",
+         char=dict(raster=True, mode="parallel", page=2, xref=24, frame_px=(125, 101, 880, 555), xcal=((275.5, -3.0), (880, 1.0)),
+                   ycal=((555, 0.0), (101, 3.0)), seed_x=650, seeds=[333.5, 375.0, 406.5], pick=1, mono=True, xlim=(-3.2, 0.5),
+                   mask_rows=(101, 177, 252, 328, 404, 480, 555), xunit="logH", iso=100, density="diffuse visual", illuminant="daylight",
+                   note="D-76 20 C small tank, the 7 min curve of 4 / 7 / 10 min (the sheet's D-76 time at 20 C: 7 1/4 min)"),
+         sens=dict(raster=True, page=2, xref=22, xcal=((130.0, 400), (764.5, 700)), ycal=((477.0, 0.0), (270.0, 1.0)), ymin=100, ymax=680,
+                   tol=6, reject=0.12, mask_rows=(270, 477), mask_cols=(341, 553), source_K=5400.0,
+                   guides={"N": [(400, 0.30), (420, 0.33), (440, 0.39), (460, 0.38), (480, 0.33), (497, 0.24), (510, 0.33), (520, 0.41), (535, 0.50), (550, 0.56), (565, 0.60), (580, 0.67), (590, 0.62), (600, 0.56), (612, 0.49), (618, 0.52), (625, 0.58), (630, 0.53), (635, 0.46), (640, 0.50), (645, 0.53), (650, 0.49), (652, 0.30), (654, 0.10), (657, -0.11), (662, -0.38)]},
+                   note="spectrogram to daylight (5400 K): read as log sensitivity (the sheet's 1.0 bar), the source divided out as a "
+                        "5400 K blackbody (an estimate of the sheet's light)")),
+    dict(id="fuji_eterna500", name="Fujicolor Eterna 500 (8573)", url=F_MP, file="FUJIFILM_MOTION_PICTURE_FILM_MANUAL.pdf",
+         char=dict(page=13, frame=(265.1, 83.7, 438.9, 208.5), xcal=((277.54, -6.0), (426.47, 6.0)), ycal=((208.48, 0.0), (83.69, 3.0)),
+                   map={6: "R", 5: "G", 4: "B"}, min_items=3, xunit="stops", density="Status M (ECN-2)", illuminant="3200K",
+                   note="camera-stop axis (0 = normal exposure at EI 500); the manual charts no spectral data")),
+    dict(id="fuji_eterna250d", name="Fujicolor Eterna 250D (8563)", url=F_MP, file="FUJIFILM_MOTION_PICTURE_FILM_MANUAL.pdf",
+         char=dict(page=17, frame=(265.1, 83.7, 438.9, 208.5), xcal=((277.54, -6.0), (426.47, 6.0)), ycal=((208.48, 0.0), (83.69, 3.0)),
+                   map={4: "R", 5: "G", 6: "B"}, min_items=3, xunit="stops", density="Status M (ECN-2)", illuminant="5400K",
+                   note="camera-stop axis (0 = normal exposure at EI 250); the manual charts no spectral data")),
+    dict(id="fuji_eternavivid160", name="Fujicolor Eterna Vivid 160 (8543)", url=F_MP, file="FUJIFILM_MOTION_PICTURE_FILM_MANUAL.pdf",
+         char=dict(page=7, frame=(265.1, 83.7, 438.9, 208.5), xcal=((277.54, -6.0), (426.47, 6.0)), ycal=((208.48, 0.0), (83.69, 3.0)),
+                   map={4: "R", 3: "G", 2: "B"}, min_items=3, xunit="stops", density="Status M (ECN-2)", illuminant="3200K",
+                   note="camera-stop axis (0 = normal exposure at EI 160); the manual charts no spectral data")),
+    dict(id="kodak_e100", name="Kodak Ektachrome E100", url=K_AL + "e4000_ektachrome_100.pdf", file="e4000_ektachrome_100.pdf",
+         char=dict(page=2, frame=(368.7, 393.0, 553.9, 543.0), xcal=((368.7, -3.0), (507.6, 0.0)), ycal=((543.0, 0.0), (404.7, 3.0)),
+                   map={64: "R", 65: "G", 66: "B"}, monotone="down", xunit="logH", logHref=-1.0, density="Status A (E-6)",
+                   illuminant="daylight", note="reversal; x / y from the tick marks; grey at log10(10 / ISO) as for the Fujichrome sheets"),
+         sens=dict(page=3, frame=(74.34, 106.97, 274.89, 258.5), xr=(250, 750), yr=(2.0, -2.0), map={40: "B", 39: "G", 41: "R"},
+                   note="Effective exposure 1/10 s, E-6, END = 1.0"),
+         dyes=dict(page=3, frame=(71.2, 372.0, 271.7, 500.0), xcal=((71.3, 400), (271.7, 700)), ycal=((499.8, 0.0), (372.1, 1.2)),
+                   map={73: "D73", 76: "D76", 77: "D77", 78: "N"}, note="normalized dyes (visual neutral 1.0, 5000 K viewing)")),
+    dict(id="kodak_5222", name="Eastman Double-X 5222", url=K_MP + "DOUBLEX-Technical-Data-EN.pdf", file="DOUBLEX-Technical-Data-EN.pdf",
+         char=dict(raster=True, mode="parallel", page=2, xref=10, frame_px=(101, 100, 668, 666), xcal=((101, -3.0), (668, 1.0)),
+                   ycal=((666, 0.0), (100, 4.0)), seed_x=450, seeds=[323.0, 394.0, 442.5, 475.0, 496.5], pick=2, mono=True, xlim=(-3.0, -0.4), maxrun=14,
+                   xunit="logH", iso=250, density="Status M (blue)", illuminant="daylight",
+                   note="D-96 at 21 C: the 6 1/2 min curve (gamma 0.66, the sheet's recommended control gamma 0.65 - 0.70); x labels "
+                        "printed without minus signs; grey at log10(14.5 / 250), EI 250 daylight"),
+         sens=dict(raster=True, page=2, xref=11, xcal=((103.0, 250), (719.0, 750)), ycal=((397.0, 0.0), (164.0, 2.0)), ymin=50, ymax=510,
+                   tol=5, reject=0.12, mask_rows=(164, 280, 397), mask_cols=(103, 165, 227, 288, 350, 412, 473, 535, 597, 658, 719),
+                   guides={"N": [(400, 2.0), (410, 2.05), (425, 2.08), (440, 2.05), (450, 2.0), (470, 1.85), (490, 1.68), (500, 1.58), (510, 1.52), (520, 1.52), (540, 1.58), (560, 1.65), (575, 1.67), (590, 1.62), (600, 1.58), (610, 1.58), (620, 1.6), (628, 1.55), (635, 1.4), (640, 1.15), (650, 0.6), (660, 0.05), (668, -0.5)]},
+                   note="D = 0.3 above gross fog (the upper curve); raster chart: snap-to-line digitizing")),
 ]

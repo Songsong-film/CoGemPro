@@ -185,6 +185,45 @@ def sens_curve(runs):
     return np.column_stack([wl[ok], v[ok]])
 
 
+def extend_curve(xy, others):
+    """A curve drawn only where it stands apart (a reversal's B curve ends where it merges with the others): beyond its drawn x
+    range the mean of the other curves (data units) continues it, offset to meet it at its end."""
+    c = vecdig.clean_curve(np.asarray(xy, float))
+    o = [vecdig.clean_curve(np.asarray(v, float)) for v in others]
+    lo = max(v[0, 0] for v in o); hi = min(v[-1, 0] for v in o)
+    grid = np.linspace(lo, hi, 400)
+    mean = np.mean([np.interp(grid, v[:, 0], v[:, 1]) for v in o], axis=0)
+    add = []
+    for side, x_end in ((-1, c[0, 0]), (+1, c[-1, 0])):
+        sel = grid < x_end if side < 0 else grid > x_end
+        if sel.any():
+            off = (c[0, 1] if side < 0 else c[-1, 1]) - float(np.interp(x_end, grid, mean))
+            add.append(np.column_stack([grid[sel], mean[sel] + off]))
+    return np.vstack([c] + add) if add else c
+
+
+def mask_curve(img, x_lo, x_hi, y_lo, y_hi, jump=25.0):
+    """One curve per image (stencil masks: each colour of a chart is its own 1-bit image), followed from the right end to the
+    left: in each column the ink run nearest the last point taken (the topmost one to start), its centre; runs farther than
+    'jump' pixels (legend samples, text) are skipped. Dashed curves leave gaps. Returns [(x, y)] in pixels."""
+    pts, prev = [], None
+    for x in range(x_hi, x_lo - 1, -1):
+        ys = np.nonzero(img[y_lo:y_hi + 1, x] > 128)[0]
+        if not len(ys):
+            continue
+        cs = [y_lo + 0.5 * (r[0] + r[-1]) for r in np.split(ys, np.nonzero(np.diff(ys) > 1)[0] + 1)]
+        c = cs[0] if prev is None else min(cs, key=lambda v: abs(v - prev))
+        if prev is not None and abs(c - prev) > jump:
+            continue
+        pts.append((x, c)); prev = c
+    return pts[::-1]
+
+
+def blackbody(w, K):
+    w = np.asarray(w, float) * 1e-9
+    return w ** -5 / np.expm1(1.4387769e-2 / (w * K))
+
+
 def extract_vector(src, folder):
     out = {"id": src["id"], "name": src["name"], "url": src.get("url"), "notes": src.get("notes", "")}
     for part in ("char", "sens", "dyes"):
@@ -214,6 +253,8 @@ def extract_vector(src, folder):
         for k, xy in curves.items():
             if part != "sens" and isinstance(xy, list):
                 xy = np.vstack(xy)
+            if part == "char" and k in ch.get("extend", {}):
+                xy = extend_curve(xy, [np.vstack(curves[o]) if isinstance(curves[o], list) else curves[o] for o in ch["extend"][k]])
             if part == "char":
                 c = char_curve(xy, ch, ch.get("monotone", "up"))
                 c[:, 0] += ch.get("xshift_ch", {}).get(k, 0.0)
@@ -233,6 +274,31 @@ def extract_raster(src, folder, part, out):
     from PIL import Image
     ch = src[part]
     doc = pymupdf.open(os.path.join(folder, ch.get("file", src.get("file"))))
+    if ch.get("mode") == "mask":                               # one stencil mask per curve (see mask_curve)
+        (px0, wx0), (px1, wx1) = ch["xcal"]
+        (py0, vy0), (py1, vy1) = ch["ycal"]
+        res = {}
+        for xref, k in ch["masks"].items():
+            pix = pymupdf.Pixmap(doc, xref)
+            img = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, -1)[:, :, -1].astype(float)
+            fx0, fy0, fx1, fy1 = ch["frame_px"]
+            pts = np.array(mask_curve(img, int(fx0) + 2, int(fx1) - 2, int(fy0) + 2, int(fy1) - 2), float)
+            d = np.column_stack([wx0 + (pts[:, 0] - px0) * (wx1 - wx0) / (px1 - px0), vy0 + (pts[:, 1] - py0) * (vy1 - vy0) / (py1 - py0)])
+            if "xlim" in ch and k in ch["xlim"]:
+                d = d[(d[:, 0] >= ch["xlim"][k][0]) & (d[:, 0] <= ch["xlim"][k][1])]
+            res[k] = d
+        if part == "char":
+            for k, oo in ch.get("extend", {}).items():         # in order: a curve continued may continue another
+                res[k] = extend_curve(res[k], [res[o] for o in oo])
+            res = {k: char_curve(v, ch, ch.get("monotone", "up")).tolist() for k, v in res.items()}
+        elif part == "sens":
+            res = {k: sens_curve(v).tolist() for k, v in res.items()}
+        else:
+            res = {k: vecdig.clean_curve(v).tolist() for k, v in res.items()}
+        out[part] = res
+        out[part + "_meta"] = {"raster": True, "note": ch.get("note", ""),
+                               **{kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "iso", "density", "illuminant")}}
+        return
     pix = pymupdf.Pixmap(doc, ch["xref"])
     if pix.n > 3:
         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
@@ -296,6 +362,8 @@ def extract_raster(src, folder, part, out):
                 traced[i] = np.interp(w, an[:, 0], an[:, 1]); filled.append(float(w))
         for w, v in ch.get("manual", {}).get(k, []):           # read by eye where a grid line covers the curve
             traced[int(round(w - grid[0]))] = v; filled.append(float(w))
+        if "source_K" in ch:                                   # charted to a light source: divide it out (equal-energy)
+            traced = traced - np.log10(blackbody(grid, ch["source_K"]) / blackbody(560.0, ch["source_K"]))
         res[k] = np.column_stack([grid, traced]).tolist()
         out.setdefault(part + "_filled", {})[k] = filled
     out[part] = res
