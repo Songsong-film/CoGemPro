@@ -4,7 +4,7 @@
 // tables, a scene -> layer exposure matrix from the spectral sensitivities (colour mixing), a negative -> printing density
 // matrix and the print's dye -> display model from the dye spectra (print correction). Stocks without a datasheet (style
 // presets, Reala Ace, Classic Neg, Lomography, Agfa, Rollei) keep their preset translation (artistic, not measured).
-// The print is Kodak 2383 from its datasheet curves for every stock.
+// The print is a measured print film (Kodak 2383 by default) for every stock; or a scan, scene-linear or Cineon log output.
 // The GPU kernels (k_phys_layers / k_phys_dir / k_phys_finish, the physical branches of k_output) use the same equations; the
 // per-stock constants are computed here once per frame (physicalNegSetup / physicalPrintSetup) and handed to both.
 // Development and printing effects (own formulation; concepts from photographic practice): push / pull development,
@@ -270,37 +270,73 @@ inline void physicalExposeNegative(const Params& P, const StockT& s, float* rgb)
     for (int c = 0; c < 3; ++c) rgb[c] = physicalDensityToTransmission(rgb[c]);
 }
 
-// ---- print / scan -------------------------------------------------------------------------------------------------
-// Kodak 2383 from its datasheet: the negative's printing density (printMat: the negative dyes' unwanted absorptions the
-// mask leaves) sets the printer exposure of each print layer; the print's END curves give its dye amounts; the dye -> display
-// model (viewMat Q, viewRgb M: rgb = M . 10^-(Q . END above D-min)) shows them, the clear base as white. A lab times each
-// negative so its grey prints neutral at the display's grey. A reversal stock is not printed: it is shown directly through
-// its own dye model, balanced on its grey (projection). Preflash: uniform light added to the printer exposure (percent of
-// the grey's exposure), which gives the print's highlights density. Print bleach bypass: retained silver, a neutral density
-// following the print's own density. Both are timed like a lab would: the grey keeps its density.
+// ---- print / scan / output ----------------------------------------------------------------------------------------
+// Output kinds, shared by both engines (the GPU's PI_OUT_KIND):
+//   PRINT  a measured print film / paper (FilmProfiles.h kMeasuredPrints) shown as Rec.709 display code values
+//   SCAN   the neutral positive scan, shown with the display's 2.4 gamma (display code values)
+//   LINEAR the positive scan as scene-referred linear light (0.18 = grey), no display encoding: the Output menu only sets the
+//          primaries (Rec.709 for Rec.709 / sRGB, P3-D65, Rec.2020)
+//   CINEON 10-bit Cineon printing-density log (code / 1023), 0.002 density per code value, the grey placed where the Cineon
+//          log curve puts 0.18 (so a Cineon -> linear conversion returns 0.18), no display encoding
+enum PhysOutKind { PHYS_OUT_PRINT = 0, PHYS_OUT_SCAN = 1, PHYS_OUT_LINEAR = 2, PHYS_OUT_CINEON = 3 };
+// Physical density > Print / Scan menu: old entries keep their index (saved projects), new ones are appended
+inline int physicalOutKind(int menu) {
+    return menu == 1 ? PHYS_OUT_SCAN : (menu == 2 ? PHYS_OUT_LINEAR : (menu == 3 ? PHYS_OUT_CINEON : PHYS_OUT_PRINT));
+}
+// menu entry -> kMeasuredPrints index: 0 Kodak 2383, 4 Fujifilm 3513DI, 5 Kodak Endura Premier paper
+inline int physicalPrintIndex(int menu) { return menu == 4 ? 1 : (menu == 5 ? 2 : 0); }
+// Look-based engine, Print > System menu: 0 Cinema, 1 Telecine (the parametric print curve), then the outputs above
+enum LookOutKind { LOOK_OUT_CURVE = 0, LOOK_OUT_LINEAR = 1, LOOK_OUT_CINEON = 2, LOOK_OUT_PRINT = 3 };
+inline int lookOutKind(int system) {
+    return system == 2 ? LOOK_OUT_LINEAR : (system == 3 ? LOOK_OUT_CINEON : (system >= 4 ? LOOK_OUT_PRINT : LOOK_OUT_CURVE));
+}
+// 4 Kodak 2383, 5 Fujifilm 3513DI, 6 Kodak Endura Premier paper
+inline int lookPrintIndex(int system) { return system == 5 ? 1 : (system == 6 ? 2 : 0); }
+// The Kodak Cineon log curve (685 = linear 1.0, 95 = linear 0, 300 codes per decade: negative gamma 0.6) for scene-linear
+// light (the Look-based engine), and Cineon code values of printing density relative to the grey's (the physical engine:
+// 0.002 density per code; the grey at the curve's 0.18, code 467.84). Both / 1023.
+static const float kCineonGreyCode = 467.84f;
+inline float physicalCineonCode(float densityFromGrey) { return (kCineonGreyCode + densityFromGrey * 500.0f) * (1.0f / 1023.0f); }
+inline float lookCineonCode(float lin) {
+    const float b = 0.010797752f;                                         // 10^((95 - 685) / 300)
+    return (685.0f + 300.0f * std::log10(std::max(lin * (1.0f - b) + b, 1.0e-6f))) * (1.0f / 1023.0f);
+}
+
+// Print films (FilmProfiles.h kMeasuredPrints) from their datasheets: the negative's printing density (printMat: the
+// negative dyes' unwanted absorptions the mask leaves) sets the printer exposure of each print layer; the print's END curves
+// give its dye amounts; the dye -> display model (viewMat Q, viewRgb M: rgb = M . 10^-(Q . END above D-min)) shows them,
+// the clear base as white. A lab times each negative so its grey prints neutral at the display's grey. A reversal stock is
+// not printed: it is shown directly through its own dye model, balanced on its grey (projection). Preflash: uniform light
+// added to the printer exposure (percent of the grey's exposure), which gives the print's highlights density. Print bleach
+// bypass: retained silver, a neutral density following the print's own density. Both are timed like a lab would: the grey
+// keeps its density.
 struct PhysPrint {
-    bool scan, reversal;
+    int kind;          // PhysOutKind
+    bool reversal;
     bool mono;         // black-and-white stock: shown neutral (the print's green record for all three channels)
-    float lights[3];   // 2383: stops of printer exposure with timing and lights; reversal: display density offsets
-    float peGrey[3];   // 2383: the grey's printer exposure (Print Contrast pivots there); reversal: the grey's display density
+    const MeasuredPrint* pr;   // the print film (kind PRINT)
+    float lights[3];   // print: stops of printer exposure with timing and lights; reversal: display density offsets;
+                       // scan / linear / Cineon: the printer lights as scan exposure (stops)
+    float peGrey[3];   // print: the grey's printer exposure (Print Contrast pivots there); reversal: the grey's display density
     float flash[3];    // preflash exposure (linear, per print layer)
     float bleach, contrast;
     float T[9];        // negative density -> printing density
     float Q[9], M[9];  // dye amounts -> display density -> Rec.709 linear
     float dMin[3];     // print END at D-min (reversal: the stock's D-min)
     float sref[3], sslope[3];   // scan pivot (from the negative)
+    float cinGrey[3];  // Cineon: printing density of the timed negative's grey
 };
 static const float kPhysPeGrey = kPhysPrintRef - kPhysRefD * kPhysLog2of10;   // printer exposure of the reference grey
 
 inline float physicalPrintEnd(const PhysPrint& p, float pe, int c) {
     if (p.flash[c] > 0.0f) pe = std::log2(std::exp2(pe) + p.flash[c]);
     const float pc = (pe - p.peGrey[c]) * p.contrast + p.peGrey[c];
-    return physicalTable(kPrint2383.curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, pc);
+    return physicalTable(p.pr->curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, pc);
 }
 inline float physicalPrintSilver(const PhysPrint& p, const float* e) {
     return p.bleach * 0.35f * std::max(0.0f, (e[0] - p.dMin[0] + e[1] - p.dMin[1] + e[2] - p.dMin[2]) / 3.0f);
 }
-// negative density -> display density of each channel (before viewRgb), 2383 or reversal
+// negative density -> display density of each channel (before viewRgb), print or reversal
 inline void physicalViewDensity(const PhysPrint& p, const float* d, float* v) {
     float a[3];
     if (p.reversal) {
@@ -319,44 +355,13 @@ inline void physicalViewDensity(const PhysPrint& p, const float* d, float* v) {
     for (int c = 0; c < 3; ++c) v[c] = p.Q[c * 3] * a[0] + p.Q[c * 3 + 1] * a[1] + p.Q[c * 3 + 2] * a[2];
 }
 
-template <class StockT>
-inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
-    PhysPrint p;
-    const PhysNeg n = physicalNegSetup(P, s);
-    const MeasuredStock* m = n.meas;
-    p.scan = P.physicalPrintStock == 1;
-    p.reversal = m && m->reversal;
-    p.mono = s.mono;
-    p.contrast = P.physicalPrintContrast;
-    p.bleach = (p.scan || p.reversal) ? 0.0f : physicalClamp(P.physicalPrintBleach, 0.0f, 1.0f);
-    for (int c = 0; c < 3; ++c) { p.sref[c] = n.sref[c]; p.sslope[c] = n.sslope[c]; p.flash[c] = 0.0f; }
-    for (int k = 0; k < 9; ++k) {
-        p.T[k] = (m && !p.reversal) ? m->printMat[k] : ((k % 4 == 0) ? 1.0f : 0.0f);
-        p.Q[k] = p.reversal ? m->viewMat[k] : kPrint2383.viewMat[k];
-        p.M[k] = p.reversal ? m->viewRgb[k] : kPrint2383.viewRgb[k];
-    }
-    float user[3]; physicalLights(P, user);
+// Print timing: the printer exposure each layer needs so the timed negative's grey (greyD) prints neutral at the display's
+// grey, plus the user's lights (stops) and preflash (percent), then the timing that keeps the grey with preflash / bleach.
+inline void physicalPrintTime(PhysPrint& p, const float greyD[3], const float user[3], float preflash) {
     // the display density of a neutral grey at kPhysGreyCode (M keeps neutrals: its rows sum to 1)
     const float g = -std::log10(std::pow(kPhysGreyCode, 2.4f));
-    if (p.scan) {
-        for (int c = 0; c < 3; ++c) { p.lights[c] = user[c]; p.peGrey[c] = 0.0f; p.dMin[c] = 0.0f; }
-        return p;
-    }
-    if (p.reversal) {                                  // projection, balanced on the stock's grey
-        float lo[3];
-        for (int c = 0; c < 3; ++c) {
-            lo[c] = m->curve[c][0];
-            for (int i = 1; i < kMeasNegN; ++i) lo[c] = std::min(lo[c], m->curve[c][i]);
-            p.dMin[c] = lo[c];
-        }
-        float a[3], v[3];
-        for (int c = 0; c < 3; ++c) a[c] = n.greyD[c] - p.dMin[c];
-        for (int c = 0; c < 3; ++c) v[c] = p.Q[c * 3] * a[0] + p.Q[c * 3 + 1] * a[1] + p.Q[c * 3 + 2] * a[2];
-        for (int c = 0; c < 3; ++c) { p.peGrey[c] = v[c]; p.lights[c] = g - v[c] + user[c] * 0.30103f; }
-        return p;
-    }
-    // 2383: timing. END the grey should print at: Q . (END - D-min) = g for every channel
-    for (int c = 0; c < 3; ++c) p.dMin[c] = kPrint2383.curve[c][0];
+    // END the grey should print at: Q . (END - D-min) = g for every channel
+    for (int c = 0; c < 3; ++c) p.dMin[c] = p.pr->curve[c][0];
     const float* Q = p.Q;
     const float det = Q[0] * (Q[4] * Q[8] - Q[5] * Q[7]) - Q[1] * (Q[3] * Q[8] - Q[5] * Q[6]) + Q[2] * (Q[3] * Q[7] - Q[4] * Q[6]);
     const float inv[9] = {(Q[4] * Q[8] - Q[5] * Q[7]) / det, (Q[2] * Q[7] - Q[1] * Q[8]) / det, (Q[1] * Q[5] - Q[2] * Q[4]) / det,
@@ -364,18 +369,16 @@ inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
                           (Q[3] * Q[7] - Q[4] * Q[6]) / det, (Q[1] * Q[6] - Q[0] * Q[7]) / det, (Q[0] * Q[4] - Q[1] * Q[3]) / det};
     for (int c = 0; c < 3; ++c) {
         const float endAim = p.dMin[c] + (inv[c * 3] + inv[c * 3 + 1] + inv[c * 3 + 2]) * g;
-        const float peAim = physicalTableInverse(kPrint2383.curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, endAim);
-        // the timed negative: presets on the reference negative (their casts stay), measured stocks on their own grey
-        const float* gd = n.greyD;
-        const float pd = p.T[c * 3] * gd[0] + p.T[c * 3 + 1] * gd[1] + p.T[c * 3 + 2] * gd[2];
+        const float peAim = physicalTableInverse(p.pr->curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, endAim);
+        const float pd = p.T[c * 3] * greyD[0] + p.T[c * 3 + 1] * greyD[1] + p.T[c * 3 + 2] * greyD[2];
         p.peGrey[c] = peAim;
         p.lights[c] = peAim - (kPhysPrintRef - pd * kPhysLog2of10) + user[c];
     }
-    const float flash = physicalClamp(P.physicalPreflash, 0.0f, 10.0f) * 0.01f;
+    const float flash = physicalClamp(preflash, 0.0f, 10.0f) * 0.01f;
     for (int c = 0; c < 3; ++c) p.flash[c] = flash * std::exp2(p.peGrey[c]);
     if (flash > 0.0f || p.bleach > 0.0f) {                  // timing: the grey's (green) display density without them
         PhysPrint plain = p; for (int c = 0; c < 3; ++c) plain.flash[c] = 0.0f; plain.bleach = 0.0f;
-        float d[3] = {n.greyD[0], n.greyD[1], n.greyD[2]}, v[3];
+        float d[3] = {greyD[0], greyD[1], greyD[2]}, v[3];
         for (int c = 0; c < 3; ++c) plain.lights[c] -= user[c];
         physicalViewDensity(plain, d, v);
         const float target = v[1];
@@ -390,14 +393,88 @@ inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
         const float t = 0.5f * (lo + hi);
         for (int c = 0; c < 3; ++c) p.lights[c] += t;
     }
+}
+
+template <class StockT>
+inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
+    PhysPrint p;
+    const PhysNeg n = physicalNegSetup(P, s);
+    const MeasuredStock* m = n.meas;
+    p.kind = physicalOutKind(P.physicalPrintStock);
+    p.pr = &kMeasuredPrints[physicalPrintIndex(P.physicalPrintStock)];
+    p.reversal = m && m->reversal;
+    p.mono = s.mono;
+    p.contrast = P.physicalPrintContrast;
+    p.bleach = (p.kind != PHYS_OUT_PRINT || p.reversal) ? 0.0f : physicalClamp(P.physicalPrintBleach, 0.0f, 1.0f);
+    for (int c = 0; c < 3; ++c) { p.sref[c] = n.sref[c]; p.sslope[c] = n.sslope[c]; p.flash[c] = 0.0f; }
+    for (int k = 0; k < 9; ++k) {
+        p.T[k] = (m && !p.reversal) ? m->printMat[physicalPrintIndex(P.physicalPrintStock)][k] : ((k % 4 == 0) ? 1.0f : 0.0f);
+        p.Q[k] = p.reversal ? m->viewMat[k] : p.pr->viewMat[k];
+        p.M[k] = p.reversal ? m->viewRgb[k] : p.pr->viewRgb[k];
+    }
+    for (int c = 0; c < 3; ++c) p.cinGrey[c] = p.T[c * 3] * n.greyD[0] + p.T[c * 3 + 1] * n.greyD[1] + p.T[c * 3 + 2] * n.greyD[2];
+    float user[3]; physicalLights(P, user);
+    if (p.kind != PHYS_OUT_PRINT) {
+        for (int c = 0; c < 3; ++c) { p.lights[c] = user[c]; p.peGrey[c] = 0.0f; p.dMin[c] = 0.0f; }
+        return p;
+    }
+    if (p.reversal) {                                  // projection, balanced on the stock's grey
+        const float g = -std::log10(std::pow(kPhysGreyCode, 2.4f));
+        float lo[3];
+        for (int c = 0; c < 3; ++c) {
+            lo[c] = m->curve[c][0];
+            for (int i = 1; i < kMeasNegN; ++i) lo[c] = std::min(lo[c], m->curve[c][i]);
+            p.dMin[c] = lo[c];
+        }
+        float a[3], v[3];
+        for (int c = 0; c < 3; ++c) a[c] = n.greyD[c] - p.dMin[c];
+        for (int c = 0; c < 3; ++c) v[c] = p.Q[c * 3] * a[0] + p.Q[c * 3 + 1] * a[1] + p.Q[c * 3 + 2] * a[2];
+        for (int c = 0; c < 3; ++c) { p.peGrey[c] = v[c]; p.lights[c] = g - v[c] + user[c] * 0.30103f; }
+        return p;
+    }
+    // the timed negative: presets on the reference negative (their casts stay), measured stocks on their own grey
+    physicalPrintTime(p, n.greyD, user, P.physicalPreflash);
     return p;
 }
 
-// Negative density -> Rec.709 display code values (writeDisplay() takes them). Scan: the positive scan above, shown with
-// the display's 2.4 gamma. 2383 / reversal: the display density through viewRgb, white = the clear base.
+// Look-based engine, Print > System = a print film: its scene-linear image is taken as the reference negative (density
+// kPhysRefD + kPhysRefSlope per stop, no dye crosstalk) and printed on the measured film, timed on its grey. The printer
+// lights and the rest of the Lab already acted on the image.
+inline PhysPrint lookPrintSetup(const Params& P) {
+    PhysPrint p;
+    p.kind = PHYS_OUT_PRINT;
+    p.pr = &kMeasuredPrints[lookPrintIndex(P.printSystem)];
+    p.reversal = false; p.mono = false; p.contrast = 1.0f; p.bleach = 0.0f;
+    for (int k = 0; k < 9; ++k) { p.T[k] = (k % 4 == 0) ? 1.0f : 0.0f; p.Q[k] = p.pr->viewMat[k]; p.M[k] = p.pr->viewRgb[k]; }
+    const float grey[3] = {kPhysRefD, kPhysRefD, kPhysRefD}, user[3] = {0.0f, 0.0f, 0.0f};
+    for (int c = 0; c < 3; ++c) { p.sref[c] = kPhysRefD; p.sslope[c] = kPhysRefSlope; p.flash[c] = 0.0f; p.cinGrey[c] = kPhysRefD; }
+    physicalPrintTime(p, grey, user, 0.0f);
+    return p;
+}
+// scene-linear (0.18 grey) -> the reference negative's density (lookPrintSetup)
+inline float lookRefDensity(float lin) {
+    return physicalSafeDensity(kPhysRefD + kPhysRefSlope * std::log2(std::max(lin, 1.0e-6f) / 0.18f));
+}
+
+// Negative density -> output values. PRINT: the display density through viewRgb, white = the clear base; SCAN: the positive
+// scan with the display's 2.4 gamma (both Rec.709 display code values: writeDisplay() takes them). LINEAR: the positive scan,
+// scene-linear. CINEON: printing density from the timed grey's as Cineon code values (the printer lights shift it like
+// scan exposure).
 inline void physicalPrintDensity(const PhysPrint& p, float* d) {
-    if (p.scan) {
-        for (int c = 0; c < 3; ++c) d[c] = std::pow(std::max(physicalScanLinear(d[c], p.lights[c], p.sref[c], p.sslope[c]), 0.0f), 1.0f / 2.4f);
+    if (p.kind == PHYS_OUT_SCAN || p.kind == PHYS_OUT_LINEAR) {
+        for (int c = 0; c < 3; ++c) {
+            const float l = physicalScanLinear(d[c], p.lights[c], p.sref[c], p.sslope[c]);
+            d[c] = p.kind == PHYS_OUT_SCAN ? std::pow(std::max(l, 0.0f), 1.0f / 2.4f) : l;
+        }
+        return;
+    }
+    if (p.kind == PHYS_OUT_CINEON) {
+        float o[3];
+        for (int c = 0; c < 3; ++c) {
+            const float pd = p.T[c * 3] * d[0] + p.T[c * 3 + 1] * d[1] + p.T[c * 3 + 2] * d[2];
+            o[c] = physicalCineonCode(pd - p.lights[c] * p.sslope[c] - p.cinGrey[c]);
+        }
+        for (int c = 0; c < 3; ++c) d[c] = p.mono ? o[1] : o[c];
         return;
     }
     float v[3], t[3];

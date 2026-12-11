@@ -723,6 +723,51 @@ static void dispEncode(float y0, float y1, float y2, __constant float* P, float*
     else { e[0] = pq_enc(o0 * 203.0f); e[1] = pq_enc(o1 * 203.0f); e[2] = pq_enc(o2 * 203.0f); }
 }
 
+/* print films (PhysicalFilm.h physicalViewDensity + physicalPrintDensity, kind PRINT): negative density -> display code */
+static void physPrintView(__constant float* P, const float* d, int rev, float* out) {
+    float a[3], v[3], t[3];
+    if (rev) {
+        for (int k = 0; k < 3; ++k) a[k] = d[k] - P[PI_PHY_PDMIN + k];
+        for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
+        for (int k = 0; k < 3; ++k) v[k] = (v[k] - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k] + P[PI_PHY_PLIGHT_R + k];
+    } else {
+        float e[3], pb = P[PI_PHY_PBLEACH];
+        for (int k = 0; k < 3; ++k) {
+            float pd = P[PI_PHY_TMAT + k * 3] * d[0] + P[PI_PHY_TMAT + k * 3 + 1] * d[1] + P[PI_PHY_TMAT + k * 3 + 2] * d[2];
+            float pe = 2.20f - pd * 3.321928095f + P[PI_PHY_PLIGHT_R + k];
+            if (P[PI_PHY_FLASH + k] > 0.0f) pe = log2(exp2(pe) + P[PI_PHY_FLASH + k]);
+            float pc = (pe - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k];
+            e[k] = physTab(P, PI_PHY_PCURVE + k * PHY_PRINT_N, PHY_PRINT_N, P[PI_PHY_PX0], P[PI_PHY_PDX], pc);
+        }
+        if (pb > 0.0f) {      /* retained silver */
+            float silver = pb * 0.35f * fmax(0.0f, (e[0] - P[PI_PHY_PDMIN] + e[1] - P[PI_PHY_PDMIN + 1] + e[2] - P[PI_PHY_PDMIN + 2]) / 3.0f);
+            for (int k = 0; k < 3; ++k) e[k] += silver;
+        }
+        for (int k = 0; k < 3; ++k) a[k] = e[k] - P[PI_PHY_PDMIN + k];
+        for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
+    }
+    for (int k = 0; k < 3; ++k) t[k] = pow(10.0f, -clampf(v[k], -1.0f, 6.0f));
+    for (int k = 0; k < 3; ++k) out[k] = pow(fmax(P[PI_PHY_M + k * 3] * t[0] + P[PI_PHY_M + k * 3 + 1] * t[1] + P[PI_PHY_M + k * 3 + 2] * t[2], 0.0f), 1.0f / 2.4f);
+}
+/* Cineon code values (PhysicalFilm.h physicalCineonCode / lookCineonCode) and the Look-based print film's reference negative */
+static float cineonCode(float dFromGrey) { return (467.84f + dFromGrey * 500.0f) * (1.0f / 1023.0f); }
+static float lookCineonCode(float lin) {
+    float b = 0.010797752f;
+    return (685.0f + 300.0f * log10(fmax(lin * (1.0f - b) + b, 1.0e-6f))) * (1.0f / 1023.0f);
+}
+static float lookRefDensity(float lin) { return clampf(0.7575f + 0.261775f * log2(fmax(lin, 1.0e-6f) / 0.18f), 0.0f, 4.5f); }
+/* FilmEngine.h writeOutput: display code -> the Output; scene-linear -> the Output's primaries only; Cineon as it is */
+static void outEncode(int kind, float y0, float y1, float y2, __constant float* P, float* e) {
+    if (kind == 3) { e[0] = y0; e[1] = y1; e[2] = y2; return; }
+    if (kind == 2) {
+        e[0] = P[PI_TODISP + 0] * y0 + P[PI_TODISP + 1] * y1 + P[PI_TODISP + 2] * y2;
+        e[1] = P[PI_TODISP + 3] * y0 + P[PI_TODISP + 4] * y1 + P[PI_TODISP + 5] * y2;
+        e[2] = P[PI_TODISP + 6] * y0 + P[PI_TODISP + 7] * y1 + P[PI_TODISP + 8] * y2;
+        return;
+    }
+    dispEncode(y0, y1, y2, P, e);
+}
+
 /* ------------------------------------------------------------------ output (HG / negative / print + display) */
 __kernel void k_output(__global const float* R, __global const float* G, __global const float* B,
                        __global const float* A, __global float* dst,
@@ -747,40 +792,43 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
         dst[o] = lin2di(c0); dst[o + 1] = lin2di(c1); dst[o + 2] = lin2di(c2);
         return;
     }
-    if (phys) {          /* PhysicalFilm.h physicalPrintDensity: scan, 2383 print (datasheet) or reversal projection */
+    if (phys) {          /* PhysicalFilm.h physicalPrintDensity: print film (datasheet), scan, linear, Cineon or reversal projection */
         float cc[3] = {c0, c1, c2}, d[3], out[3];
-        int scan = P[PI_PHY_PRINT_STOCK] > 0.5f, rev = P[PI_PHY_REV] > 0.5f;
+        int kind = (int)P[PI_OUT_KIND];
         for (int k = 0; k < 3; ++k) d[k] = mode == 2 ? physScanDensity(cc[k], P[PI_PHY_SREF + k], P[PI_PHY_SSLOPE + k]) : cc[k];   /* Print mode: input is the scan */
-        if (scan) {
-            for (int k = 0; k < 3; ++k) out[k] = pow(fmax(physScan(d[k], P[PI_PHY_PLIGHT_R + k], P[PI_PHY_SREF + k], P[PI_PHY_SSLOPE + k]), 0.0f), 1.0f / 2.4f);
-        } else {
-            float a[3], v[3], t[3];
-            if (rev) {
-                for (int k = 0; k < 3; ++k) a[k] = d[k] - P[PI_PHY_PDMIN + k];
-                for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
-                for (int k = 0; k < 3; ++k) v[k] = (v[k] - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k] + P[PI_PHY_PLIGHT_R + k];
-            } else {
-                float e[3], pb = P[PI_PHY_PBLEACH];
-                for (int k = 0; k < 3; ++k) {
-                    float pd = P[PI_PHY_TMAT + k * 3] * d[0] + P[PI_PHY_TMAT + k * 3 + 1] * d[1] + P[PI_PHY_TMAT + k * 3 + 2] * d[2];
-                    float pe = 2.20f - pd * 3.321928095f + P[PI_PHY_PLIGHT_R + k];
-                    if (P[PI_PHY_FLASH + k] > 0.0f) pe = log2(exp2(pe) + P[PI_PHY_FLASH + k]);
-                    float pc = (pe - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k];
-                    e[k] = physTab(P, PI_PHY_PCURVE + k * PHY_PRINT_N, PHY_PRINT_N, P[PI_PHY_PX0], P[PI_PHY_PDX], pc);
-                }
-                if (pb > 0.0f) {      /* retained silver */
-                    float silver = pb * 0.35f * fmax(0.0f, (e[0] - P[PI_PHY_PDMIN] + e[1] - P[PI_PHY_PDMIN + 1] + e[2] - P[PI_PHY_PDMIN + 2]) / 3.0f);
-                    for (int k = 0; k < 3; ++k) e[k] += silver;
-                }
-                for (int k = 0; k < 3; ++k) a[k] = e[k] - P[PI_PHY_PDMIN + k];
-                for (int k = 0; k < 3; ++k) v[k] = P[PI_PHY_Q + k * 3] * a[0] + P[PI_PHY_Q + k * 3 + 1] * a[1] + P[PI_PHY_Q + k * 3 + 2] * a[2];
+        if (kind == 1 || kind == 2) {                                  /* scan (display gamma) / scene-linear */
+            for (int k = 0; k < 3; ++k) {
+                float l = physScan(d[k], P[PI_PHY_PLIGHT_R + k], P[PI_PHY_SREF + k], P[PI_PHY_SSLOPE + k]);
+                out[k] = kind == 1 ? pow(fmax(l, 0.0f), 1.0f / 2.4f) : l;
             }
-            for (int k = 0; k < 3; ++k) t[k] = pow(10.0f, -clampf(v[k], -1.0f, 6.0f));
-            for (int k = 0; k < 3; ++k) out[k] = pow(fmax(P[PI_PHY_M + k * 3] * t[0] + P[PI_PHY_M + k * 3 + 1] * t[1] + P[PI_PHY_M + k * 3 + 2] * t[2], 0.0f), 1.0f / 2.4f);
+        } else if (kind == 3) {                                        /* Cineon printing density */
+            for (int k = 0; k < 3; ++k) {
+                float pd = P[PI_PHY_TMAT + k * 3] * d[0] + P[PI_PHY_TMAT + k * 3 + 1] * d[1] + P[PI_PHY_TMAT + k * 3 + 2] * d[2];
+                out[k] = cineonCode(pd - P[PI_PHY_PLIGHT_R + k] * P[PI_PHY_SSLOPE + k] - P[PI_CIN_GREY + k]);
+            }
+            if (P[PI_PHY_PMONO] > 0.5f) { out[0] = out[1]; out[2] = out[1]; }
+        } else {
+            physPrintView(P, d, P[PI_PHY_REV] > 0.5f, out);
             if (P[PI_PHY_PMONO] > 0.5f) { out[0] = out[1]; out[2] = out[1]; }      /* black-and-white: neutral */
         }
-        float e[3]; dispEncode(out[0], out[1], out[2], P, e);
+        float e[3]; outEncode(kind, out[0], out[1], out[2], P, e);
         dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2]; return;
+    }
+    {
+        int lookOut = (int)P[PI_LOOK_OUT];
+        if (lookOut != 0) {                                            /* Look-based: Linear, Cineon Film Log or a print film */
+            float out[3], e[3];
+            if (lookOut == 3) {
+                float d[3] = {lookRefDensity(c0), lookRefDensity(c1), lookRefDensity(c2)};
+                physPrintView(P, d, 0, out);
+                outEncode(0, out[0], out[1], out[2], P, e);
+            } else if (lookOut == 2) {
+                outEncode(3, lookCineonCode(c0), lookCineonCode(c1), lookCineonCode(c2), P, e);
+            } else {
+                outEncode(2, c0, c1, c2, P, e);
+            }
+            dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2]; return;
+        }
     }
     float tone = P[PI_PR_TONE], black = P[PI_PR_BLACK], rolloff = P[PI_PR_ROLLOFF];
     int tele = P[PI_PR_TELE] > 0.5f;

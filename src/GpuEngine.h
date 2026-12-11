@@ -101,7 +101,10 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
         for (int k = 0; k < 9; ++k) { B[PI_PHY_EXPMAT + k] = n.expMat[k]; B[PI_PHY_NMIX + k] = n.mix[k]; }
         if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) B[PI_PHY_NCURVE + c * kMeasNegN + i] = n.meas->curve[c][i];
-        const PhysPrint pp = physicalPrintSetup(P, stockRef);        // print: correction, timing, lights, preflash, silver
+        // print: correction, timing, lights, preflash, silver (Look-based engine: its print-film output on the reference negative)
+        const PhysPrint pp = usesPhysicalFilm(P) ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
+        B[PI_OUT_KIND] = (float)pp.kind; B[PI_LOOK_OUT] = (float)lookOutKind(P.printSystem);
+        for (int c = 0; c < 3; ++c) B[PI_CIN_GREY + c] = pp.cinGrey[c];
         for (int c = 0; c < 3; ++c) {
             B[PI_PHY_PLIGHT_R + c] = pp.lights[c]; B[PI_PHY_FLASH + c] = pp.flash[c]; B[PI_PHY_PDMIN + c] = pp.dMin[c];
             B[PI_PHY_PEGREY + c] = pp.peGrey[c]; B[PI_PHY_SREF + c] = pp.sref[c]; B[PI_PHY_SSLOPE + c] = pp.sslope[c];
@@ -109,7 +112,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_PBLEACH] = pp.bleach; B[PI_PHY_REV] = pp.reversal ? 1.0f : 0.0f; B[PI_PHY_PMONO] = pp.mono ? 1.0f : 0.0f;
         for (int k = 0; k < 9; ++k) { B[PI_PHY_TMAT + k] = pp.T[k]; B[PI_PHY_Q + k] = pp.Q[k]; B[PI_PHY_M + k] = pp.M[k]; }
         B[PI_PHY_PX0] = kMeasPrintX0; B[PI_PHY_PDX] = kMeasPrintDX;
-        for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) B[PI_PHY_PCURVE + c * kMeasPrintN + i] = kPrint2383.curve[c][i];
+        for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) B[PI_PHY_PCURVE + c * kMeasPrintN + i] = pp.pr->curve[c][i];
     }
 
     {                                                                // grain

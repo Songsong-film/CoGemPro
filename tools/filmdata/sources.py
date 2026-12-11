@@ -240,4 +240,28 @@ SOURCES = [
                           "grey grid lines left out by the darkness threshold"),
            sens=dict(page=0, xref=544, frame_px=(10, 8, 506, 220), xcal=((82.5, 400), (366.5, 600)), ycal=((73, 1.0), (150, 0.5)),
                      note="wedge spectrogram to tungsten light (2850 K); orthochromatic: no response above about 565 nm")),
+    # print films / papers (stocks.py PRINTS). Supplied as PDFs by the user (fujifilm.com / kodakalaris are not reachable here).
+    dict(id="fuji_3513", name="Fujifilm Eterna-CP 3513DI",
+         url="FUJIFILM motion picture film manual (Fujifilm publication, Eterna-CP 3513DI / 3613DI section, manual pp. 50-53; "
+             "supplied as a PDF)",
+         file="076_fujifilm_motion_picture_film_manual.pdf",
+         char=dict(page=27, plot=(279.5, 164.1, 419.6, 274.9), xcal=((279.5, -0.6), (335.6, 1.4)), ycal=((274.9, 0.0), (164.1, 4.0)),
+                   xunit="logH_raw", min_items=2, map={9: "B", 10: "G", 11: "R"}, xshift_ch={"G": 1.0, "B": 2.0},
+                   density="Status A", illuminant="2854 K + CC-90Y + CC-60M + SC-41, 1/100 s",
+                   note="no absolute log H on the chart: x from its 0.5 log H scale mark (28 pt per log H), placed near the 2383 "
+                        "curves (the engine times each layer on the grey, so the offset does not change the picture); the "
+                        "sheet shifted G and B by 1.0 log H to avoid overlapping: undone as G +1.0, B +2.0 (an assumption)"),
+         notes="characteristic curves only: the manual charts no spectral sensitivity or dye density for 3513DI; the engine "
+               "borrows the 2383 ones (see stocks.py)"),
+    dict(id="kodak_endura", name="Kodak Professional Endura Premier Paper",
+         url=K_AR + "e4070.pdf (KODAK Publication E-4070, March 2013; supplied as a PDF)", file="paper-endura-techpub-e4070.pdf",
+         char=dict(page=3, plot=(364.7, 72.5, 549.2, 257.2), xcal=((364.7, -0.6), (549.2, 2.4)), ycal=((257.2, 0.0), (72.5, 3.0)),
+                   xunit="logH_raw", min_items=2, map={8: "R", 9: "G", 10: "B"}, density="Status A (reflection)",
+                   illuminant="0.5 s, RA-4",
+                   note="charted -3.0 .. 0.0 log lux-s; shifted +2.4 log H into the engine's print table range (the engine times "
+                        "each layer on the grey, so the offset does not change the picture)"),
+         sens=dict(page=3, plot=(350.6, 315.7, 551.1, 467.3), xcal=((350.6, 250), (551.1, 750)), ycal=((467.3, -2.0), (315.7, 2.0)),
+                   min_items=2, map={15: "B", 16: "G", 17: "R"}, note="Effective exposure 0.5 s, RA-4"),
+         dyes=dict(page=4, plot=(76.8, 86.6, 261.3, 270.9), xcal=((76.8, 400), (261.3, 700)), ycal=((270.9, 0.0), (86.6, 2.5)),
+                   min_items=2, map={28: "Y", 27: "M", 26: "C"}, note="diffuse spectral density, peak-normalized (1.0)")),
 ]

@@ -55,6 +55,9 @@ enum {
     PI_PHY_SREF = PI_PHY_PEGREY + 3,             /* 3 floats */
     PI_PHY_SSLOPE = PI_PHY_SREF + 3,             /* 3 floats */
     PI_PHY_PCURVE = PI_PHY_SSLOPE + 3,           /* 3 x PHY_PRINT_N floats: print END R, G, B */
-    PI_COUNT = PI_PHY_PCURVE + 3 * PHY_PRINT_N
+    /* output kinds (PhysicalFilm.h): physical Print / Scan kind, Look-based Print > System kind, Cineon grey density */
+    PI_OUT_KIND = PI_PHY_PCURVE + 3 * PHY_PRINT_N, PI_LOOK_OUT,
+    PI_CIN_GREY,                                 /* 3 floats */
+    PI_COUNT = PI_CIN_GREY + 3
 };
 #endif
