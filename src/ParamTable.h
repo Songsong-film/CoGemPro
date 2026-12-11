@@ -49,10 +49,12 @@ static const GroupDef kGroups[] = {
 static const ParamDef kDefs[] = {
     // ---- top level
     {PT_C, "mode", "Mode", nullptr, 0, 0, 0, "Full|Negative|Print|Halation & Grain Only|Camcorder"},
-    {PT_C, "engineMode", "Film Engine", nullptr, 0, 0, 0, "Look-based|Physical density"},
-    {PT_C, "srcSpace", "Source", nullptr, 0, 0, 0,
+    // Source: the shown menu is alphabetical; the hidden srcSpace keeps the old numbering (what the engine reads and projects store)
+    {PT_C, "srcMenu", "Source", nullptr, 8, 0, 0,
      // label = input gamma / input gamut ("|" is the menu separator, so " / " is used)
-     "DaVinci Intermediate / DaVinci Wide Gamut|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|Sony S-Log3 / S-Gamut3.Cine|RED Log3G10 / REDWideGamut|ACEScct / ACES AP1|Rec.709 Gamma 2.4 / Rec.709|Panasonic V-Log / V-Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Apple Log / Rec.2020|BMDFilm Gen 5 / BMD Wide Gamut|Sony S-Log3 / S-Gamut3|Linear / Rec.709|Linear / ACES AP1 (ACEScg)|sRGB Gamma / Rec.709|Sony S-Log2 / S-Gamut|Nikon N-Log / Rec.2020|DJI D-Log / D-Gamut|Leica L-Log / Rec.2020|Canon Log / Cinema Gamut"},
+     "ACEScct / ACES AP1|Apple Log / Rec.2020|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|BMDFilm Gen 5 / BMD Wide Gamut|Canon Log / Cinema Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|DaVinci Intermediate / DaVinci Wide Gamut|DJI D-Log / D-Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Leica L-Log / Rec.2020|Linear / ACES AP1 (ACEScg)|Linear / Rec.709|Nikon N-Log / Rec.2020|Panasonic V-Log / V-Gamut|Rec.709 Gamma 2.4 / Rec.709|RED Log3G10 / REDWideGamut|Sony S-Log2 / S-Gamut|Sony S-Log3 / S-Gamut3|Sony S-Log3 / S-Gamut3.Cine|sRGB Gamma / Rec.709"},
+    {PT_C, "srcSpace", "Source (old)", nullptr, 0, 0, 0,
+     "DaVinci Intermediate / DaVinci Wide Gamut|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|Sony S-Log3 / S-Gamut3.Cine|RED Log3G10 / REDWideGamut|ACEScct / ACES AP1|Rec.709 Gamma 2.4 / Rec.709|Panasonic V-Log / V-Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Apple Log / Rec.2020|BMDFilm Gen 5 / BMD Wide Gamut|Sony S-Log3 / S-Gamut3|Linear / Rec.709|Linear / ACES AP1 (ACEScg)|sRGB Gamma / Rec.709|Sony S-Log2 / S-Gamut|Nikon N-Log / Rec.2020|DJI D-Log / D-Gamut|Leica L-Log / Rec.2020|Canon Log / Cinema Gamut", true},
     {PT_B, "useGpu", "Use GPU", nullptr, 1, 0, 0, nullptr},
     {PT_C, "lookPreset", "Look", nullptr, 0, 0, 0, "Custom|Clean|Ideal 35mm|Full 35mm|16mm|8mm|Portra 400|Vision3 500T|Velvia 50|Cinestill 800T|Tri-X 400|Eterna 500T|HP5 Plus 400|Double-X 5222|Agfa Vista 200|Full Frame 35|Neon Dusk|Sun-Faded|Silver Ash|Golden Haze|Cold Steel|Pastel Pop|Clean White|Mint Pastel"},
     {PT_P, "lookPrev", "< Previous Look", nullptr, 0, 0, 0, nullptr},        // steps through the Look menu (Custom is skipped)
@@ -64,8 +66,13 @@ static const ParamDef kDefs[] = {
     {PT_D, "camTint", "Tint", "grpCamera", 0, -100, 100, nullptr},
 
     // ---- negative colour & tone
-    {PT_C, "negStock", "Stock", "grpNegative", 0, 0, 0,
-     "Neutral|Warm|Vivid|Vintage|Cross-Process|Bleach Bypass|B&W|Kodak Portra 160|Kodak Portra 400|Kodak Portra 800|Kodak Ektar 100|Kodak Gold 200|Kodak Ultramax 400|Kodak ColorPlus 200|Kodak Vision3 50D|Kodak Vision3 250D|Kodak Vision3 500T|Kodak Ektachrome E100|Cinestill 800T|Kodak Tri-X 400|Fuji Velvia 50|Fuji Provia 100F|Fuji Astia 100F|Fuji Superia 400|Fuji Pro 400H|Fuji C200|Fuji Eterna 500T|Fuji Eterna Vivid|Fuji Acros 100|Agfa Vista 200|Agfa Vista 400|Agfa Optima 200|Agfa Precisa CT100|Agfa APX 100|Agfa APX 400|Ilford HP5 Plus 400|Ilford FP4 Plus 125|Ilford Pan F Plus 50|Ilford Delta 100|Ilford Delta 3200|Kodak T-Max 100|Kodak T-Max 400|Kodak Plus-X 125|Kodak Double-X 5222|Fuji Neopan 400|Kodak Vision3 200T|Kodak Kodachrome 64|Kodak Pro Image 100|Kodak Gold 100|Fuji Pro 160NS|Fuji Reala 100|Fuji Velvia 100|Fuji Eterna 250D|Cinestill 50D|Cinestill 400D|Lomography Color 800|Lomography Metropolis|Harman Phoenix 200|Ilford Delta 400|Ilford XP2 Super 400|Ilford Ortho Plus 80|Kodak T-Max P3200|Fomapan 400|Kentmere 400|Rollei Retro 400S|Fuji Reala Ace|Fuji Classic Neg"},
+    {PT_C, "engineMode", "Film Engine", "grpNegative", 0, 0, 0, "Look-based|Physical density"},
+    // Stock: the shown menu is Neutral .. B&W in the old order, then the other stocks alphabetically; the hidden negStock keeps the old
+    // numbering (what the engine reads, the Looks write and saved projects store)
+    {PT_C, "stockMenu", "Stock", "grpNegative", 0, 0, 0,
+     "Neutral|Warm|Vivid|Vintage|Cross-Process|Bleach Bypass|B&W|Agfa APX 100|Agfa APX 400|Agfa Optima 200|Agfa Precisa CT100|Agfa Vista 200|Agfa Vista 400|Cinestill 400D|Cinestill 50D|Cinestill 800T|Fomapan 400|Fuji Acros 100|Fuji Astia 100F|Fuji C200|Fuji Classic Neg|Fuji Eterna 250D|Fuji Eterna 500T|Fuji Eterna Vivid|Fuji Neopan 400|Fuji Pro 160NS|Fuji Pro 400H|Fuji Provia 100F|Fuji Reala 100|Fuji Reala Ace|Fuji Superia 400|Fuji Velvia 100|Fuji Velvia 50|Harman Phoenix 200|Ilford Delta 100|Ilford Delta 3200|Ilford Delta 400|Ilford FP4 Plus 125|Ilford HP5 Plus 400|Ilford Ortho Plus 80|Ilford Pan F Plus 50|Ilford XP2 Super 400|Kentmere 400|Kodak ColorPlus 200|Kodak Double-X 5222|Kodak Ektachrome E100|Kodak Ektar 100|Kodak Gold 100|Kodak Gold 200|Kodak Kodachrome 64|Kodak Plus-X 125|Kodak Portra 160|Kodak Portra 400|Kodak Portra 800|Kodak Pro Image 100|Kodak T-Max 100|Kodak T-Max 400|Kodak T-Max P3200|Kodak Tri-X 400|Kodak Ultramax 400|Kodak Vision3 200T|Kodak Vision3 250D|Kodak Vision3 500T|Kodak Vision3 50D|Lomography Color 800|Lomography Metropolis|Rollei Retro 400S"},
+    {PT_C, "negStock", "Stock (old)", "grpNegative", 0, 0, 0,
+     "Neutral|Warm|Vivid|Vintage|Cross-Process|Bleach Bypass|B&W|Kodak Portra 160|Kodak Portra 400|Kodak Portra 800|Kodak Ektar 100|Kodak Gold 200|Kodak Ultramax 400|Kodak ColorPlus 200|Kodak Vision3 50D|Kodak Vision3 250D|Kodak Vision3 500T|Kodak Ektachrome E100|Cinestill 800T|Kodak Tri-X 400|Fuji Velvia 50|Fuji Provia 100F|Fuji Astia 100F|Fuji Superia 400|Fuji Pro 400H|Fuji C200|Fuji Eterna 500T|Fuji Eterna Vivid|Fuji Acros 100|Agfa Vista 200|Agfa Vista 400|Agfa Optima 200|Agfa Precisa CT100|Agfa APX 100|Agfa APX 400|Ilford HP5 Plus 400|Ilford FP4 Plus 125|Ilford Pan F Plus 50|Ilford Delta 100|Ilford Delta 3200|Kodak T-Max 100|Kodak T-Max 400|Kodak Plus-X 125|Kodak Double-X 5222|Fuji Neopan 400|Kodak Vision3 200T|Kodak Kodachrome 64|Kodak Pro Image 100|Kodak Gold 100|Fuji Pro 160NS|Fuji Reala 100|Fuji Velvia 100|Fuji Eterna 250D|Cinestill 50D|Cinestill 400D|Lomography Color 800|Lomography Metropolis|Harman Phoenix 200|Ilford Delta 400|Ilford XP2 Super 400|Ilford Ortho Plus 80|Kodak T-Max P3200|Fomapan 400|Kentmere 400|Rollei Retro 400S|Fuji Reala Ace|Fuji Classic Neg", true},
     {PT_D, "gamutComp", "Gamut Comp", "grpNegative", 0.5, 0, 1, nullptr},
 
     // ---- physical density-domain engine. Curves are explicitly identified as approximations until calibrated.
@@ -382,9 +389,17 @@ static const LookSet* const kLooks[kNumLooks] = {nullptr, kLookClean, kLookIdeal
     kLookPortra400, kLookVision3500T, kLookVelvia50, kLookCinestill800T, kLookTriX400, kLookEterna500T,
     kLookHP5, kLookDoubleX, kLookVista200, kLookFullFrame35, kLookNeonDusk, kLookSunFaded, kLookSilverAsh, kLookGoldenHaze, kLookColdSteel, kLookPastelPop, kLookCleanWhite, kLookMintPastel};
 
+// Shown menu position -> the numbering the engine uses (Source: srcSpace, Stock: negStock). The shown menus are sorted for the user; the
+// hidden parameters keep the old numbers, so saved projects and the Looks are unchanged.
+static const int kSrcMenuOrder[23] = {5,12,1,2,13,22,8,9,0,20,10,11,21,16,15,19,7,6,4,18,14,3,17};
+static const int kStockMenuCount = 67;
+static const int kStockMenuOrder[67] = {0,1,2,3,4,5,6,33,34,31,32,29,30,54,53,18,62,28,22,25,66,52,26,27,44,49,24,21,50,65,23,51,20,57,38,39,58,36,35,60,37,59,63,13,43,17,10,48,11,46,42,7,8,9,47,40,41,61,19,12,45,15,16,14,55,56,64};
+inline int menuToEngine(const int* order, int n, int menu) { return order[menu < 0 ? 0 : (menu >= n ? n - 1 : menu)]; }
+inline int engineToMenu(const int* order, int n, int value) { for (int i = 0; i < n; ++i) if (order[i] == value) return i; return 0; }
+
 // Does a user edit of this parameter turn the Look menu to Custom?
 // 1.4.1: only a change of the Negative Stock leaves the Look (the menu turns to Custom). Every other control is a fine-tune of the
 // chosen Look and keeps its name.
-inline bool editMakesLookCustom(const char* name) { return name && !std::strcmp(name, "negStock"); }
+inline bool editMakesLookCustom(const char* name) { return name && !std::strcmp(name, "stockMenu"); }
 
 } // namespace film

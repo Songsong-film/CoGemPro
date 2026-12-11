@@ -6,6 +6,7 @@
 #include "../src/ParamTable.h"
 #include "../src/ParamRead.h"
 #include <cstring>
+#include <strings.h>
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
@@ -862,10 +863,38 @@ int main(int argc, char** argv) {
     }
     // Look menu -> Custom (1.4.1): only a user change of the Negative Stock leaves the chosen Look; every other control keeps it
     {
-        bool ok = film::editMakesLookCustom("negStock") && !film::editMakesLookCustom(nullptr);
+        bool ok = film::editMakesLookCustom("stockMenu") && !film::editMakesLookCustom("negStock") && !film::editMakesLookCustom(nullptr);
         int others = 0;
-        for (size_t i = 0; i < film::kNumDefs; ++i) if (std::strcmp(film::kDefs[i].name, "negStock")) { ok &= !film::editMakesLookCustom(film::kDefs[i].name); ++others; }
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (std::strcmp(film::kDefs[i].name, "stockMenu")) { ok &= !film::editMakesLookCustom(film::kDefs[i].name); ++others; }
         std::printf("Look -> Custom on user edits: Negative Stock only (%d other parameters keep the Look) %s\n", others, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 1.4.1: sorted Source / Stock menus over the unchanged hidden numbering, Film Engine inside Negative
+    {
+        auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        auto split = [](const char* o) { std::vector<std::string> v; std::string c; for (; *o; ++o) { if (*o == '|') { v.push_back(c); c.clear(); } else c += *o; } v.push_back(c); return v; };
+        bool ok = true;
+        const std::vector<std::string> sm = split(def("stockMenu")->opts), se = split(def("negStock")->opts);
+        const std::vector<std::string> pm = split(def("srcMenu")->opts), pe = split(def("srcSpace")->opts);
+        ok &= (int)sm.size() == film::kStockMenuCount && se.size() == sm.size() && pm.size() == pe.size() && (int)pm.size() == film::SRC_COUNT;
+        for (int i = 0; ok && i < film::kStockMenuCount; ++i) {          // every menu entry names the stock it writes
+            ok &= sm[(size_t)i] == se[(size_t)film::kStockMenuOrder[i]];
+            ok &= film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, film::kStockMenuOrder[i]) == i;
+            ok &= film::kStockMenuOrder[i] == i || i >= 7;                // Neutral .. B&W keep their place
+            if (i > 7) ok &= strcasecmp(sm[(size_t)i - 1].c_str(), sm[(size_t)i].c_str()) < 0;   // the rest is alphabetical
+        }
+        for (int i = 0; ok && i < film::SRC_COUNT; ++i) {
+            ok &= pm[(size_t)i] == pe[(size_t)film::kSrcMenuOrder[i]];
+            ok &= film::engineToMenu(film::kSrcMenuOrder, film::SRC_COUNT, film::kSrcMenuOrder[i]) == i;
+            if (i > 0) ok &= strcasecmp(pm[(size_t)i - 1].c_str(), pm[(size_t)i].c_str()) < 0;
+        }
+        ok &= sm[0] == "Neutral" && sm[6] == "B&W" && sm[7] == "Agfa APX 100";
+        ok &= pe[0] == "DaVinci Intermediate / DaVinci Wide Gamut" && pm[(size_t)def("srcMenu")->def] == pe[0];   // default = same entry
+        ok &= def("negStock")->hidden && def("srcSpace")->hidden && !def("stockMenu")->hidden && !def("srcMenu")->hidden;
+        ok &= !std::strcmp(def("engineMode")->group, "grpNegative");
+        int iE = -1, iS = -1; for (size_t i = 0; i < film::kNumDefs; ++i) { if (!std::strcmp(film::kDefs[i].name, "engineMode")) iE = (int)i; if (!std::strcmp(film::kDefs[i].name, "stockMenu")) iS = (int)i; }
+        ok &= iE >= 0 && iE < iS;                                         // Film Engine sits above Stock in the Negative group
+        std::printf("1.4.1: Source / Stock menus sorted (hidden numbering unchanged), Film Engine in Negative %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // every parameter group starts closed

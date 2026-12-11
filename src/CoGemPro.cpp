@@ -38,6 +38,7 @@ public:
         fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
         syncDustLevel();
         syncGrainMenus();
+        syncSortedMenus();
         updateEnabled();
     }
 
@@ -45,7 +46,7 @@ public:
     void updateEnabled() {
         int mode = 0;
         fetchChoiceParam("mode")->getValue(mode);
-        fetchChoiceParam("srcSpace")->setEnabled(mode != 3);
+        fetchChoiceParam("srcMenu")->setEnabled(mode != 3);
         int engine = 0; fetchChoiceParam("engineMode")->getValue(engine);
         const bool engineUsed = mode != film::MODE_HG_ONLY && mode != film::MODE_CAMCORDER;
         const bool physical = engine == 1 && engineUsed;
@@ -148,6 +149,7 @@ public:
     void readStyleMenus() {
         int dust = 0, level = 0;
         syncGrainMenus();
+        syncSortedMenus();
         fetchChoiceParam("dustStyle")->getValue(dust);
         fetchChoiceParam("dustLevel")->getValue(level);
         OFX::BooleanParam* de = fetchBooleanParam("dustEnable");
@@ -156,6 +158,23 @@ public:
         if (cur != want && de->getNumKeys() == 0) de->setValue(want);
         setChoiceIfFree("dustLevel", film::dustLevelFrom(dust, level));
         updateEnabled();
+    }
+    // Source and Stock are shown sorted; the hidden srcSpace / negStock keep the engine numbering (see ParamTable.h).
+    // A user edit of the shown menu writes the hidden value; a Look, a loaded project or the host writes the hidden value and the
+    // shown menu follows it.
+    void writeSortedMenus() {
+        int m = 0;
+        fetchChoiceParam("srcMenu")->getValue(m);
+        setChoiceIfFree("srcSpace", film::menuToEngine(film::kSrcMenuOrder, film::SRC_COUNT, m));
+        fetchChoiceParam("stockMenu")->getValue(m);
+        setChoiceIfFree("negStock", film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, m));
+    }
+    void syncSortedMenus() {
+        int v = 0;
+        fetchChoiceParam("srcSpace")->getValue(v);
+        setChoiceIfFree("srcMenu", film::engineToMenu(film::kSrcMenuOrder, film::SRC_COUNT, v));
+        fetchChoiceParam("negStock")->getValue(v);
+        setChoiceIfFree("stockMenu", film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, v));
     }
     void setChoiceIfFree(const char* name, int v) {
         OFX::ChoiceParam* p = fetchChoiceParam(name);
@@ -346,6 +365,11 @@ public:
             OFX::ChoiceParam* lp = fetchChoiceParam("lookPreset");
             if (lp->getNumKeys() == 0) lp->setValue(0);
         }
+        if (name == "srcMenu" || name == "stockMenu") {
+            if (args.reason == OFX::eChangeUserEdit) writeSortedMenus();
+            updateEnabled();
+            return;
+        }
         if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime" || name == "negStock") { updateEnabled(); return; }
         if (name == "dustEnable" || name == "dustLevel") {
             updateEnabled();
@@ -445,6 +469,7 @@ void FilmEmulatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OF
             p = dp;
         } else if (d.type == film::PT_B) {
             OFX::BooleanParamDescriptor* bp = desc.defineBooleanParam(d.name);
+            bp->setAnimates(false);                     // only sliders can be keyframed
             bp->setLabels(d.label, d.label, d.label);
             bp->setDefault(d.def != 0.0);
             p = bp;
@@ -454,6 +479,7 @@ void FilmEmulatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OF
             p = pb;
         } else if (d.type == film::PT_S) {
             OFX::StringParamDescriptor* sp = desc.defineStringParam(d.name);
+            sp->setAnimates(false);                     // only sliders can be keyframed
             sp->setLabels(d.label, d.label, d.label);
             sp->setDefault(d.opts ? d.opts : "");
             if (std::strcmp(d.name, "lutPath") == 0) { sp->setStringType(OFX::eStringTypeFilePath); sp->setFilePathExists(false); }
@@ -461,10 +487,10 @@ void FilmEmulatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OF
             p = sp;
         } else {
             OFX::ChoiceParamDescriptor* cp = desc.defineChoiceParam(d.name);
+            cp->setAnimates(false);                     // only sliders can be keyframed
             cp->setLabels(d.label, d.label, d.label);
             for (const std::string& o : splitOpts(d.opts)) cp->appendOption(o);
             cp->setDefault((int)d.def);
-            if (std::strcmp(d.name, "lookPreset") == 0) cp->setAnimates(false);   // one-shot action: it is never keyframed
             p = cp;
         }
         if (g) p->setParent(*g);
