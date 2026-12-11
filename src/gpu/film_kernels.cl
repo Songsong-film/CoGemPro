@@ -406,6 +406,14 @@ __kernel void k_hal_src(__global const float* R, __global const float* G, __glob
     H0[i] = l > 0.0f ? l * smooth01(lo, hi, stopsOf(l)) : 0.0f;
 }
 
+/* halation (and aura) source: the light that reaches the base is mostly red (FilmEngine.h kHalSrcW / halSource); a neutral light
+   gives its luma, as the bloom source k_hal_src does */
+__kernel void k_halbase_src(__global const float* R, __global const float* G, __global const float* B, __global float* H0, float lo) {
+    uint i = (uint)get_global_id(0);
+    float l = 0.72f * R[i] + 0.23f * G[i] + 0.05f * B[i];
+    H0[i] = l > 0.0f ? l * smooth01(lo, lo + 3.0f, stopsOf(l)) : 0.0f;
+}
+
 static float hal_add(float v, float d) { return d < 0.0f ? fmin(v, fmax(v + d, 0.0f)) : v + d; }
 
 /* one halation layer: glow only where the blurred highlight is brighter than the highlight itself (around bright areas, not inside
@@ -485,13 +493,26 @@ __kernel void k_negcolor(__global float* R, __global float* G, __global float* B
 /* ------------------------------------------------------------------ physical density-domain negative stage.
    Datasheet stocks (P[PI_PHY_MEAS]): exposure matrix + measured curve tables (FilmProfiles.h); the others: the preset
    translation (logistic layer curves). */
-/* sampled curve in the parameter block: n values from x0 in steps of dx, linear, held at the ends (PhysicalFilm.h) */
+/* Monotone cubic interpolation of sampled sensitometric curves. Keep arithmetic/order mirrored in PhysicalFilm.h. */
+static float physTabSlope(__constant float* P, int o, int n, int i) {
+    if (i <= 0) return P[o + 1] - P[o];
+    if (i >= n - 1) return P[o + n - 1] - P[o + n - 2];
+    float a = P[o + i] - P[o + i - 1], b = P[o + i + 1] - P[o + i];
+    if (a * b <= 0.0f) return 0.0f;
+    float sum = a + b;
+    return fabs(sum) > 1.0e-12f ? (2.0f * a * b / sum) : 0.0f;
+}
 static float physTab(__constant float* P, int o, int n, float x0, float dx, float x) {
     float f = clampf((x - x0) / dx, 0.0f, (float)(n - 1));
-    int i = (int)f;
-    if (i > n - 2) i = n - 2;
+    int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
-    return P[o + i] + (P[o + i + 1] - P[o + i]) * f;
+    float f2 = f * f, f3 = f2 * f;
+    float h00 = 2.0f * f3 - 3.0f * f2 + 1.0f;
+    float h10 = f3 - 2.0f * f2 + f;
+    float h01 = -2.0f * f3 + 3.0f * f2;
+    float h11 = f3 - f2;
+    return h00 * P[o + i] + h10 * physTabSlope(P, o, n, i) +
+           h01 * P[o + i + 1] + h11 * physTabSlope(P, o, n, i + 1);
 }
 /* physical density engine, negative (PhysicalFilm.h): 1) layers, 2) DIR couplers, 3) dyes + retained silver.
    The planes hold scene-linear light before and negative density after. */
@@ -524,7 +545,7 @@ __kernel void k_phys_dir(__global float* R, __global float* G, __global float* B
     for (int c = 0; c < 3; ++c) { I[c] = d[c] - P[PI_PHY_NDMIN + c]; Ib[c] -= P[PI_PHY_NDMIN + c]; }
     for (int c = 0; c < 3; ++c) {
         float h = 0.5f * Ib[c] + 0.25f * (Ib[(c + 1) % 3] + Ib[(c + 2) % 3]);
-        o[c] = fmax(P[PI_PHY_NDMIN + c] * 0.5f, d[c] - P[PI_PHY_DIR] * 0.6f * (h - I[c]));
+        o[c] = fmax(P[PI_PHY_NDMIN + c], d[c] - P[PI_PHY_DIR] * 0.6f * (h - I[c]));
     }
     R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
 }
@@ -544,7 +565,9 @@ __kernel void k_phys_finish(__global float* R, __global float* G, __global float
         float silver = nb * 0.45f * fmax(0.0f, (o[0] - P[PI_PHY_NDMIN] + o[1] - P[PI_PHY_NDMIN + 1] + o[2] - P[PI_PHY_NDMIN + 2]) / 3.0f) - P[PI_PHY_NBREF];
         for (int c = 0; c < 3; ++c) o[c] += silver;
     }
-    R[i] = clampf(o[0], 0.0f, 4.5f); G[i] = clampf(o[1], 0.0f, 4.5f); B[i] = clampf(o[2], 0.0f, 4.5f);
+    R[i] = fmax(P[PI_PHY_NDMIN], clampf(o[0], 0.0f, 4.5f));
+    G[i] = fmax(P[PI_PHY_NDMIN + 1], clampf(o[1], 0.0f, 4.5f));
+    B[i] = fmax(P[PI_PHY_NDMIN + 2], clampf(o[2], 0.0f, 4.5f));
 }
 
 /* ------------------------------------------------------------------ grain */

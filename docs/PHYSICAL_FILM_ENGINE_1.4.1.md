@@ -1,0 +1,63 @@
+# Physical Film Engine 1.4.1 – numerical and sensitometric refinements
+
+This update refines the 1.4.0 density-domain pipeline without changing the digitized manufacturer samples or the stock-to-datasheet mapping.
+
+## Changes
+
+1. **Monotone cubic curve interpolation.** Negative, reversal and Kodak 2383 print tables now use a local PCHIP-style harmonic derivative instead of piecewise-linear interpolation. Every digitized sample remains exact; interpolation remains monotone for both negative and reversal curves and does not overshoot between samples. CPU and GPU use the same equations.
+2. **D-min is now a hard physical floor.** DIR-coupler inhibition and the layer-to-dye finish can no longer drive a channel below its base + fog density. This corrects small but measurable sub-D-min values in several translated presets and prevents strong DIR settings from creating physically impossible negative densities. The OpenCL/CUDA/Metal-translated kernel uses the same floor.
+3. **Regression tests.** Added ascending/descending curve interpolation tests, dense sub-sample monotonicity checks, and a deep-underexposure / maximum-DIR D-min test across all 67 stocks.
+
+## What this does not claim
+
+- It does not add new manufacturer measurements. The 18 measured stock profiles and Kodak 2383 print data remain the same as 1.4.0.
+- The spectral exposure matrices are still ColorChecker least-squares fits to published spectral-sensitivity charts, not full camera spectral-response models. Their stated fit residuals are not a guarantee for arbitrary spectra or camera sensors.
+- Several stock dye curves are borrowed from related emulsions or represented by identity matrices where the datasheet does not publish separable dye spectra. The source table and 1.4.0 methodology document identify these cases.
+- Interimage strength, DIR behaviour, push/pull response, grain, halation and scanner/display transforms remain partly estimated or artistic. Grain is still a procedural exposure-noise approximation rather than a calibrated silver-halide / dye-cloud stochastic model. Halation remains a spatial glow approximation rather than a measured base-reflection point-spread function.
+- The 2383 print-to-display fit is a compact 3x3 approximation of spectral dye projection, not a complete scanner or viewing-condition model.
+
+For a genuinely calibrated stock, the next required inputs are controlled exposure wedges and colour-patch negatives/prints, process conditions (developer, time, temperature, replenishment), scanner illumination/spectral response and raw scan settings. Grain calibration additionally requires granularity or scanned high-resolution uniform patches at multiple densities. A camera spectral sensitivity profile is needed if the model is to start from camera-native RGB rather than a defined Rec.709 scene-linear signal.
+
+## Validation
+
+`tests/test_engine.cpp`, `tests/run_dialect_tests.sh`, and `tests/run_cuda_mock_tests.sh` are the required regression suite. Dialect translation and mocks do not replace execution on physical CUDA, OpenCL and Metal devices or an OpenFX host build.
+
+
+## 1.4.1 continued – grain and halation model refinement
+
+This work intentionally keeps the project version at **1.4.1** as requested. It changes the implementation and tests, not the version identifiers.
+
+### Grain (review: reverted)
+
+The occupancy factor `2 sqrt(u(1-u))`, `u = 1 - 10^-D` that was tried here was removed again after review:
+
+- `u(1-u)` is the variance of the **transmittance** of a layer of opaque grains. The engine adds grain as exposure noise in stops,
+  which reaches the picture through the characteristic curve and the print; in the density domain the RMS granularity of real
+  negatives rises with density (Selwyn), it does not fall towards dense areas.
+- On the physical engine the print curve already shapes the visible grain (strong at mid grey, weak in deep shadows and highlights),
+  so the factor counted that shape twice. Measured on Portra 400 (Full mode) the grain sd fell 24 % at mid grey and 50-65 % at +2 and
+  +4 stops; in Halation & Grain Only, where there is no curve, the highlights lost half their grain.
+- Grain is back to the 1.4.0 equations (exposure-preserving LUT, coarse / fine fields, tone controls, Bleach Bypass grain).
+
+### Halation (review: Film Look Creator shape kept, source weighting kept)
+
+The positive four-scale PSF with headroom gating was not kept:
+
+- it added light **inside** any area above the threshold that was not near clipping: a flat field at display 0.70 became
+  0.88 / 0.78 / 0.70 and 0.80 clipped in red, so skies, skin and lit walls took an orange cast without any edge in the picture;
+- the glow stopped after 5-6 px (at 1288 px width) and lost the blue dip of the yellow-orange to red-brown band, so it no longer
+  matched the Film Look Creator measurements of `HALATION_CALIBRATION.md`, which the defaults are fitted to.
+
+Kept from it: the **source weighting**. The light that reaches the base and returns is mostly red (the blue and green records and the
+yellow filter sit above the red record), so the halation source is `0.72 R + 0.23 G + 0.05 B` instead of luma. The weights sum to 1:
+a neutral light gives the same source as before, so the calibrated white-edge profile is unchanged, while a red light halates far
+more than a blue one of the same luma (beside a bar: red 0.071, blue 0.0008, white 0.005). The aura shares this source, taken
+before the halation is added (the tried version took it after, so the aura grew from the halation). The bloom keeps the luma source.
+
+### Validation
+
+- CPU engine regression suite: pass, including the review tests (flat areas get no halation at any level, red vs blue source).
+- GPU emulation parity suite: pass (the halation source is its own kernel, `k_halbase_src`; the bloom keeps `k_hal_src`).
+- CUDA and Metal source translation tests: pass.
+- CUDA mock backend tests: pass.
+- Real CUDA / OpenCL / Metal device execution, Resolve OpenFX host integration and hardware render performance remain unverified in this environment.

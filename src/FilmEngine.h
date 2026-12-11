@@ -184,7 +184,15 @@ static const float kHalK = 1.0f;                                  // overall glo
 // the very edge, so the glow starts a little outside the edge as a band, and its colour fades from yellow-orange to red outwards.
 static const int kHalLayers = 4;
 static const float kHalLayerMult[kHalLayers] = {0.5f, 1.0f, 2.0f, 3.5f};
-static float kHalLayerW[kHalLayers][3] = {{-1.22f, -1.11f, -0.10f}, {1.06f, 1.40f, 0.49f}, {1.08f, 0.28f, -0.40f}, {0.22f, -0.13f, -0.17f}};
+static const float kHalLayerW[kHalLayers][3] = {{-1.22f, -1.11f, -0.10f}, {1.06f, 1.40f, 0.49f}, {1.08f, 0.28f, -0.40f}, {0.22f, -0.13f, -0.17f}};
+// Halation source (1.4.1): the light that reaches the base and comes back. The blue and green records sit above the red one, with a
+// yellow filter between, so what gets through to the base is mostly red: a red light halates strongly, a blue one hardly at all.
+// The weights sum to 1, so a white (neutral) light gives the same source as before and the Film Look Creator fit above is unchanged.
+static const float kHalSrcW[3] = {0.72f, 0.23f, 0.05f};
+inline float halSource(float r, float g, float b, float lo) {
+    const float l = kHalSrcW[0] * r + kHalSrcW[1] * g + kHalSrcW[2] * b;
+    return l > 0.0f ? l * smooth01(lo, lo + 3.0f, stopsOf(l)) : 0.0f;
+}
 // add d to v; a negative d never takes the value below zero
 inline float halAdd(float v, float d) { return d < 0.0f ? std::min(v, std::max(v + d, 0.0f)) : v + d; }
 // halRadiusFrac: halation radius as a fraction of the image width
@@ -912,13 +920,9 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         if (P.halEnable && (P.halStrength > 0.0f || P.auraStrength > 0.0f)) {
             const Gauge& gg = kGauge[clampi(P.halGauge, 0, kNumGauges - 1)];
             Plane H0(N);
-            const float lo = 1.5f - 4.0f * (1.0f - P.halSharp), hi = lo + 3.0f;
+            const float lo = 1.5f - 4.0f * (1.0f - P.halSharp);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c3[3] = {R[i], G[i], B[i]};
-                float l = luma3(c3);
-                H0[i] = l > 0 ? l * smooth01(lo, hi, stopsOf(l)) : 0.0f;
-            }
+            for (size_t i = i0_; i < i1_; ++i) H0[i] = halSource(R[i], G[i], B[i], lo);
             });
             const float sat = clampf(P.halSat, 0.0f, 2.0f);
             const float bal[3] = {P.halR, P.halG, P.halB};
@@ -943,7 +947,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             if (P.auraStrength > 0.0f) {
                 const float Ra = 0.045f * W * P.auraSize;
                 Plane layer(N);
-                gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, Ra, Ra);
+                gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, Ra, Ra);   // the same source as the halation, taken before it
                 const float at[3] = {1.0f, 0.10f + 0.5f * P.auraGreen, 0.03f};
                 const float k = 0.10f * P.auraStrength * pushHal * stockHalMul;
                 parallelFor(N, [&](size_t i0_, size_t i1_) {

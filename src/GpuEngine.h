@@ -256,7 +256,7 @@ public:
                 const Gauge& gg = kGauge[clampi(P.halGauge, 0, kNumGauges - 1)];
                 Lease H0(this, plane);
                 const float halLo = 1.5f - 4.0f * (1.0f - P.halSharp);
-                K("k_hal_src", N, {R.b, G.b, B.b, H0.b, halLo, halLo + 3.0f});
+                K("k_halbase_src", N, {R.b, G.b, B.b, H0.b, halLo});
                 if (P.halStrength > 0.0f) {
                     float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
                     const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
@@ -274,7 +274,7 @@ public:
                 if (P.auraStrength > 0.0f) {
                     const float Ra = 0.045f * W * P.auraSize;
                     Lease layer(this, plane);
-                    blurFrom(H0.b, layer.b, Ra, Ra, W, H, true);
+                    blurFrom(H0.b, layer.b, Ra, Ra, W, H, true);                  // the same source as the halation, taken before it
                     K("k_aura_apply", N, {R.b, G.b, B.b, layer.b, mP.b, (int)PI_AURA_K});
                 }
             }

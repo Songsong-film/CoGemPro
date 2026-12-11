@@ -1,3 +1,5 @@
+> **1.4.1**: 아래 보정(바깥쪽 띠, 레이어 가중치)이 현재 구현입니다. 1.4.1에서는 광원만 luma 대신 `0.72 R + 0.23 G + 0.05 B`(베이스까지 닿는 빛은 대부분 빨강)로 바뀌었고, 가중치 합이 1이라 흰 빛의 결과는 이 표와 같습니다. 자세한 내용은 `PHYSICAL_FILM_ENGINE_1.4.1.md`.
+
 # 할레이션 기본값 보정 (Film Look Creator 기준)
 
 기본 할레이션(Strength 1, Radius 1, Sharpness 0 = 내부 임계값 0.82, Saturation 1, s35mm)은 DaVinci Resolve의 Film Look Creator 할레이션과 같은 모양이 되도록 맞췄습니다.

@@ -40,12 +40,29 @@ inline float physicalSafeDensity(float d) { return physicalClamp(d, 0.0f, 4.5f);
 inline float physicalDensityToTransmission(float d) { return std::pow(10.0f, -physicalSafeDensity(d)); }
 inline float physicalTransmissionToDensity(float t) { return -std::log10(std::max(t, 1.0e-6f)); }
 
-// Sampled curve: n values from x0 in steps of dx, linear between samples, held at the ends. Same code in film_kernels.cl.
+// Monotone cubic interpolation of sampled sensitometric curves. The manufacturer curves are digitized at 1/4-stop
+// intervals; linear interpolation introduces a slope discontinuity at every sample. A local PCHIP-style harmonic
+// derivative keeps the measured samples exact, preserves monotonicity (including reversal curves), and avoids ringing.
+// Keep the arithmetic/order mirrored in film_kernels.cl::physTab for CPU/GPU parity.
+inline float physicalTableSlope(const float* t, int n, int i) {
+    if (i <= 0) return t[1] - t[0];
+    if (i >= n - 1) return t[n - 1] - t[n - 2];
+    const float a = t[i] - t[i - 1], b = t[i + 1] - t[i];
+    if (a * b <= 0.0f) return 0.0f;
+    const float sum = a + b;
+    return std::fabs(sum) > 1.0e-12f ? (2.0f * a * b / sum) : 0.0f;
+}
 inline float physicalTable(const float* t, int n, float x0, float dx, float x) {
     float f = physicalClamp((x - x0) / dx, 0.0f, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
-    return t[i] + (t[i + 1] - t[i]) * f;
+    const float f2 = f * f, f3 = f2 * f;
+    const float h00 = 2.0f * f3 - 3.0f * f2 + 1.0f;
+    const float h10 = f3 - 2.0f * f2 + f;
+    const float h01 = -2.0f * f3 + 3.0f * f2;
+    const float h11 = f3 - f2;
+    return h00 * t[i] + h10 * physicalTableSlope(t, n, i) +
+           h01 * t[i + 1] + h11 * physicalTableSlope(t, n, i + 1);
 }
 // x where a rising sampled curve reaches y (setup only)
 inline float physicalTableInverse(const float* t, int n, float x0, float dx, float y) {
@@ -197,7 +214,8 @@ inline void physicalNegDir(const PhysNeg& n, float* d, const float* b) {
     for (int c = 0; c < 3; ++c) { I[c] = d[c] - n.dMin[c]; Ib[c] = b[c] - n.dMin[c]; }
     for (int c = 0; c < 3; ++c) {
         const float h = 0.5f * Ib[c] + 0.25f * (Ib[(c + 1) % 3] + Ib[(c + 2) % 3]);
-        d[c] = std::max(n.dMin[c] * 0.5f, d[c] - n.dir * 0.6f * (h - I[c]));
+        // D-min is the film base + fog density; DIR inhibition cannot develop the layer below that floor.
+        d[c] = std::max(n.dMin[c], d[c] - n.dir * 0.6f * (h - I[c]));
     }
 }
 
@@ -223,7 +241,7 @@ inline void physicalNegFinish(const PhysNeg& n, float* d) {
         const float silver = physicalNegSilver(n, o) - n.bleachRef;
         for (int c = 0; c < 3; ++c) o[c] += silver;
     }
-    for (int c = 0; c < 3; ++c) d[c] = physicalSafeDensity(o[c]);
+    for (int c = 0; c < 3; ++c) d[c] = std::max(n.dMin[c], physicalSafeDensity(o[c]));
 }
 
 inline void physicalNegSetupGrey(PhysNeg& n) {

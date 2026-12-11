@@ -763,7 +763,42 @@ int main(int argc, char** argv) {
         { film::Params p; p.engineMode = 1; const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[0]); ok &= n.meas == nullptr; }
         std::printf("  datasheet profiles: %d stocks (%d reversal, %d black-and-white); timed grey off by %.1e, scan grey %.1e, Negative -> Print %.1e\n",
                     measured, reversal, mono, worstGrey, worstScan, worstTwo);
-        std::printf("Physical density (1.4.0): datasheet stocks, Kodak 2383 print, tables %s\n", ok ? "OK" : "FAIL");
+        std::printf("Physical density (1.4.1): datasheet stocks, Kodak 2383 print, tables %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // 1.4.1: monotone cubic sensitometric interpolation and physically valid D-min floors.
+    {
+        bool ok = true;
+        const float rising[5] = {0.10f, 0.18f, 0.46f, 1.20f, 1.80f};
+        const float falling[5] = {1.80f, 1.20f, 0.46f, 0.18f, 0.10f};
+        for (int i = 0; i < 5; ++i) {
+            ok &= std::fabs(physicalTable(rising, 5, 0.0f, 1.0f, (float)i) - rising[i]) < 1e-6f;
+            ok &= std::fabs(physicalTable(falling, 5, 0.0f, 1.0f, (float)i) - falling[i]) < 1e-6f;
+        }
+        for (int j = 0; j <= 400; ++j) {
+            const float x = 4.0f * j / 400.0f;
+            const float a = physicalTable(rising, 5, 0.0f, 1.0f, x);
+            const float b = physicalTable(falling, 5, 0.0f, 1.0f, x);
+            ok &= a >= rising[0] - 1e-6f && a <= rising[4] + 1e-6f;
+            ok &= b <= falling[0] + 1e-6f && b >= falling[4] - 1e-6f;
+            if (j > 0) {
+                const float xp = 4.0f * (j - 1) / 400.0f;
+                ok &= a >= physicalTable(rising, 5, 0.0f, 1.0f, xp) - 1e-6f;
+                ok &= b <= physicalTable(falling, 5, 0.0f, 1.0f, xp) + 1e-6f;
+            }
+        }
+        // At strong DIR inhibition and deep underexposure, no developed layer may fall below its base + fog density.
+        for (int si = 0; si < kNumStocks; ++si) {
+            Params p; p.engineMode = 1; p.physicalDir = 1.0f;
+            PhysNeg n = physicalNegSetup(p, kStocks[si]); physicalNegSetupGrey(n);
+            float d[3] = {1e-8f, 1e-8f, 1e-8f};
+            physicalNegLayers(n, d);
+            const float b[3] = {d[0] + 1.0f, d[1] + 1.0f, d[2] + 1.0f};
+            physicalNegDir(n, d, b);
+            physicalNegFinish(n, d);
+            for (int c = 0; c < 3; ++c) ok &= d[c] >= n.dMin[c] - 1e-6f;
+        }
+        std::printf("Physical curves: monotone cubic interpolation + D-min floor %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // 1.4.0: Camcorder after Print, Dust and the other film-damage amounts halved, every Look on the Physical density engine
@@ -851,11 +886,11 @@ int main(int argc, char** argv) {
         std::printf("parameter groups closed when the plug-in is added %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.4.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.4.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.4.0";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.4.1";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -1271,6 +1306,34 @@ int main(int argc, char** argv) {
         ok &= sh > mid + 0.05 && mid > hi + 0.05;
         std::printf("grain exposure: worst mean-light shift %.3f stops (%s); texture lag-4 correlation shadows %.2f > mid %.2f > highlights %.2f %s\n",
                     worst, worstName, sh, mid, hi, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
+    // 1.4.1 halation: a flat area of any brightness gets no light added (the glow is only around bright areas), and the source is the
+    // light that reaches the base: a red light halates much more than a blue one of the same luma, a neutral one as before
+    {
+        bool ok = true;
+        auto render = [&](float r, float g, float b, float bgv, bool wide, std::vector<float>& o, int W, int H) {
+            std::vector<float> s((size_t)W * H * 4);
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                float* p = &s[4 * ((size_t)y * W + x)]; const bool in = wide || (x >= W / 2 - 6 && x < W / 2 + 6);
+                p[0] = in ? r : bgv; p[1] = in ? g : bgv; p[2] = in ? b : bgv; p[3] = 1.0f; }
+            film::Params p; p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_LINEAR709; p.grainEnable = false; p.bloomEnable = false; p.dustStyle = 0;
+            o.resize(s.size()); film::renderFrame(p, s.data(), o.data(), W, H); };
+        double worstFlat = 0;
+        for (float v : {0.3f, 0.5f, 0.7f, 0.85f, 1.0f, 2.0f}) {
+            std::vector<float> o; render(v, v, v, v, true, o, 256, 32);
+            const float* q = &o[4 * ((size_t)16 * 256 + 128)];
+            for (int k = 0; k < 3; ++k) worstFlat = std::max(worstFlat, (double)std::fabs(film::srcDecode(film::SRC_LINEAR709, q[k]) - v));
+        }
+        ok &= worstFlat < 1e-4;
+        // a 12 px bright bar: added red light 4 px beside it, for a red and a blue light with the same luma (and a white one)
+        auto beside = [&](float r, float g, float b) { std::vector<float> o; render(r, g, b, 0.02f, false, o, 512, 16);
+            return (double)film::srcDecode(film::SRC_LINEAR709, o[4 * ((size_t)8 * 512 + 256 + 6 + 3)]) - 0.02; };
+        const float Lr = 0.2126f, Lb = 0.0722f, Y = 0.6f;
+        const double red = beside(Y / Lr, 0.0f, 0.0f), blue = beside(0.0f, 0.0f, Y / Lb), white = beside(Y, Y, Y);
+        ok &= red > 3.0 * std::max(blue, 1e-6) && white > 0.0;
+        std::printf("halation (1.4.1): flat areas unchanged (worst %.1e), red light %.4f vs blue %.4f vs white %.4f beside a bar %s\n", worstFlat, red, blue, white, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
 

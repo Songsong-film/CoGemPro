@@ -62,7 +62,7 @@ public:
         k_["k_decode"] = wrap(k_decode); k_["k_weave"] = wrap(k_weave); k_["k_boxH"] = wrap(k_boxH);
         k_["k_boxV"] = wrap(k_boxV); k_["k_boxHd"] = wrap(k_boxHd); k_["k_boxVd"] = wrap(k_boxVd); k_["k_copy"] = wrap(k_copy); k_["k_down"] = wrap(k_down); k_["k_up"] = wrap(k_up); k_["k_fill"] = wrap(k_fill);
         k_["k_madd"] = wrap(k_madd); k_["k_logluma"] = wrap(k_logluma); k_["k_acut_apply"] = wrap(k_acut_apply);
-        k_["k_hal_src"] = wrap(k_hal_src); k_["k_hal_apply"] = wrap(k_hal_apply); k_["k_aura_apply"] = wrap(k_aura_apply);
+        k_["k_hal_src"] = wrap(k_hal_src); k_["k_halbase_src"] = wrap(k_halbase_src); k_["k_hal_apply"] = wrap(k_hal_apply); k_["k_aura_apply"] = wrap(k_aura_apply);
         k_["k_negcolor"] = wrap(k_negcolor); k_["k_phys_layers"] = wrap(k_phys_layers); k_["k_phys_dir"] = wrap(k_phys_dir); k_["k_phys_finish"] = wrap(k_phys_finish); k_["k_noise"] = wrap(k_noise);
         k_["k_scale"] = wrap(k_scale); k_["k_grain_apply"] = wrap(k_grain_apply); k_["k_dust"] = wrap(k_dust);
         k_["k_lab"] = wrap(k_lab); k_["k_output"] = wrap(k_output);

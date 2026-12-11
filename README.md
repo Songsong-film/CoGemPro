@@ -1,4 +1,4 @@
-# CoGem Pro 1.4.0 사용 설명서
+# CoGem Pro 1.4.1 사용 설명서
 
 DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개), 별도의 농도 기반 Physical Film Engine, LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
@@ -33,9 +33,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.4.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.4.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.4.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.4.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.4.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.4.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -504,6 +504,12 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 1.4.1
+- **감광곡선 보간**: 네거티브, 리버설, Kodak 2383 표를 선형 대신 단조 3차 보간(PCHIP)으로 읽습니다. 데이터시트 샘플값은 그대로이고 샘플 사이에서 기울기가 꺾이지 않습니다(선형과의 차이 0.008D 이하). CPU와 GPU가 같은 식입니다.
+- **D-min 하한**: DIR 커플러와 염료 단계에서 농도가 베이스 + 포그(D-min) 아래로 내려가지 않습니다(이전에는 DIR에서 D-min의 절반까지 내려갈 수 있었음). 강한 DIR에서 Velvia 100 등의 하이라이트 색이 조금 바뀝니다.
+- **할레이션 광원**: 베이스까지 닿아 돌아오는 빛은 대부분 빨강이라, 광원을 luma 대신 `0.72 R + 0.23 G + 0.05 B`로 계산합니다. 흰 빛은 이전과 같고(Film Look Creator 기준 모양 유지), 빨간 빛은 강하게, 파란 빛은 거의 할레이션이 생기지 않습니다. 아우라도 같은 광원을 씁니다.
+- 검토 후 되돌린 것: 그레인 점유율 계수(`sqrt(u(1-u))`, 그레인이 회색에서 24 %, 하이라이트에서 절반 이상 약해짐)와 양의 다중 스케일 할레이션 PSF(밝지만 클리핑되지 않은 평평한 면 전체가 주황색으로 밝아짐). 이유와 측정은 `docs/PHYSICAL_FILM_ENGINE_1.4.1.md`.
+
 ### 1.4.0
 **Physical Film Engine: 제조사 데이터시트 실측 곡선**
 
@@ -619,7 +625,7 @@ spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다
 1. 입력 색공간을 작업 RGB로 변환하고 카메라 노출·화이트밸런스를 적용합니다.
 2. 데이터시트가 있는 스톡: 분광 감도로 맞춘 색 섞임 행렬로 장면을 층별 노광으로 바꾸고, 층간 효과(추정값)를 더한 뒤 데이터시트의 채널별 감광곡선 테이블로 네거티브 농도를 구합니다. 데이터시트가 없는 스톡: 기존 파라미터(채널별 기울기·색 편향·크로스토크·색 혼합 행렬·채도·모노크롬 가중치)를 레이어 특성으로 변환합니다.
 3. 데이터시트가 없는 스톡은 장면 노출을 로그 노출량으로 바꾸고 채널별 toe / straight-line / shoulder 응답으로 네거티브 농도를 계산합니다.
-4. 할레이션·블룸·그레인·먼지는 네거티브를 노광하기 전에 장면 노출에 적용합니다(Look-based 엔진과 같은 위치·같은 방식이라 그레인의 톤별 양, 노출 보존, 먼지의 밝고 어두운 방향이 같음).
+4. 할레이션·블룸·그레인·먼지는 네거티브를 노광하기 전에 장면 노출에 적용합니다(Look-based 엔진과 같은 위치·같은 방식이라 그레인의 톤별 양, 노출 보존, 먼지의 밝고 어두운 방향이 같음). 1.4.1부터 할레이션 광원은 R에 무게를 둔 `0.72 R + 0.23 G + 0.05 B`입니다.
 5. 염료층 혼합과 채널 상호작용을 농도 영역에서 적용한 뒤 `T = 10^(-D)`로 네거티브 투과율을 구합니다.
 6. 네거티브 농도를 프린트 보정 행렬로 인화 농도로 바꿔 프린터 노출을 계산하고(현상소처럼 각 네거티브의 회색이 중성으로 프린트되도록 타이밍), Kodak 2383 실측 특성곡선(END)과 염료 → 화면 변환(흰색 = 프린트 베이스)을 적용합니다. 또는 Neutral Positive Scan(스톡의 회색 농도를 중심으로 반전한 장면 기준 선형값)을 씁니다. 리버설(Velvia 100)은 프린트하지 않고 자체 염료로 영사한 모습을 보여 줍니다.
 7. 디스플레이 감마로 인코딩해 선택한 출력 색공간으로 변환합니다.
