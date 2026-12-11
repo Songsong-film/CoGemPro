@@ -183,7 +183,7 @@ Film Engine이 **Physical density**일 때 쓰는 항목입니다. 네거티브 
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| Print / Scan | 메뉴 | Kodak 2383 print | **Kodak 2383 print**: 영화관 프린트 필름(데이터시트 곡선)으로 인화합니다. **Neutral positive scan**: 프린트 없이 네거티브를 반전한 부드러운 스캔입니다. |
+| Print / Scan | 메뉴 | Kodak 2383 print | **Kodak 2383 print**: 영화관 프린트 필름(데이터시트 곡선)으로 인화합니다. **Neutral positive scan**: 프린트 없이 네거티브를 반전한 부드러운 스캔입니다. **Linear**: 같은 스캔을 장면 기준 선형값으로 내보냅니다(이후 직접 출력 변환을 걸 때). **Cineon Film Log**: 네거티브 농도를 Cineon 로그로 내보냅니다(Resolve에서 Cineon → 원하는 출력으로 변환). **Fujifilm 3513DI print**: 후지 프린트 필름. **Kodak Endura Premier paper**: 사진 인화지. |
 | Exposure Offset (stops) | -5 ~ 5 | 0 | 네거티브 노출. |
 | Negative Contrast | 0.5 ~ 1.5 | 1 | 네거티브 대비. |
 | Printer Exposure (stops) | -3 ~ 3 | 0 | 프린트 노출. +면 프린터 빛이 많아져 화면이 어두워집니다. |
@@ -321,7 +321,7 @@ Film Engine이 **Look-based**일 때 쓰는 현상소와 프린트 단계입니�
 
 | 이름 | 기본값 | 설명 |
 |---|---|---|
-| System | Cinema | Cinema(영화 프린트) / Telecine(텔레시네). |
+| System | Kodak 2383 | Cinema(영화 프린트) / Telecine(텔레시네) / Linear(프린트 없는 선형) / Cineon Film Log / Kodak 2383 / Fujifilm 3513DI / Kodak Endura Premier Paper. 뒤의 다섯 개를 고르면 Style과 곡선 항목은 쓰이지 않습니다. |
 | Style | Standard | Full(가장 강한 대비) / Standard / Extended(부드러운 양 끝) / Custom. |
 | Tone Curve, Color, Neutral Bal, Black Point | | Style이 Custom일 때 쓰는 값. |
 | Rolloff, Print Color, Tele Black | | System이 Telecine일 때 쓰는 값. |

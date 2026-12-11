@@ -248,7 +248,7 @@ Remjet 종류와 아우라.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| System | 메뉴 2개 | Cinema | Cinema(영화 프린트) / Telecine(텔레시네 곡선) 중 하나. |
+| System | 메뉴 7개 | Kodak 2383 Print Film | Cinema(영화 프린트) / Telecine(텔레시네 곡선) / Linear / Cineon Film Log / Kodak 2383 Print Film / Fujifilm 3513DI Print Film / Kodak Endura Premier Paper. Linear는 프린트 없이 장면 기준 선형값(18% 회색 = 0.18, Output은 원색만 적용), Cineon Film Log는 Kodak Cineon 로그 곡선의 코드값(Output 무시), 프린트 필름 3종은 Physical 엔진과 같은 데이터시트 곡선으로 인화합니다(회색 기준 타이밍). Style과 아래 곡선 항목은 Cinema / Telecine에서만 씁니다. |
 | Style | 메뉴 4개 | Standard | 프린트 스타일: Full(가장 강한 대비) / Standard / Extended(하이라이트와 그림자가 부드러움) / Custom(아래 값으로 직접). |
 | Tone Curve | -1 ~ 1 | -0.3 | Custom: 톤 커브. |
 | Color | 0 ~ 1 | 0.35 | Custom: 프린트가 더하는 색의 양. |
@@ -505,6 +505,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전 (1.4.1 이후)
+- **출력 옵션 추가(Print > System, Physical density > Print / Scan)**: 두 엔진 모두에 **Linear**(장면 기준 선형), **Cineon Film Log**(Kodak Cineon 로그 코드값), **Fujifilm Eterna-CP 3513DI** 프린트 필름, **Kodak Endura Premier** 인화지를 추가했고, Look-based 엔진에는 **Kodak 2383**도 넣었습니다. 새로 넣은 플러그인은 두 메뉴 모두 Kodak 2383으로 시작합니다(Print > System 기본값 Cinema → Kodak 2383; 룩은 지금처럼 System을 Cinema로 둠). 기존 항목은 번호와 결과가 그대로이고(main과 비트 단위로 같음 확인) 새 항목은 메뉴 끝에 붙어 저장된 프로젝트는 바뀌지 않습니다. 3513DI는 Fujifilm 영화 필름 매뉴얼의 특성곡선(Status A)을 쓰고, 매뉴얼에 분광 감도와 염료 농도가 없어 2383의 것을 빌렸습니다(추정). Endura는 Kodak E-4070의 특성곡선, 분광 감도, 염료 농도를 모두 썼고 D50 관찰 광원 기준으로 화면에 맞췄습니다. 두 PDF는 사용자가 제공했습니다. Look-based 엔진의 프린트 필름 출력은 그 엔진의 선형 이미지를 기준 네거티브(감마 0.87)로 보고 인화합니다. Linear / Cineon / 스캔에서는 Print Contrast, Preflash, Print Bleach Bypass가, Cineon에서는 Output 메뉴가 비활성화됩니다.
 - **코드 리뷰 수정**:
   - **NaN / 무한대 입력**: 앞 노드나 손상된 파일에서 NaN 픽셀이 들어오면 Physical density 엔진이 감광곡선 표 밖을 읽어 플러그인(과 Resolve)이 멈출 수 있었습니다. 또 NaN이나 무한대 픽셀 하나가 할레이션, 블룸, 그레인, 아큐턴스 블러의 누적합을 타고 그 줄의 나머지 구간을 NaN(검거나 흰 가로줄)으로 만들었습니다. 이제 디코드 직후 NaN은 0, 무한대와 ±65504를 넘는 값은 ±65504로 바꿉니다(CPU와 GPU 같은 식). 정상 프레임의 결과는 바뀌지 않습니다.
   - **Metal**: 셰이더를 fast math 없이 컴파일합니다. Metal은 기본으로 fast math를 켜서 블러 누적합의 오차 보정(Kahan) 항이 지워질 수 있고 exp / log / pow 정밀도도 달랐습니다(CUDA, OpenCL, CPU는 원래 IEEE 규칙).
@@ -652,7 +653,7 @@ spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다
 ### 사용 방법
 
 - **Negative > Stock:** Portra, Vision3, Ektar, Gold, Fuji, 흑백, 크로스 프로세스 등 기존 67개 프리셋에서 필름 룩을 선택합니다.
-- **Physical Film Engine > Print / Scan:** Kodak 2383 print (datasheet) 또는 Neutral positive scan을 선택합니다.
+- **Physical Film Engine > Print / Scan:** Kodak 2383 print (datasheet), Neutral positive scan, Linear, Cineon Film Log, Fujifilm 3513DI print (datasheet), Kodak Endura Premier paper (datasheet) 중 하나를 고릅니다. Linear는 Neutral positive scan과 같은 반전 스캔을 디스플레이 감마 없이 장면 기준 선형값으로 내보내고(Output은 원색만 적용), Cineon Film Log는 네거티브의 인화 농도를 Cineon 코드값(0.002D / 코드, 회색은 Cineon 곡선의 0.18 위치인 467.8)으로 내보냅니다(Output 무시). 프린터 라이트와 Printer Exposure는 이 둘에서 스캔 노출로 작동합니다.
 - **Exposure Offset / Negative Contrast:** 네거티브 노출과 콘트라스트를 조절합니다.
 - **Printer Exposure / Print Contrast:** 프린트 단계의 노출(+: 프린터 빛이 많아져 어두운 프린트)과 콘트라스트(회색을 중심으로)를 조절합니다. Print Contrast는 2383 프린트에서만 씁니다.
 - **Lab > Push/Pull (1.4.0):** 물리 모드에서는 현상으로 동작합니다. 같은 노출에서 농도가 늘고(+1에서 회색 0.46 → 0.61) 곡선이 가팔라지며 포그가 조금 늘어납니다. Pull은 반대입니다. 노출 부족을 푸시로 보정하는 실제 사용법과 같습니다.
@@ -689,6 +690,9 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 | Fuji Pro 400H | AF3-176E(다음 버전에서 추가) | 자체 분광 감도, 중성 염료만 있어 단일 염료 모양은 5219에서. 네 번째 층은 모델링하지 않음 |
 | Fuji Eterna 500T / Vivid / 250D | FUJIFILM Motion Picture Film Manual 8573 / 8543(Vivid 160) / 8563(다음 버전에서 추가) | 감광곡선만 있음: 분광 감도는 Vision3 5219 / 5219 / 5207, 염료 모양은 5219에서 빌림(추정) |
 | Fuji Acros 100, Kodak Double-X 5222 | AF3-0258E(Acros II), H-1-5222(다음 버전에서 추가) | 이미지 차트. D-76 20°C 7분 / D-96 6½분. Acros II 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
+| (프린트) Kodak Vision 2383 | H-61B, 2383 데이터시트 | END 곡선, 이미지 차트에서 분광 감도·염료 |
+| (프린트) Fujifilm Eterna-CP 3513DI | Fujifilm 영화 필름 매뉴얼(사용자 제공 PDF) | Status A 곡선만 있음: 절대 노광 축이 없고 G·B 1.0 log H 이동을 되돌림(가정), 분광 감도·염료는 2383에서 빌림(추정) |
+| (인화지) Kodak Endura Premier | E-4070(사용자 제공 PDF) | PDF 벡터, Status A 반사 농도, D50 관찰, 확대기 3200K로 인화 농도 계산 |
 
 - **색 섞임**: ColorChecker 24색을 스톡의 기준 광원(T: 3200K, D: D55) 아래에서 데이터시트 분광 감도로 노광한 값에 맞춘 3x3 행렬(행 합 1, 무채색 유지). 평균 오차 0.03~0.09스톱.
 - **층간 효과**: 데이터시트는 무채색 노광만 차트로 내므로, 분광 겹침으로 빠지는 채도(약 30%)를 되찾는 값을 스톡마다 추정해 넣었습니다(무채색은 그대로). DIR Couplers는 여기에 더해집니다.

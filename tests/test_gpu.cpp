@@ -77,8 +77,19 @@ int main() {
       p.instanceSeed = 110; add("Physical 1.4 scan (preflash / print bleach unused)", p); }
     { Params p; p.engineMode = 1; p.mode = film::MODE_NEG_ONLY; p.negStock = 60; p.instanceSeed = 105; add("Physical Ortho Plus negative only", p); }
     { Params p; p.engineMode = 1; p.mode = film::MODE_PRINT_ONLY; p.negStock = 8; p.physicalPrintStock = 0; p.instanceSeed = 106; add("Physical print only", p); }
+    // print / output options: Physical Linear, Cineon, 3513DI, Endura; Look-based Linear, Cineon, the three print films
+    { Params p; p.engineMode = 1; p.negStock = 7; p.physicalPrintStock = 2; p.display = film::DISP_P3D65; p.pLight[1] = 2.0f; p.instanceSeed = 120; add("Physical Portra 160 Linear, P3", p); }
+    { Params p; p.engineMode = 1; p.negStock = 3; p.physicalPrintStock = 3; p.pLight[0] = -2.0f; p.instanceSeed = 121; add("Physical Vintage Cineon", p); }
+    { Params p; p.engineMode = 1; p.negStock = 19; p.physicalPrintStock = 3; p.mode = film::MODE_PRINT_ONLY; p.instanceSeed = 122; add("Physical Tri-X Cineon, Print mode", p); }
+    { Params p; p.engineMode = 1; p.negStock = 8; p.physicalPrintStock = 4; p.physicalPreflash = 3.0f; p.physicalPrintBleach = 0.4f; p.instanceSeed = 123; add("Physical 3513DI + preflash + bleach", p); }
+    { Params p; p.engineMode = 1; p.negStock = 0; p.physicalPrintStock = 5; p.physicalPrintContrast = 0.8f; p.display = film::DISP_REC2020_PQ; p.hdrUnroll = 0.5f; p.instanceSeed = 124; add("Physical Endura paper, PQ", p); }
+    { Params p; p.printSystem = 2; p.negStock = 7; p.display = film::DISP_REC2020_PQ; p.instanceSeed = 125; add("Look Linear, Rec.2020", p); }
+    { Params p; p.printSystem = 3; p.negStock = 46; p.instanceSeed = 126; add("Look Cineon Film Log", p); }
+    { Params p; p.printSystem = 4; p.negStock = 20; p.pLight[2] = 3.0f; p.instanceSeed = 127; add("Look Kodak 2383", p); }
+    { Params p; p.printSystem = 5; p.negStock = 0; p.grainStrength = 2.0f; p.instanceSeed = 128; add("Look Fujifilm 3513DI + grain", p); }
+    { Params p; p.printSystem = 6; p.negStock = 66; p.mode = film::MODE_PRINT_ONLY; p.instanceSeed = 129; add("Look Endura, Print mode", p); }
     for (int stock = 0; stock < film::kNumStocks; ++stock) {
-        Params p; p.engineMode = 1; p.negStock = stock; p.physicalPrintStock = stock % 2;
+        Params p; p.engineMode = 1; p.negStock = stock; p.physicalPrintStock = stock % 6;
         p.physicalExposure = (stock % 5 - 2) * 0.12f; p.physicalNegContrast = 0.85f + (stock % 4) * 0.1f;
         p.physicalPrintExposure = (stock % 3 - 1) * 0.08f; p.instanceSeed = 200u + (uint32_t)stock;
         add("Physical stock #" + std::to_string(stock), p);

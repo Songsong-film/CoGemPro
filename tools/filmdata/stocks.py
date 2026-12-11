@@ -56,4 +56,9 @@ STOCKS = [
     dict(name="Kodak Double-X 5222", data="kodak_5222", illuminant="D55", mono=True),
 ]
 
-PRINTS = {"kodak_2383": dict(data="kodak_2383")}
+# print films, in the engine's print index order (never reorder: append). view: the viewing illuminant of the dye fit
+# status_a: the curves are Status A (2383: END), so the dye amounts are peak-normalized. dyes_from / sens_from: borrowed
+# (the 3513DI manual charts neither). lamp: the printer / enlarger light for the printing density (default 3200 K).
+PRINTS = {"kodak_2383": dict(data="kodak_2383", view="D65"),
+          "fuji_3513": dict(data="fuji_3513", view="D65", status_a=True, dyes_from="kodak_2383", sens_from="kodak_2383"),
+          "kodak_endura": dict(data="kodak_endura", view="D50", status_a=True)}

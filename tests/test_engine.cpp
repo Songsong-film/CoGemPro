@@ -787,6 +787,97 @@ int main(int argc, char** argv) {
         std::printf("Physical density (1.4.1): datasheet stocks, Kodak 2383 print, tables %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Print / output options (Print > System and Physical > Print / Scan): Linear, Cineon Film Log, Kodak 2383 / Fujifilm 3513DI /
+    // Kodak Endura Premier paper. The old menu entries keep their index and pictures (checked against main separately).
+    {
+        bool ok = true;
+        for (int pi = 0; pi < film::kNumMeasuredPrints; ++pi)
+            for (int c = 0; c < 3; ++c) for (int k = 1; k < film::kMeasPrintN; ++k)
+                ok &= film::kMeasuredPrints[pi].curve[c][k] >= film::kMeasuredPrints[pi].curve[c][k - 1] - 1e-4f;
+        ok &= film::kNumMeasuredPrints == 3 && film::kMeasPrintCount == 3;
+        auto menu = [](const char* name) { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, name)) return std::string(film::kDefs[i].opts); return std::string(); };
+        ok &= menu("printSystem").rfind("Cinema|Telecine|Linear|Cineon Film Log|Kodak 2383", 0) == 0;
+        ok &= menu("physicalPrintStock").rfind("Kodak 2383 print (datasheet)|Neutral positive scan|Linear|Cineon Film Log|", 0) == 0;
+        {   // both menus start on Kodak 2383 (Print > System default 4; Print / Scan default 0)
+            int sysDef = -1, stockDef = -1;
+            for (size_t i = 0; i < film::kNumDefs; ++i) {
+                if (!std::strcmp(film::kDefs[i].name, "printSystem")) sysDef = (int)film::kDefs[i].def;
+                if (!std::strcmp(film::kDefs[i].name, "physicalPrintStock")) stockDef = (int)film::kDefs[i].def;
+            }
+            ok &= sysDef == 4 && film::lookOutKind(sysDef) == film::LOOK_OUT_PRINT && film::lookPrintIndex(sysDef) == 0;
+            ok &= stockDef == 0 && film::physicalOutKind(stockDef) == film::PHYS_OUT_PRINT && film::physicalPrintIndex(stockDef) == 0;
+        }
+        ok &= film::physicalOutKind(0) == film::PHYS_OUT_PRINT && film::physicalOutKind(1) == film::PHYS_OUT_SCAN && film::physicalOutKind(2) == film::PHYS_OUT_LINEAR &&
+              film::physicalOutKind(3) == film::PHYS_OUT_CINEON && film::physicalOutKind(4) == film::PHYS_OUT_PRINT && film::physicalOutKind(5) == film::PHYS_OUT_PRINT;
+        ok &= film::physicalPrintIndex(0) == 0 && film::physicalPrintIndex(4) == 1 && film::physicalPrintIndex(5) == 2;
+        ok &= film::lookOutKind(0) == film::LOOK_OUT_CURVE && film::lookOutKind(1) == film::LOOK_OUT_CURVE && film::lookOutKind(2) == film::LOOK_OUT_LINEAR &&
+              film::lookOutKind(3) == film::LOOK_OUT_CINEON && film::lookOutKind(4) == film::LOOK_OUT_PRINT && film::lookPrintIndex(6) == 2;
+        const int W = 13;
+        auto ramp = [&](film::Params p, std::vector<float>& o) {
+            std::vector<float> src((size_t)W * 4); o.assign((size_t)W * 4, 0.0f);
+            for (int x = 0; x < W; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2((float)(x - 6)); src[4 * x + 3] = 1.0f; }
+            film::renderFrame(p, src.data(), o.data(), W, 1);
+        };
+        double worstGrey = 0, worstLin = 0, worstCin = 0, worstTwo = 0, worstDisp = 0;
+        const int w = 48, h = 27;
+        std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size()), alt(src.size());
+        for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.22f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.3f); src[4 * i + 2] = 0.05f + 0.004f * (x + y); src[4 * i + 3] = 1.0f; }
+        for (int s = 0; s < film::kNumStocks; ++s) {
+            const film::MeasuredStock* m = film::physicalMeasured(film::kStocks[s].name);
+            if (!m || m->reversal) continue;
+            film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = s; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0; p.bloomEnable = false;
+            std::vector<float> o, sc;
+            for (int ps : {4, 5}) {            // 3513DI / Endura: timed grey neutral at the display grey, ramp rising
+                film::Params a = p; a.physicalPrintStock = ps; ramp(a, o);
+                for (int k = 0; k < 3; ++k) worstGrey = std::max(worstGrey, (double)std::fabs(o[4 * 6 + k] - film::kPhysGreyCode));
+                for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] >= o[4 * (x - 1) + 1];
+                ok &= o[1] < 0.15f && o[4 * 12 + 1] > 0.85f;
+            }
+            { film::Params a = p; a.physicalPrintStock = 1; ramp(a, sc); }
+            { film::Params a = p; a.physicalPrintStock = 2; ramp(a, o);           // Linear = the scan without the display gamma
+              for (int i = 0; i < 4 * W; ++i) if (i % 4 != 3) worstLin = std::max(worstLin, (double)std::fabs(std::pow(std::max(o[i], 0.0f), 1.0f / 2.4f) - sc[i]));
+              for (int k = 0; k < 3; ++k) worstLin = std::max(worstLin, (double)std::fabs(o[4 * 6 + k] - 0.18f)); }
+            { film::Params a = p; a.physicalPrintStock = 3; ramp(a, o);           // Cineon: grey at the Cineon curve's 0.18, rising
+              for (int k = 0; k < 3; ++k) worstCin = std::max(worstCin, (double)std::fabs(o[4 * 6 + k] - film::lookCineonCode(0.18f)));
+              for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1]; }
+            for (int ps : {2, 3, 4, 5}) {      // Negative -> Print equals Full
+                film::Params a = p; a.physicalPrintStock = ps; a.pLight[0] = 3; a.physicalPrintContrast = 1.1f; a.physicalPreflash = 2.0f; a.physicalPrintBleach = 0.3f;
+                film::renderFrame(a, src.data(), full.data(), w, h);
+                film::Params n = a; n.mode = film::MODE_NEG_ONLY; film::renderFrame(n, src.data(), neg.data(), w, h);
+                film::Params q = a; q.mode = film::MODE_PRINT_ONLY; film::renderFrame(q, neg.data(), two.data(), w, h);
+                for (size_t i = 0; i < full.size(); ++i) if (i % 4 != 3) worstTwo = std::max(worstTwo, (double)std::fabs(full[i] - two[i]) / std::max(1.0, (double)std::fabs(full[i])));
+                if (ps == 3) {                  // Cineon ignores the Output menu
+                    film::Params d = a; d.display = film::DISP_REC2020_PQ; film::renderFrame(d, src.data(), alt.data(), w, h);
+                    for (size_t i = 0; i < full.size(); ++i) worstDisp = std::max(worstDisp, (double)std::fabs(full[i] - alt[i]));
+                }
+            }
+        }
+        // Look-based engine: Linear passes the image, Cineon is its log encoding, the print films are timed on the grey
+        {
+            film::Params p; p.engineMode = 0; p.srcSpace = film::SRC_LINEAR709; p.negStock = 0; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0; p.bloomEnable = false;
+            std::vector<float> lin, cin, o;
+            film::Params a = p; a.printSystem = 2; ramp(a, lin);
+            a.printSystem = 3; ramp(a, cin);
+            for (int i = 0; i < 4 * W; ++i) if (i % 4 != 3) worstCin = std::max(worstCin, (double)std::fabs(film::lookCineonCode(lin[i]) - cin[i]));
+            for (int x = 1; x < W; ++x) ok &= lin[4 * x + 1] > lin[4 * (x - 1) + 1] && cin[4 * x + 1] > cin[4 * (x - 1) + 1];
+            for (int sys = 4; sys <= 6; ++sys) {
+                film::Params b = p; b.printSystem = sys;
+                const film::PhysPrint pp = film::lookPrintSetup(b);
+                float g[3] = {film::kPhysRefD, film::kPhysRefD, film::kPhysRefD};
+                film::physicalPrintDensity(pp, g);
+                for (int k = 0; k < 3; ++k) worstGrey = std::max(worstGrey, (double)std::fabs(g[k] - film::kPhysGreyCode));
+                ramp(b, o);
+                for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] >= o[4 * (x - 1) + 1];
+                ok &= o[1] < 0.15f && o[4 * 12 + 1] > 0.85f;
+            }
+            ok &= std::fabs(film::lookCineonCode(0.18f) * 1023.0f - film::kCineonGreyCode) < 0.05f;
+        }
+        ok &= worstGrey < 2e-3 && worstLin < 2e-3 && worstCin < 2e-3 && worstTwo < 2e-3 && worstDisp == 0.0;
+        std::printf("  outputs: print films grey off by %.1e, Linear %.1e, Cineon %.1e, Negative -> Print %.1e, Cineon vs Output menu %.1e\n",
+                    worstGrey, worstLin, worstCin, worstTwo, worstDisp);
+        std::printf("Print outputs: Linear, Cineon Film Log, 2383 / 3513DI / Endura in both engines %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // 1.4.1: monotone cubic sensitometric interpolation and physically valid D-min floors.
     {
         bool ok = true;

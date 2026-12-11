@@ -9,14 +9,14 @@ Per measured negative / reversal stock:
                spectral sensitivities: ColorChecker 24 reflectances under the stock's balance illuminant, scene colour as a
                camera white-balanced to that light would record it (Bradford to D65), layer exposure = integral of
                illuminant x reflectance x sensitivity; least squares in log exposure.
-  printMat[9]  negative density (Status M, as charted) -> printing density of the print film (rows: print layers B, G, R
+  printMat[P][9]  per print film P: negative density (Status M, as charted) -> printing density of the print film (rows: print layers B, G, R
                read by the print's blue / green / red sensitive layers). Diagonal 1 (Status M is taken as the printing-density
                scale on the neutral); off-diagonal: the unwanted absorptions of the negative dyes that the coloured-coupler mask
                does not cancel (yellow dye in the green / red printing bands, magenta dye in the red band), each as the
                printing-band average of the dye's spectral density relative to its own band's. Printing band = printer lamp
                (3200 K) x print layer sensitivity.
   viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (peak-normalized).
-Print film (2383):
+Print films (stocks.py PRINTS, in the engine's order; 2383 first, its sensitivities also give printMat):
   curve[3][NP] END per channel at log2 printer exposure (lux-seconds, absolute; the engine times it per stock).
   viewMat[9], viewRgb[9]   END above D-min -> Rec.709 linear: rgb = viewRgb . 10^-(viewMat . END), fitted (CIELAB least
                squares) to the exact projection of the dye spectra (normalized to a visual neutral of 1.0) under D65 (the
@@ -294,17 +294,22 @@ def main():
     from stocks import STOCKS, PRINTS
     idx = stock_index()
     lines, report = [], []
-    pr = PRINTS["kodak_2383"]
-    p_src = load(pr["data"])
-    p_sens = layer_sens(p_src)
-    p_dyes = {k: np.maximum(smooth(on_grid(p_src["dyes"][k])), 0.0) for k in ("Y", "M", "C")}
-    lamp = illuminant("BB3200")
-    Qp, Mp, de_m, de_p = view_fit(p_dyes, D65)
-    p_curves = []
-    for k in "RGB":
-        c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
-        p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
-    report.append("2383 view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
+    prints = []
+    for pid, pr in PRINTS.items():               # menu order (the engine's print index): never reorder, append new ones
+        p_src = load(pr["data"])
+        d_src = load(pr["dyes_from"]) if "dyes_from" in pr else p_src
+        s_src = load(pr["sens_from"]) if "sens_from" in pr else p_src
+        p_dyes = {k: np.maximum(smooth(on_grid(d_src["dyes"][k])), 0.0) for k in ("Y", "M", "C")}
+        if pr.get("status_a"):                   # Status A curves read each dye near its peak: peak-normalized dye amounts
+            p_dyes = {k: v / max(v.max(), 1e-6) for k, v in p_dyes.items()}
+        Qp, Mp, de_m, de_p = view_fit(p_dyes, illuminant(pr.get("view", "D65")))
+        p_curves = []
+        for k in "RGB":
+            c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
+            p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
+        prints.append(dict(id=pid, name=p_src["name"], sens=layer_sens(s_src), lamp=illuminant(pr.get("lamp", "BB3200")),
+                           curves=p_curves, Q=Qp, M=Mp))
+        report.append("%s view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (pid, np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
     generic = {}
     entries, emap = [], {}
     for st in STOCKS:
@@ -324,7 +329,7 @@ def main():
         E, emean, emax = fit_expmat(s, illum)
         k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, E)
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
-        T = np.eye(3) if (mono or rev) else print_mat(dyes, p_sens, lamp)
+        T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
         if rev:
             pk = {k: v / max(v.max(), 1e-6) for k, v in dyes.items()}     # Status A reads each dye near its peak
             V, VM, vm, vp = view_fit(pk, D65, amax=3.5)
@@ -337,7 +342,7 @@ def main():
                             speed=speed, src=st["data"]))
         report.append("%-24s speed %+.3f | exp fit log2 err mean %.3f max %.3f | interimage %.3f (chroma without %.2f) | grey D %s | E rows %s | T %s" % (
             st["name"], entries[-1]["speed"], emean, emax, k_ii, r0, np.round([np.interp(0.0, NEG_X0 + NEG_DX * np.arange(NEG_N), c) for c in curves], 3),
-            np.round(E, 3).tolist(), np.round(T, 3).tolist()))
+            np.round(E, 3).tolist(), np.round(T[0], 3).tolist()))
     out = []
     out.append("// CoGem Pro - measured film data. GENERATED by tools/filmdata/gen.py from manufacturer datasheet curves "
                "(tools/filmdata/sources.py lists them); do not edit by hand.")
@@ -346,13 +351,14 @@ def main():
     out.append("static const int kMeasNegN = %d;          // negative / reversal curve samples" % NEG_N)
     out.append("static const float kMeasNegX0 = %.1ff, kMeasNegDX = %.2ff;   // log2 exposure relative to the 18 %% grey" % (NEG_X0, NEG_DX))
     out.append("static const int kMeasPrintN = %d;        // print curve samples" % PR_N)
+    out.append("static const int kMeasPrintCount = %d;    // print films (kMeasuredPrints)" % len(prints))
     out.append("static const float kMeasPrintX0 = %.1ff, kMeasPrintDX = %.2ff;   // log2 printer exposure (lux-seconds)\n" % (PR_X0, PR_DX))
     out.append("struct MeasuredStock {\n    const char* name;     // the kStocks entry it replaces\n    const char* source;   // tools/filmdata/data/<source>.json\n    bool reversal;\n"
                "    float speed;          // exposure offset in stops (Cinestill: the base stock at its box speed)\n"
                "    float interimage;     // spread of the layer log exposures from their mean (estimate; see gen.py)\n"
                "    float curve[3][kMeasNegN];   // density R, G, B (Status M for negatives, Status A / diffuse for reversal)\n"
                "    float expMat[9];      // Rec.709 scene-linear -> layer exposure\n"
-               "    float printMat[9];    // negative density -> printing density (print layers R, G, B)\n"
+               "    float printMat[kMeasPrintCount][9];   // negative density -> printing density of each print film (layers R, G, B)\n"
                "    float viewMat[9];     // reversal: density above D-min -> display density (Q)\n"
                "    float viewRgb[9];     // reversal: 10^-(Q d) -> Rec.709 linear (M)\n};")
     out.append("static const MeasuredStock kMeasuredStocks[] = {")
@@ -360,7 +366,7 @@ def main():
         out.append("    // %s" % e["name"])
         out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s},' % (
             e["name"], e["src"], "true" if e["rev"] else "false", e["speed"], e["ii"], fmt(e["curves"][0]), fmt(e["curves"][1]), fmt(e["curves"][2]),
-            fmt(e["E"]), fmt(e["T"]), fmt(e["V"]), fmt(e["VM"])))
+            fmt(e["E"]), "{" + ", ".join(fmt(t) for t in e["T"]) + "}", fmt(e["V"]), fmt(e["VM"])))
     out.append("};")
     out.append("static const int kNumMeasuredStocks = (int)(sizeof(kMeasuredStocks) / sizeof(kMeasuredStocks[0]));")
     n = max(idx.values()) + 1
@@ -369,11 +375,17 @@ def main():
         m[e["index"]] = i
     out.append("// kStocks index -> kMeasuredStocks index (-1: no datasheet; the stock keeps its preset values)")
     out.append("static const signed char kMeasuredOf[%d] = {%s};" % (n, ", ".join(str(v) for v in m)))
-    out.append("\nstruct MeasuredPrint {\n    float curve[3][kMeasPrintN];   // END R, G, B\n"
+    out.append("\nstruct MeasuredPrint {\n    const char* name;\n    const char* source;           // tools/filmdata/data/<source>.json\n"
+               "    float curve[3][kMeasPrintN];   // END R, G, B\n"
                "    float viewMat[9];             // END above D-min -> display density (Q)\n"
                "    float viewRgb[9];             // 10^-(Q d) -> Rec.709 linear (M)\n};")
-    out.append("static const MeasuredPrint kPrint2383 = {\n    {%s,\n     %s,\n     %s},\n    %s,\n    %s};" % (
-        fmt(p_curves[0]), fmt(p_curves[1]), fmt(p_curves[2]), fmt(Qp), fmt(Mp)))
+    out.append("static const MeasuredPrint kMeasuredPrints[] = {")
+    for p in prints:
+        out.append('    // %s\n    {"%s", "%s",\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s},' % (
+            p["name"], p["name"], p["id"], fmt(p["curves"][0]), fmt(p["curves"][1]), fmt(p["curves"][2]), fmt(p["Q"]), fmt(p["M"])))
+    out.append("};")
+    out.append("static const int kNumMeasuredPrints = (int)(sizeof(kMeasuredPrints) / sizeof(kMeasuredPrints[0]));")
+    out.append("static const MeasuredPrint& kPrint2383 = kMeasuredPrints[0];")
     out.append("\n} // namespace film")
     with open(os.path.join(ROOT, "src", "FilmProfiles.h"), "w") as f:
         f.write("\n".join(out) + "\n")

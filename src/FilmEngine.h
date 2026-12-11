@@ -632,7 +632,8 @@ struct GrainView {
     float lights[3], push, contrast;
 };
 inline GrainView makeGrainView(const Params& P) {
-    GrainView g; g.print = P.mode == MODE_FULL && !usesPhysicalFilm(P); g.pc = makePrint(P);   // physical: grain before the negative, linear mean kept
+    // physical, and the Look-based engine's Linear / Cineon / print-film outputs: grain before the negative, linear mean kept
+    GrainView g; g.print = P.mode == MODE_FULL && !usesPhysicalFilm(P) && lookOutKind(P.printSystem) == LOOK_OUT_CURVE; g.pc = makePrint(P);
     for (int i = 0; i < 3; ++i) g.lights[i] = (P.printerInvert ? 1.0f : -1.0f) * P.pLight[i] / 7.0f;
     g.push = P.pushPull; g.contrast = P.labContrast;
     return g;
@@ -705,7 +706,7 @@ inline float grainLutSmax(const Params& P, float baseAmp) {
 // everything the table depends on (to reuse it while the settings do not change)
 inline std::vector<float> grainLutKey(const Params& P, float baseAmp, float streak) {
     const PrintCfg pc = makePrint(P);
-    return {(float)P.mode, (float)P.engineMode, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
+    return {(float)P.mode, (float)P.engineMode, (float)P.printSystem, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
             P.printerInvert ? 1.0f : 0.0f, P.pLight[0], P.pLight[1], P.pLight[2], P.pushPull, P.labContrast, P.granuleBright,
             P.gSh, P.gMid, P.gHi, P.chan[0], P.chan[1], P.chan[2], baseAmp, streak};
 }
@@ -758,6 +759,18 @@ inline void writeDisplay(const Params& P, const M3& toDisp, const float y[3], fl
             else d[k] = pq_enc(v * 203.0f);
         }
     }
+}
+
+// Output of the print stage by kind (PhysicalFilm.h PhysOutKind): display code values go through writeDisplay(); scene-linear
+// light only takes the Output's primaries (no transfer function, no HDR unroll); Cineon code values are written as they are.
+inline void writeOutput(const Params& P, const M3& toDisp, int kind, const float y[3], float* d) {
+    if (kind == PHYS_OUT_CINEON) { d[0] = y[0]; d[1] = y[1]; d[2] = y[2]; return; }
+    if (kind == PHYS_OUT_LINEAR) {
+        float o[3]; apply(toDisp, y, o);
+        d[0] = o[0]; d[1] = o[1]; d[2] = o[2];
+        return;
+    }
+    writeDisplay(P, toDisp, y, d);
 }
 
 // ------------------------------------------------------------------ camcorder stage (after decode + Camera)
@@ -1183,16 +1196,33 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     const float tiltAmt = (1.0f - pc.color) * (1.0f - pc.neutral);
     const float printSat = 0.88f + 0.12f * pc.color - 0.06f * pc.printLike;
     const M3& toDisp = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
-    const PhysPrint php = physicalPrintSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);
+    const bool physOut = usesPhysicalFilm(P);
+    const int lookOut = lookOutKind(P.printSystem);
+    const PhysPrint php = physOut ? physicalPrintSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]) : lookPrintSetup(P);
     parallelFor(N, [&](size_t i0_, size_t i1_) {
     for (size_t i = i0_; i < i1_; ++i) {
         float c[3] = {R[i], G[i], B[i]};
-        if (usesPhysicalFilm(P)) {
+        if (physOut) {
             if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative's density
                 for (int k = 0; k < 3; ++k) c[k] = physicalScanDensity(c[k], php.sref[k], php.sslope[k]);
             physicalPrintDensity(php, c);
             float* d = dst + 4 * i;
-            writeDisplay(P, toDisp, c, d);
+            writeOutput(P, toDisp, php.kind, c, d);
+            d[3] = A[i];
+            continue;
+        }
+        if (lookOut != LOOK_OUT_CURVE) {            // Look-based: Linear, Cineon Film Log or a measured print film
+            float* d = dst + 4 * i;
+            if (lookOut == LOOK_OUT_PRINT) {
+                for (int k = 0; k < 3; ++k) c[k] = lookRefDensity(c[k]);
+                physicalPrintDensity(php, c);
+                writeOutput(P, toDisp, PHYS_OUT_PRINT, c, d);
+            } else if (lookOut == LOOK_OUT_CINEON) {
+                for (int k = 0; k < 3; ++k) c[k] = lookCineonCode(c[k]);
+                writeOutput(P, toDisp, PHYS_OUT_CINEON, c, d);
+            } else {
+                writeOutput(P, toDisp, PHYS_OUT_LINEAR, c, d);
+            }
             d[3] = A[i];
             continue;
         }

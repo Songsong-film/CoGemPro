@@ -53,6 +53,7 @@ public:
         const bool engineUsed = mode != film::MODE_HG_ONLY && mode != film::MODE_CAMCORDER;
         const bool physical = engine == 1 && engineUsed;
         int printStock = 0; fetchChoiceParam("physicalPrintStock")->getValue(printStock);
+        int printSystem = 0; fetchChoiceParam("printSystem")->getValue(printSystem);
         fetchChoiceParam("engineMode")->setEnabled(engineUsed);
         // Halation & Grain Only and Camcorder have no film stock, lab or print stage: Stock, Lab and Print are greyed out there
         fetchChoiceParam("stockMenu")->setEnabled(engineUsed);
@@ -62,12 +63,14 @@ public:
         fetchDoubleParam("physicalNegContrast")->setEnabled(physNeg);
         fetchChoiceParam("physicalPrintStock")->setEnabled(physPrint);
         fetchDoubleParam("physicalPrintExposure")->setEnabled(physPrint);
-        fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printStock == 0);   // the scan has no print curve
+        // Print Contrast, Preflash and Print Bleach Bypass act on a print film only (not the scan / Linear / Cineon outputs)
+        const bool printFilm = film::physicalOutKind(printStock) == film::PHYS_OUT_PRINT;
+        fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printFilm);
         fetchDoubleParam("physicalDir")->setEnabled(physNeg);
         fetchDoubleParam("physicalDirSize")->setEnabled(physNeg);
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
-        fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printStock == 0);
-        fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printStock == 0);
+        fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printFilm);
+        fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printFilm);
         fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;
@@ -82,9 +85,11 @@ public:
                 if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
                 else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
             }
-            if (inPrint) {
-                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
-                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(engineUsed && !physical);
+            if (inPrint) {   // System picks the output; Style and the curve controls shape the Cinema / Telecine curve only
+                const bool system = !std::strcmp(film::kDefs[i].name, "printSystem");
+                const bool on = engineUsed && !physical && (system || film::lookOutKind(printSystem) == film::LOOK_OUT_CURVE);
+                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(on);
+                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(on);
             }
         }
         // groups a mode does not use: Halation & Grain Only has no camera stage and writes the Source encoding (no Display);
@@ -102,6 +107,14 @@ public:
                 const bool on = !((hgOff && mode == film::MODE_HG_ONLY) || (camcOff && mode == film::MODE_CAMCORDER));
                 setDefEnabled(i, on);
             }
+        }
+        // Cineon Film Log is written as code values (no Output encoding); Linear takes only the Output's primaries (no HDR Unroll)
+        if (engineUsed && mode != film::MODE_NEG_ONLY) {
+            const int kind = physical ? film::physicalOutKind(printStock)
+                                      : (film::lookOutKind(printSystem) == film::LOOK_OUT_LINEAR ? film::PHYS_OUT_LINEAR
+                                         : film::lookOutKind(printSystem) == film::LOOK_OUT_CINEON ? film::PHYS_OUT_CINEON : film::PHYS_OUT_PRINT);
+            fetchChoiceParam("display")->setEnabled(kind != film::PHYS_OUT_CINEON);
+            fetchDoubleParam("hdrUnroll")->setEnabled(kind != film::PHYS_OUT_CINEON && kind != film::PHYS_OUT_LINEAR);
         }
         // the Camcorder controls only act in Mode = Camcorder
         for (size_t i = 0; i < film::kNumDefs; ++i)
@@ -404,7 +417,7 @@ public:
         }
         // the hidden values changed by the host (undo, pasted attributes): the shown menus follow them
         if (name == "srcSpace" || name == "negStock") { syncSortedMenus(); updateEnabled(); return; }
-        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "grainAutoTime") { updateEnabled(); return; }
+        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "printSystem" || name == "grainAutoTime") { updateEnabled(); return; }
         if (name == "dustEnable" || name == "dustLevel") {
             updateEnabled();
             if (args.reason == OFX::eChangeUserEdit) writeDustStyle();
