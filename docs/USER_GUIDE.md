@@ -162,7 +162,7 @@ Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록
 | Rollei | Retro 400S |
 
 ### 데이터시트 실측 스톡(Physical density 엔진)
-Kodak Vision3 50D / 200T / 250D / 500T, Cinestill 50D / 400D / 800T(Vision3 기반), Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100, T-Max 400, Ilford HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 400, Delta 3200, XP2 Super 400, Ortho Plus 80, Fuji Superia 400, Pro 400H, Acros 100(Acros II 시트), Eterna 500T / Vivid / 250D(곡선만 실측, 분광 감도는 Vision3에서 빌림), Fuji Velvia 50 / 100, Provia 100F, Kodak Ektachrome E100(리버설: 프린트 없이 슬라이드 그대로), Kodak Double-X 5222.
+Kodak Vision3 50D / 200T / 250D / 500T, Cinestill 50D / 400D / 800T(Vision3 기반), Kodak Portra 160 / 400 / 800, Ektar 100, Gold 200, Ultramax 400, Tri-X 400, T-Max 100, T-Max 400, Ilford HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 400, Delta 3200, XP2 Super 400, Ortho Plus 80, Fuji Superia 400, Pro 400H, Acros 100(Acros II 시트), Eterna 500T / Vivid / 250D(Vivid·250D는 분광 감도를 Vision3에서 빌림), Fuji Velvia 50 / 100, Provia 100F, Kodak Ektachrome E100(리버설: 프린트 없이 슬라이드 그대로), Kodak Double-X 5222.
 
 ### 특징이 뚜렷한 스톡
 | 스톡 | 특징 |

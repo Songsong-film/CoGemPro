@@ -49,7 +49,7 @@ STOCKS = [
     dict(name="Fuji Provia 100F", data="fuji_provia100f", illuminant="D55", reversal=True),
     dict(name="Fuji Pro 400H", data="fuji_pro400h", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Fuji Acros 100", data="fuji_acros2", illuminant="D55", mono=True),
-    dict(name="Fuji Eterna 500T", data="fuji_eterna500", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES),
+    dict(name="Fuji Eterna 500T", data="fuji_eterna500", illuminant="BB3200", dyes_from=KODAK_DYES),   # sens: ETERNA 500 brochure
     dict(name="Fuji Eterna Vivid", data="fuji_eternavivid160", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES),
     dict(name="Fuji Eterna 250D", data="fuji_eterna250d", illuminant="D55", sens_from="kodak_5207", dyes_from=KODAK_DYES),
     dict(name="Kodak Ektachrome E100", data="kodak_e100", illuminant="D55", reversal=True),

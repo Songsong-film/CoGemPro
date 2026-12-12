@@ -313,7 +313,11 @@ SOURCES = [
     dict(id="fuji_eterna500", name="Fujicolor Eterna 500 (8573)", url=F_MP, file="076_fujifilm_motion_picture_film_manual.pdf",
          char=dict(page=13, frame=(265.1, 83.7, 438.9, 208.5), xcal=((277.54, -6.0), (426.47, 6.0)), ycal=((208.48, 0.0), (83.69, 3.0)),
                    map={6: "R", 5: "G", 4: "B"}, min_items=3, xunit="stops", density="Status M (ECN-2)", illuminant="3200K",
-                   note="camera-stop axis (0 = normal exposure at EI 500); the manual charts no spectral data")),
+                   note="camera-stop axis (0 = normal exposure at EI 500)"),
+         sens=dict(file="ETERNA500.pdf", page=2, frame=(343.4, 410.8, 541.5, 528.3), xcal=((343.42, 400), (530.1, 700)),
+                   ycal=((528.32, 0.0), (449.98, 2.0)), map={1236: "B", 1237: "G", 1238: "R"}, min_items=4,
+                   note="ETERNA 500 brochure (Ref. No. KB-501E, supplied as a PDF): relative log sensitivity, arbitrary three-colour "
+                        "densities, D = 0.40 above D-min; axis text outlined: x / y from the grid lines")),
     dict(id="fuji_eterna250d", name="Fujicolor Eterna 250D (8563)", url=F_MP, file="076_fujifilm_motion_picture_film_manual.pdf",
          char=dict(page=17, frame=(265.1, 83.7, 438.9, 208.5), xcal=((277.54, -6.0), (426.47, 6.0)), ycal=((208.48, 0.0), (83.69, 3.0)),
                    map={4: "R", 5: "G", 6: "B"}, min_items=3, xunit="stops", density="Status M (ECN-2)", illuminant="5400K",
