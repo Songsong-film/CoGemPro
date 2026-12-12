@@ -98,6 +98,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_EXPOSURE] = n.exposure; B[PI_PHY_NEG_CONTRAST] = n.contrast;       // with push / pull
         B[PI_PHY_NXT] = n.xt; B[PI_PHY_NSAT] = n.sat; B[PI_PHY_DIR] = n.dir; B[PI_PHY_NBLEACH] = n.bleach;
         B[PI_PHY_NBREF] = n.bleachRef;
+        for (int c = 0; c < 3; ++c) B[PI_PHY_NTOE + c] = n.toe[c];
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
         for (int k = 0; k < 9; ++k) { B[PI_PHY_EXPMAT + k] = n.expMat[k]; B[PI_PHY_NMIX + k] = n.mix[k]; }
         if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) B[PI_PHY_NCURVE + c * kMeasNegN + i] = n.meas->curve[c][i];
