@@ -1572,6 +1572,36 @@ int main(int argc, char** argv) {
         std::printf("UTF-8 file names (Korean folder names on Windows): %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // default Look: a new instance starts on Vision3 500T; the parameter defaults stay the 1.4.1 ones (older projects keep their values)
+    {
+        bool ok = true;
+        auto findDef = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
+        auto option = [&](const char* n, int idx) { const film::ParamDef* d = findDef(n); std::string all = d && d->opts ? d->opts : "", out; int k = 0;
+            for (size_t st = 0;; ++k) { const size_t e = all.find('|', st); if (k == idx) { out = all.substr(st, e == std::string::npos ? std::string::npos : e - st); break; } if (e == std::string::npos) break; st = e + 1; }
+            return out; };
+        ok &= option("lookPreset", film::kDefaultLook) == "Vision3 500T";
+        int stock = -1, engine = -1;
+        for (const film::LookSet* q = film::kLooks[film::kDefaultLook]; q->name; ++q) { if (!std::strcmp(q->name, "negStock")) stock = (int)q->v; if (!std::strcmp(q->name, "engineMode")) engine = (int)q->v; }
+        ok &= option("negStock", stock) == "Kodak Vision3 500T" && engine == 1;
+        ok &= option("stockMenu", film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, stock)) == "Kodak Vision3 500T";
+        // the saved defaults are unchanged: Look Custom, Stock Neutral, Film Engine Physical density
+        ok &= findDef("lookPreset")->def == 0 && findDef("negStock")->def == 0 && findDef("stockMenu")->def == 0 && findDef("engineMode")->def == 1;
+        // new-instance test: every value at its default -> true; one changed value or a keyframed parameter -> false
+        auto atDef = [](const film::ParamDef& d, double& v) { v = d.def; return true; };
+        ok &= film::allAtDefaults(atDef);
+        for (const char* n : {"camExposure", "useGpu", "srcMenu", "negStock", "weaveStyle", "dustStyle"}) {
+            const film::ParamDef* changed = findDef(n);
+            ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = &d == changed ? d.def + (d.type == film::PT_B ? (d.def ? -1 : 1) : 1) : d.def; return true; });
+            ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = d.def; return &d != changed; });
+        }
+        // a value set by the Look is a change: an instance on the default Look is not taken as new again
+        ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = d.def;
+            for (const film::LookSet* q = film::kLooks[film::kDefaultLook]; q->name; ++q) if (!std::strcmp(q->name, d.name)) v = q->v;
+            if (!std::strcmp(d.name, "lookPreset")) v = film::kDefaultLook;
+            return true; });
+        std::printf("default Look: new instance on Vision3 500T, saved defaults unchanged %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

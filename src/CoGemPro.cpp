@@ -36,10 +36,27 @@ public:
         dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
+        if (lastLook_ == 0 && isNewInstance()) startOnDefaultLook();
         syncDustLevel();
         syncGrainMenus();
         syncSortedMenus();
         updateEnabled();
+    }
+
+    // A just-inserted instance (every value at its default) starts on the default Look (Vision3 500T). The defaults themselves are
+    // not changed, so a project that the host saved without its default values opens as before (see kDefaultLook in ParamTable.h).
+    bool isNewInstance() {
+        return film::allAtDefaults([&](const film::ParamDef& d, double& v) {
+            if (d.type == film::PT_D) { OFX::DoubleParam* p = fetchDoubleParam(d.name); if (p->getNumKeys()) return false; p->getValue(v); }
+            else if (d.type == film::PT_B) { OFX::BooleanParam* p = fetchBooleanParam(d.name); if (p->getNumKeys()) return false; bool b = false; p->getValue(b); v = b; }
+            else { OFX::ChoiceParam* p = fetchChoiceParam(d.name); if (p->getNumKeys()) return false; int c = 0; p->getValue(c); v = c; }
+            return true;
+        });
+    }
+    void startOnDefaultLook() {
+        lastLook_ = film::kDefaultLook;                           // first, so the menu change below is not taken as a new pick
+        fetchChoiceParam("lookPreset")->setValue(film::kDefaultLook);
+        applyLookValues(film::kDefaultLook);
     }
 
     // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode; Print hides it (see below)
