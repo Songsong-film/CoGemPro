@@ -391,8 +391,9 @@ int main(int argc, char** argv) {
         }
         // Looks: each shows (and renders) the same named dust amount as before Minimum was put first in the menu
         {
-            static const char* const want[film::kNumLooks] = {nullptr, "Off", "Off", "Light", "Normal", "Heavy", "Off", "Very Light", "Off", "Off",
-                "Light", "Off", "Light", "Normal", "Very Light", "Off", "Off", "Light", "Normal", "Off", "Off", "Off", "Off", "Off"};
+            // 1.4.2: no Look turns on dust (or weave, breath, hair, scratches) any more
+            static const char* const want[film::kNumLooks] = {nullptr, "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off",
+                "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off"};
             static const char* const menu[6] = {"Minimum", "Very Light", "Light", "Normal", "Heavy", "Very Heavy"};
             static const float oldDens[6] = {0, 0.5f, 2.0f, 5.0f, 15.0f, 40.0f};   // off, very light .. very heavy (1.4.0: half of the 1.1.x 1, 4, 10, 30, 80)
             bool lk = true;

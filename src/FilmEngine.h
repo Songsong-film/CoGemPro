@@ -1124,9 +1124,13 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         // From here the planes hold negative density (the output stage prints or scans it).
         if (usesPhysicalFilm(P)) {
             PhysNeg n = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]); physicalNegSetupGrey(n);
+            // Gamut Comp acts here as it does in the Look-based engine: saturated camera colours (stage lights in S-Gamut3, ...)
+            // land outside Rec.709 with a negative channel, which the layers would read as "no light" (hard-clipped pure red)
+            const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
+                gamutCompress(c, gAmt, gS);
                 physicalNegLayers(n, c);
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }

@@ -58,6 +58,7 @@ enum {
     /* output kinds (PhysicalFilm.h): physical Print / Scan kind, Look-based Print > System kind, Cineon grey density */
     PI_OUT_KIND = PI_PHY_PCURVE + 3 * PHY_PRINT_N, PI_LOOK_OUT,
     PI_CIN_GREY,                                 /* 3 floats */
-    PI_COUNT = PI_CIN_GREY + 3
+    PI_PHY_NTOE = PI_CIN_GREY + 3,               /* 3 floats: exposure floor of each layer, curve input units (PhysNeg::toe) */
+    PI_COUNT = PI_PHY_NTOE + 3
 };
 #endif
