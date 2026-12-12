@@ -92,7 +92,7 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 
 Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록됩니다. 그 뒤로는 어떤 항목이든 자유롭게 다듬을 수 있습니다.
 
-- **새로 넣은 플러그인은 Vision3 500T 룩**이 적용된 상태로 시작합니다(Stock Kodak Vision3 500T, Weave 35mm 0.5, Dust Very Light, 할레이션과 그레인 35mm). 그래서 이 설명서 표의 기본값 중 Stock, Weave, Dust, Print의 Style과 System은 처음 넣었을 때 이 룩의 값으로 보입니다. 표의 값은 파라미터 자체의 기본값이며, Resolve에서 효과를 초기화(Reset)하면 그 값(Look Custom, Stock Neutral)으로 돌아갑니다.
+- **새로 넣은 플러그인은 Vision3 500T 룩**이 적용된 상태로 시작합니다(Stock Kodak Vision3 500T, 할레이션과 그레인 35mm; Weave, Breath, Dust, Hair, Scratches는 모든 Look에서 꺼져 있습니다). 그래서 이 설명서 표의 기본값 중 Stock, Print의 Style과 System은 처음 넣었을 때 이 룩의 값으로 보입니다. 표의 값은 파라미터 자체의 기본값이며, Resolve에서 효과를 초기화(Reset)하면 그 값(Look Custom, Stock Neutral)으로 돌아갑니다.
 
 - 할레이션, 그레인, 노출 같은 항목을 바꿔도 **룩 이름은 유지됩니다.**
 - **Negative의 Stock을 바꾸면** 그 룩이 아니게 되므로 Look 메뉴가 **Custom**으로 바뀝니다. 다른 값은 그대로 남습니다.
