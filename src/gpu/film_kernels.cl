@@ -524,17 +524,18 @@ static float physTab(__constant float* P, int o, int n, float x0, float dx, floa
 __kernel void k_phys_layers(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
     float v[3] = {R[i], G[i], B[i]}, st[3], d[3];
+    gamutCompress(v, P[PI_NEG_GAMUT]);                  /* as the CPU: Gamut Comp before the layers */
     if (P[PI_PHY_MEAS] > 0.5f) {
         float e[3];
         for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
-        for (int c = 0; c < 3; ++c) st[c] = log2(fmax(e[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE];
+        for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(e[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));   /* layer floor (PhysicalFilm.h physicalExposureFloor) */
         float mavg = (st[0] + st[1] + st[2]) / 3.0f, mxt = P[PI_PHY_NXT];          /* interimage (xt = -strength) */
         for (int c = 0; c < 3; ++c)
             d[c] = physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], (st[c] * (1.0f - mxt) + mavg * mxt) * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
         R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
         return;
     }
-    for (int c = 0; c < 3; ++c) st[c] = log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE];
+    for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));
     float avg = (st[0] + st[1] + st[2]) / 3.0f, xt = P[PI_PHY_NXT];
     for (int c = 0; c < 3; ++c) {
         float x = clampf(((st[c] * (1.0f - xt) + avg * xt) * P[PI_PHY_NEG_CONTRAST] - P[PI_PHY_NMID + c]) / fmax(0.25f, P[PI_PHY_NSCALE + c]), -18.0f, 18.0f);

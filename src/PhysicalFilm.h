@@ -113,7 +113,26 @@ struct PhysNeg {
     float bleachRef;  // the silver a grey area gets: taken off again, like printer timing (grey keeps its print density)
     float greyD[3];   // density of the grey at normal exposure and development (timing; scan pivot)
     float sref[3], sslope[3];    // positive scan pivot: grey density and its slope (density per stop)
+    float toe[3];     // where each layer's curve leaves D-min (curve input: stops x contrast); exposure below it is floored
 };
+
+// Exposure floor of the layers: 3 stops under the toe, where a layer develops no density (so deep-shadow ramps stay strictly rising), so it can neither take up nor give off any more
+// interimage / crosstalk effect. Without the floor a channel at (or, after the source -> Rec.709 matrix, below) zero light
+// read as -17 stops (the log2 guard) and dragged the layer mean down by several stops: through the interimage spread
+// (measured stocks) the other layers were pushed up by up to several stops - saturated, posterized colours - and the noise
+// of a near-black channel flipping between "a little light" and "none" became coloured speckle. Same in film_kernels.cl.
+inline float physicalExposureFloor(const PhysNeg& n, int c) { return n.toe[c] / std::max(n.contrast, 0.05f); }
+inline void physicalNegSetupToe(PhysNeg& n) {
+    for (int c = 0; c < 3; ++c) {
+        if (n.meas) {                 // last sample of the flat start of the curve (negative or reversal)
+            const float* t = n.meas->curve[c];
+            int i = 1; while (i < kMeasNegN - 1 && std::fabs(t[i] - t[0]) < 1.0e-4f) ++i;
+            n.toe[c] = kMeasNegX0 + kMeasNegDX * (float)(i - 1) - 3.0f;
+        } else {                      // logistic within 1 % of its range above D-min
+            n.toe[c] = n.mid[c] - 4.6f * std::max(0.25f, n.scale[c]) - 3.0f;
+        }
+    }
+}
 
 // Push / pull (Lab > Push/Pull, stops) as development: more development gives more density for the same exposure (speed),
 // a steeper curve and a little more fog; pulling the opposite.
@@ -160,6 +179,7 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
             n.dMin[c] = lo + fog; n.dMax[c] = hi + fog;
         }
     }
+    physicalNegSetupToe(n);
     n.dir = physicalClamp(P.physicalDir, 0.0f, 1.0f);
     n.bleach = physicalClamp(P.physicalNegBleach, 0.0f, 1.0f);
     n.bleachRef = 0.0f;
@@ -189,7 +209,7 @@ inline void physicalNegLayers(const PhysNeg& n, float* rgb) {
     if (n.meas) {
         float e[3];
         for (int c = 0; c < 3; ++c) e[c] = n.expMat[c * 3] * rgb[0] + n.expMat[c * 3 + 1] * rgb[1] + n.expMat[c * 3 + 2] * rgb[2];
-        for (int c = 0; c < 3; ++c) st[c] = std::log2(std::max(e[c], 1.0e-6f) / 0.18f) + n.exposure;
+        for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(e[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
         // Interimage: the layers' spectral overlap (expMat) mutes colour; films offset it with inhibitor couplers acting
         // between layers. Datasheets chart neutral exposures only, so the strength is the model's estimate per stock
         // (tools/filmdata/gen.py fit_interimage); neutral exposures are unchanged.
@@ -198,7 +218,7 @@ inline void physicalNegLayers(const PhysNeg& n, float* rgb) {
             rgb[c] = physicalTable(n.meas->curve[c], kMeasNegN, kMeasNegX0, kMeasNegDX, (st[c] * (1.0f - n.xt) + avg * n.xt) * n.contrast) + n.fog;
         return;
     }
-    for (int c = 0; c < 3; ++c) st[c] = std::log2(std::max(rgb[c], 1.0e-6f) / 0.18f) + n.exposure;
+    for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(rgb[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
     const float avg = (st[0] + st[1] + st[2]) / 3.0f;
     for (int c = 0; c < 3; ++c)
         rgb[c] = physicalCharacteristic(st[c] * (1.0f - n.xt) + avg * n.xt, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
