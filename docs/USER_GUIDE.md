@@ -41,7 +41,7 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 1. Color 페이지 > Effects > OpenFX > **CoGem Pro**를 노드에 끌어다 놓습니다.
 2. **Source**를 촬영한 영상의 색공간에 맞춥니다(14장). 일반 Rec.709 영상은 `Rec.709 Gamma 2.4 / Rec.709`, Resolve의 DaVinci Wide Gamut 작업 공간이면 `DaVinci Intermediate / DaVinci Wide Gamut`입니다.
 3. Display 그룹의 **Output**을 타임라인의 출력 색공간에 맞춥니다(보통 Rec.709).
-4. **Look** 메뉴에서 룩을 고르거나 `< Previous Look` / `Next Look >` 버튼으로 하나씩 넘겨 봅니다. Film Engine은 기본값과 모든 룩이 **Physical density**입니다.
+4. 새로 넣은 플러그인은 **Vision3 500T** 룩으로 시작합니다. 다른 룩은 **Look** 메뉴에서 고르거나 `< Previous Look` / `Next Look >` 버튼으로 하나씩 넘겨 봅니다. Film Engine은 기본값과 모든 룩이 **Physical density**입니다.
 5. 할레이션, 그레인, 먼지 같은 질감을 원하는 만큼 조절합니다. 슬라이더를 바꿔도 룩 이름은 그대로 유지됩니다.
 6. 같은 색감을 다른 곳에서 쓰려면 맨 아래 **LUT Generator**에서 `.cube` 파일을 만듭니다(13장).
 
@@ -60,7 +60,7 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 | Mode | Full | 처리 방식(4장). |
 | Source | DaVinci Intermediate / DaVinci Wide Gamut | 입력 영상의 감마와 색공간. 메뉴는 알파벳 순입니다(14장). **Print** 모드에서는 숨겨지고, **Halation & Grain Only** 모드에서는 비활성화됩니다. |
 | Use GPU | 켜짐 | GPU(CUDA / OpenCL / Metal)로 처리합니다. GPU에 문제가 있으면 자동으로 CPU로 처리합니다. |
-| Look | Custom | 룩 프리셋(5장). |
+| Look | Vision3 500T(새로 넣을 때) | 룩 프리셋(5장). |
 | < Previous Look / Next Look > | - | 룩을 하나씩 넘기며 바로 적용합니다. |
 
 ### Camera
@@ -91,6 +91,8 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 ## 5. Look 프리셋
 
 Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록됩니다. 그 뒤로는 어떤 항목이든 자유롭게 다듬을 수 있습니다.
+
+- **새로 넣은 플러그인은 Vision3 500T 룩**이 적용된 상태로 시작합니다(Stock Kodak Vision3 500T, Weave 35mm 0.5, Dust Very Light, 할레이션과 그레인 35mm). 그래서 이 설명서 표의 기본값 중 Stock, Weave, Dust, Print의 Style과 System은 처음 넣었을 때 이 룩의 값으로 보입니다. 표의 값은 파라미터 자체의 기본값이며, Resolve에서 효과를 초기화(Reset)하면 그 값(Look Custom, Stock Neutral)으로 돌아갑니다.
 
 - 할레이션, 그레인, 노출 같은 항목을 바꿔도 **룩 이름은 유지됩니다.**
 - **Negative의 Stock을 바꾸면** 그 룩이 아니게 되므로 Look 메뉴가 **Custom**으로 바뀝니다. 다른 값은 그대로 남습니다.
@@ -138,7 +140,7 @@ Look 메뉴에서 룩을 고르면 그 룩의 값이 각 항목에 바로 기록
 | 이름 | 기본값 | 설명 |
 |---|---|---|
 | Film Engine | Physical density | 필름을 계산하는 방식. 아래 설명 참고. 모든 룩도 Physical density를 씁니다. Halation & Grain Only와 Camcorder 모드에서는 쓰이지 않아 비활성화됩니다. |
-| Stock | Neutral | 필름 스톡(67종). 바꾸면 Look 메뉴가 Custom이 됩니다. |
+| Stock | Kodak Vision3 500T(새로 넣을 때) | 필름 스톡(67종). 바꾸면 Look 메뉴가 Custom이 됩니다. |
 | Gamut Comp | 0.5 | 선명한 색이 표현 범위를 넘을 때 부드럽게 눌러 줍니다(Look-based 엔진). |
 
 ### Film Engine

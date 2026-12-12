@@ -391,6 +391,31 @@ static const LookSet* const kLooks[kNumLooks] = {nullptr, kLookClean, kLookIdeal
     kLookPortra400, kLookVision3500T, kLookVelvia50, kLookCinestill800T, kLookTriX400, kLookEterna500T,
     kLookHP5, kLookDoubleX, kLookVista200, kLookFullFrame35, kLookNeonDusk, kLookSunFaded, kLookSilverAsh, kLookGoldenHaze, kLookColdSteel, kLookPastelPop, kLookCleanWhite, kLookMintPastel};
 
+// A new instance starts on this Look (Vision3 500T: Look 7, negStock 16 = Kodak Vision3 500T). The parameter defaults in kDefs stay
+// the 1.4.1 ones (Custom, Neutral, ...): a host may leave values at their default out of a saved project, so changing a default
+// could change what an older project shows. Instead the plug-in applies this Look when an instance is created with every value
+// still at its default (see allAtDefaults and the FilmEmulator constructor). Old instances that were never changed from the
+// defaults look the same as a new one, so they start on this Look too; any other old instance keeps its values.
+static const int kDefaultLook = 7;
+
+// Is v the default of this parameter? (menus and check boxes compare as whole numbers; push buttons and text always count as default)
+inline bool isDefaultValue(const ParamDef& d, double v) {
+    if (d.type == PT_D) { const double e = v - d.def; return e < 1e-9 && e > -1e-9; }
+    if (d.type == PT_B || d.type == PT_C) return (long)(v + (v < 0 ? -0.5 : 0.5)) == (long)(d.def + 0.5);
+    return true;
+}
+// true when every value parameter is at its default. get(def, value) returns false for a parameter that carries keyframes
+// (that counts as changed).
+template <class Get> bool allAtDefaults(Get get) {
+    for (size_t i = 0; i < kNumDefs; ++i) {
+        const ParamDef& d = kDefs[i];
+        if (d.type != PT_D && d.type != PT_B && d.type != PT_C) continue;
+        double v = 0;
+        if (!get(d, v) || !isDefaultValue(d, v)) return false;
+    }
+    return true;
+}
+
 // Shown menu position -> the numbering the engine uses (Source: srcSpace, Stock: negStock). The shown menus are sorted for the user; the
 // hidden parameters keep the old numbers, so saved projects and the Looks are unchanged. Sorting is natural (numbers by value:
 // Vision3 50D, 200T, 250D, 500T).
