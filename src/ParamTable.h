@@ -128,8 +128,8 @@ static const ParamDef kDefs[] = {
     {PT_B, "grainAutoTime", "Automatic Time Offset", "grpGrain", 1, 0, 0, nullptr},
     {PT_D, "grainTimeOffset", "Time Offset", "grpGrain", 0, 0, 10000, nullptr},   // only shown when the automatic offset is off
     // after 1.4.1, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
-    // Density = on the developed negative's density, growing with it (default for new instances, see kDefaultGrainModel)
-    {PT_C, "grainModel", "Grain Model", "grpGrain", 0, 0, 0, "Exposure|Density"},
+    // Density = on the developed negative's density (the default)
+    {PT_C, "grainModel", "Grain Model", "grpGrain", 1, 0, 0, "Exposure|Density"},
     // ---- dust (sub-group of Grain), with hair and scratches
     {PT_B, "dustEnable", "Enabled", "grpDust", 0, 0, 0, nullptr},                 // writes dustStyle (see changedParam)
     {PT_C, "dustLevel", "Style", "grpDust", 3, 0, 0, DUST_LEVELS},
@@ -402,9 +402,6 @@ static const LookSet* const kLooks[kNumLooks] = {nullptr, kLookClean, kLookIdeal
 // still at its default (see allAtDefaults and the FilmEmulator constructor). Old instances that were never changed from the
 // defaults look the same as a new one, so they start on this Look too; any other old instance keeps its values.
 static const int kDefaultLook = 7;
-// A new instance also starts on the Density grain model (after 1.4.1). Its kDefs default stays Exposure, so an older project saved
-// without that parameter keeps its grain.
-static const int kDefaultGrainModel = 1;
 
 // Is v the default of this parameter? (menus and check boxes compare as whole numbers; push buttons and text always count as default)
 inline bool isDefaultValue(const ParamDef& d, double v) {

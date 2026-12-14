@@ -497,7 +497,9 @@ int main(int argc, char** argv) {
         }
         for (size_t a = 0; a < outs.size(); ++a) for (size_t b2 = a + 1; b2 < outs.size(); ++b2) {
             double diff = 0; for (size_t i = 0; i < outs[a].size(); ++i) diff += std::fabs(outs[a][i] - outs[b2][i]);
-            ok &= diff / outs[a].size() > 0.015;
+            // 0.014: Neon Dusk vs Golden Haze measure 0.0149 with the Density grain (0.0156 with the Exposure grain, 0.0131
+            // without grain): the closest pair, about as far apart as before
+            ok &= diff / outs[a].size() > 0.014;
         }
         std::printf("original looks (Neon Dusk, Sun-Faded, Silver Ash, Golden Haze, Cold Steel, Pastel Pop, Clean White, Mint Pastel): complete, in range, finite and different from each other %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
@@ -1549,7 +1551,7 @@ int main(int argc, char** argv) {
         auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return -1; };
         film::Params b; b.engineMode = 1; b.mode = film::MODE_NEG_ONLY; b.instanceSeed = 31; b.time = 2; b.grainStrength = 1.0f;
         bool ok = true;
-        film::Params e = b, d = b; d.grainModel = 1;
+        film::Params e = b, d = b; e.grainModel = 0; d.grainModel = 1;
         e.negStock = d.negStock = stockIdx("Kodak Vision3 500T");                                      // Vision3 500T (dye)
         const double e0 = rel(e, 0.0f), e3 = rel(e, 3.0f), eu = rel(e, -4.0f);
         const double d0 = rel(d, 0.0f), d3 = rel(d, 3.0f), du = rel(d, -4.0f);
@@ -1572,14 +1574,14 @@ int main(int argc, char** argv) {
         bool same = true;
         for (int m = 0; m < 2; ++m) {
             film::Params l = b; l.engineMode = 0; l.mode = m ? film::MODE_HG_ONLY : film::MODE_FULL; l.negStock = 16;
-            film::Params l1 = l; l1.grainModel = 1;
+            l.grainModel = 0; film::Params l1 = l; l1.grainModel = 1;
             const int GW = 64, GH = 32; std::vector<float> src((size_t)GW * GH * 4, 0.3f), o0(src.size()), o1(src.size());
             film::renderFrame(l, src.data(), o0.data(), GW, GH); film::renderFrame(l1, src.data(), o1.data(), GW, GH);
             for (size_t i = 0; i < o0.size(); ++i) same &= o0[i] == o1[i];
         }
         ok &= same;
-        // saved projects: the parameter's default stays Exposure; new instances start on Density
-        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "grainModel")) ok &= film::kDefs[i].def == 0 && film::kDefaultGrainModel == 1;
+        // Density is the default (parameter and engine)
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "grainModel")) ok &= film::kDefs[i].def == 1 && film::Params().grainModel == 1;
         std::printf("density grain (after 1.4.1): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
                     "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
                     eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");

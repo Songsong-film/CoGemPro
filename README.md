@@ -162,7 +162,7 @@ Remjet 종류와 아우라.
 | Desqueeze | 1 ~ 2 | 1 | 입자를 세로 방향으로 늘립니다(1 = 그대로). 아나모픽 영상에서 입자 모양을 맞출 때 사용합니다. |
 | Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 켜면 클립마다 그레인 패턴이 달라지도록 시작 위치를 자동으로 정합니다. 끄면 Time Offset으로 직접 정합니다. |
 | Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치. 자동 오프셋이 꺼져 있을 때만 보입니다. |
-| Grain Model | Exposure / Density | Exposure (새로 넣으면 Density) | Physical density 엔진에서 그레인이 생기는 자리. **Exposure**는 이전처럼 노출에 그레인을 넣고, **Density**는 현상된 네거티브의 농도에 넣습니다(아래 설명). Look-based 엔진, Halation & Grain Only, Camcorder, Print 모드에서는 쓰이지 않아 비활성화됩니다. |
+| Grain Model | Exposure / Density | Density | Physical density 엔진에서 그레인이 생기는 자리. **Exposure**는 이전처럼 노출에 그레인을 넣고, **Density**는 현상된 네거티브의 농도에 넣습니다(아래 설명). Look-based 엔진, Halation & Grain Only, Camcorder, Print 모드에서는 쓰이지 않아 비활성화됩니다. |
 
 **Bleach Bypass 그레인(1.4.0)**: Film Stock을 Bleach Bypass로 고르면 그레인도 블리치 바이패스 그레인으로 바뀝니다. 블리치 바이패스는 현상에서 표백을 건너뛰어 은이 염료와 함께 필름에 남습니다. 남은 은 입자는 염료 구름보다 작고 가장자리가 날카로우며 색이 없고, 농도가 높은 곳일수록 많습니다. 퍼센트는 남긴 은의 비율이며, 높을수록 다음처럼 바뀝니다.
 
@@ -483,7 +483,7 @@ Halation Style, Grain Gauge, Bloom Gauge, Damage Gauge는 같은 다섯 포맷�
 
 ## 12. 저장된 프로젝트와 호환성
 - **1.4.0 변경**: Camcorder 그룹이 Print 아래로 옮겨졌고(저장된 설정에는 영향 없음), 먼지, 머리카락, 스크래치의 양이 이전의 절반이 되었습니다. 이전 프로젝트에서 같은 설정이라도 흠집이 절반만 나옵니다.
-- **Grain Model(다음 버전)**: 파라미터 기본값은 Exposure이므로 이전 프로젝트는 이전 그레인으로 열립니다. 새로 넣은 플러그인만 Density로 시작합니다(아무 값도 바꾸지 않고 저장한 이전 인스턴스도 새것으로 보아 Density로 열립니다). Resolve에서 효과를 초기화하면 Exposure로 돌아갑니다.
+- **Grain Model(다음 버전)**: 기본값이 Density입니다. 이전 버전에서 저장한 Physical density 프로젝트는 호스트가 이 파라미터를 저장하지 않았으므로 Density 그레인으로 열립니다. 이전 그레인이 필요하면 Exposure를 고르면 됩니다.
 - 파라미터 ID와 메뉴 항목 순서는 바꾸지 않고, 새 항목은 메뉴 맨 뒤에 추가하는 방식으로 만들었습니다. 그래서 이전 버전에서 저장한 프로젝트의 설정이 유지됩니다.
 - Halation과 Grain 메뉴를 재구성하면서 다음 이전 파라미터는 **숨겨진 채로 남아 있습니다**: Halation Sharpness(이전 범위 0~1), Grain의 Shadows / Midtones / Highlights / Softness / Saturation(이전 범위), Gauge / ISO / Dust 메뉴. Grain Style과 Dust Enabled / Style 메뉴가 이 값들을 대신 써 줍니다.
 - 이전에 저장한 프로젝트에서 **Halation Sharpness와 Grain의 Shadows / Midtones / Highlights / Softness / Saturation에 바꿔 둔 값은 새 슬라이더로 옮겨지지 않고 기본값으로 돌아갑니다.** 이전에 정한 Gauge, ISO, Dust 단계는 그대로 적용되고, 프로젝트를 열 때 화면의 Style, Gauge, Dust Enabled / Style 메뉴도 그 값으로 맞춰집니다.
@@ -518,7 +518,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전 (1.4.1 이후)
-- **밀도 도메인 그레인(Grain > Grain Model)**: Physical density 엔진에 그레인을 현상된 네거티브의 농도에 넣는 **Density** 모델을 추가했습니다. 컬러 필름과 XP2 Super는 노출과다에서 곱고 노출부족에서 거칠어지며, 일반 흑백 필름은 노출과다에서 거칠어집니다(Grain 절 설명). 새로 넣은 플러그인은 Density로 시작하고, 이전 프로젝트는 Exposure(이전 그레인)로 열립니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
+- **밀도 도메인 그레인(Grain > Grain Model)**: Physical density 엔진에 그레인을 현상된 네거티브의 농도에 넣는 **Density** 모델을 추가했습니다. 컬러 필름과 XP2 Super는 노출과다에서 곱고 노출부족에서 거칠어지며, 일반 흑백 필름은 노출과다에서 거칠어집니다(Grain 절 설명). 기본값은 Density이며, 이전 방식은 Exposure로 고를 수 있습니다. 이전 프로젝트도 Density로 열립니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
 - **모든 Look에서 Weave, Breath, Dust, Hair, Scratches를 끔**: Look을 고르면 이 다섯 효과가 Off로 설정됩니다(Vision3 500T 기본 룩 포함; 전에는 Full 35mm, 16mm, 8mm, Vision3 500T, Trix, HP5, Double-X, Vista, Sun-Faded, Silver Ash 등이 켜 두었습니다). 컨트롤은 그대로 있어 필요하면 직접 켭니다. 저장된 프로젝트의 값은 바뀌지 않고, Look 메뉴를 다시 고를 때부터 적용됩니다.
 - **기본 룩을 Vision3 500T로**: 새로 넣은 플러그인이 Look 메뉴에서 Vision3 500T를 고른 것과 같은 상태로 시작합니다(Stock Kodak Vision3 500T, Physical density). 파라미터 기본값(Look Custom, Stock Neutral 등)은 바꾸지 않았습니다. 호스트가 기본값과 같은 값을 프로젝트에 저장하지 않으면 기본값을 바꾸는 순간 이전 프로젝트의 그림이 바뀔 수 있기 때문입니다. 대신 인스턴스가 만들어질 때 모든 값이 기본값이면(키프레임 없음) 새로 넣은 것으로 보고 룩을 적용합니다. 값을 하나라도 바꾼 이전 프로젝트는 그대로 열리고, 아무것도 바꾸지 않고 저장한 이전 인스턴스만 Vision3 500T로 열립니다. Resolve에서 효과를 초기화(Reset)하면 파라미터 기본값(Custom, Neutral)으로 돌아갑니다.
 - **출력 옵션 추가(Print > System, Physical density > Print / Scan)**: 두 엔진 모두에 **Linear**(장면 기준 선형), **Cineon Film Log**(Kodak Cineon 로그 코드값), **Fujifilm Eterna-CP 3513DI** 프린트 필름, **Kodak Endura Premier** 인화지를 추가했고, Look-based 엔진에는 **Kodak 2383**도 넣었습니다. 새로 넣은 플러그인은 두 메뉴 모두 Kodak 2383으로 시작합니다(Print > System 기본값 Cinema → Kodak 2383; 룩은 지금처럼 System을 Cinema로 둠). 기존 항목은 번호와 결과가 그대로이고(main과 비트 단위로 같음 확인) 새 항목은 메뉴 끝에 붙어 저장된 프로젝트는 바뀌지 않습니다. 3513DI는 Fujifilm 영화 필름 매뉴얼의 특성곡선(Status A)을 쓰고, 매뉴얼에 분광 감도와 염료 농도가 없어 2383의 것을 빌렸습니다(추정). Endura는 Kodak E-4070의 특성곡선, 분광 감도, 염료 농도를 모두 썼고 D50 관찰 광원 기준으로 화면에 맞췄습니다. 두 PDF는 사용자가 제공했습니다. Look-based 엔진의 프린트 필름 출력은 그 엔진의 선형 이미지를 기준 네거티브(감마 0.87)로 보고 인화합니다. Linear / Cineon / 스캔에서는 Print Contrast, Preflash, Print Bleach Bypass가, Cineon에서는 Output 메뉴가 비활성화됩니다.

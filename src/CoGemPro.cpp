@@ -57,7 +57,6 @@ public:
         lastLook_ = film::kDefaultLook;                           // first, so the menu change below is not taken as a new pick
         fetchChoiceParam("lookPreset")->setValue(film::kDefaultLook);
         applyLookValues(film::kDefaultLook);
-        fetchChoiceParam("grainModel")->setValue(film::kDefaultGrainModel);
     }
 
     // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode; Print hides it (see below)
