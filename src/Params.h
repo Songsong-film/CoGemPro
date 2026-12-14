@@ -34,6 +34,7 @@ struct Params {
     float physicalNegContrast = 1.0f;
     float physicalPrintExposure = 0.0f;
     float physicalPrintContrast = 1.0f;
+    int   physicalMtf = 1;              // film sharpness: 0 off, 1 the stock's datasheet MTF (scatter + adjacency effect)
     float physicalDir = 0.0f;           // 1.4.0: DIR couplers (0..1)
     float physicalDirSize = 2.0f;       // their diffusion, px at 1920 wide (0 = none)
     float physicalNegBleach = 0.0f;     // negative bleach bypass (0..1)

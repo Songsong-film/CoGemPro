@@ -83,6 +83,7 @@ public:
         // Print Contrast, Preflash and Print Bleach Bypass act on a print film only (not the scan / Linear / Cineon outputs)
         const bool printFilm = film::physicalOutKind(printStock) == film::PHYS_OUT_PRINT;
         fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printFilm);
+        fetchChoiceParam("physicalMtf")->setEnabled(physNeg);
         fetchDoubleParam("physicalDir")->setEnabled(physNeg);
         fetchDoubleParam("physicalDirSize")->setEnabled(physNeg);
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);

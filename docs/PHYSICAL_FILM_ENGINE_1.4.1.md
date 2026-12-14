@@ -61,3 +61,38 @@ before the halation is added (the tried version took it after, so the aura grew 
 - CUDA and Metal source translation tests: pass.
 - CUDA mock backend tests: pass.
 - Real CUDA / OpenCL / Metal device execution, Resolve OpenFX host integration and hardware render performance remain unverified in this environment.
+
+## After 1.4.1 – film sharpness (MTF) from the datasheets
+
+**Film Sharpness (MTF)** (Physical Film Engine, Off / Datasheet, default Datasheet) gives each emulsion layer the MTF charted on
+its stock's datasheet. Two mechanisms, in the order they happen on film:
+
+1. **Light scatter** in the layer blurs its exposure (before development): `S(f) = exp(-2 pi^2 g^2 f^2) / (1 + (2 pi a f)^2)`,
+   an exponential line spread of length `a` (the usual turbid-layer form) cascaded with a gaussian `g`. The engine blurs the
+   exponential part as two gaussians, `w G(c1 a) + (1 - w) G(c2 a)` (fitted once in gen.py; max error 0.011 in response).
+2. **Adjacency effect** of development sharpens the layer's density (after development): `d + k (d - blur_s(d))`, response
+   `1 + k (1 - exp(-2 pi^2 s^2 f^2))`: the part of a datasheet MTF above 100 % at low frequencies.
+
+Between them the measured stocks' interimage spreads the layers' log exposures (gen.py fit_interimage), which mixes the
+layers' scatter; the per-layer charts are therefore fitted jointly through it (gen.py mtf_layers / fit_mtf), so the engine's
+own response reproduces each charted curve. Bounds: `k <= 1`, `10 <= s <= 150 um`. The film's size in pixels follows the
+Grain Gauge (frame width 5.79 / 12.52 / 24.89 / 36 / 52.48 mm = the image width). Blurs are 3-pass boxes with a fractional
+radius of exactly the gaussian's variance, the same on the CPU and the GPU.
+
+**Data** (`tools/filmdata/mtf.py` -> `data/mtf.json`, log-log charts calibrated on their frame and refitted to their own grid
+lines): per layer R / G / B – Kodak Vision3 50D, 250D, 200T, 500T, Portra 160 / 400 / 800, Ektar 100, Ektachrome E100; one
+curve (all layers alike) – T-Max 100, T-Max 400, Tri-X, Double-X, Fujichrome Velvia 50, Provia 100F, Fujicolor Pro 400H.
+Raster-only charts (Vision3 250D / 50D, Double-X, Provia 100F) are traced from the image; on the 50D chart the three curves
+cross twice, so its curves are snapped to guides read through the crossings (the line that keeps its slope) – the least
+certain reading. Stocks without a chart borrow one (stocks.py mtf_from; estimates by kind and speed), and the stocks without
+a datasheet use Vision3 500T (colour) or Tri-X (black-and-white).
+
+**Validation**: the fits are within a few percent of the charts (log response rms 0.005–0.025, gen.py report).
+`tests/test_engine.cpp` renders low-contrast gratings through the whole engine (Negative mode) and finds the responses within
+0.035 of the fitted model at 5–40 c/mm for all three layers of Vision3 500T, uniform areas unchanged, the adjacency borders at
+an edge, and less softening on a larger gauge; `tests/test_gpu.cpp`, the dialect and CUDA mock tests cover the new kernels
+(`k_phys_expose`, `k_phys_develop`, `k_phys_adj`).
+
+Not claimed: the charts are for the manufacturer's standard process and exposure level; the adjacency effect depends on
+development (agitation, developer) and density level, which the model keeps fixed; the camera image's own sharpness comes
+before the film's and is not removed.

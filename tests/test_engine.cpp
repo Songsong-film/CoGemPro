@@ -1086,7 +1086,7 @@ int main(int argc, char** argv) {
                     if (fr > 0.0f) { const int xl = x - r - 1, xr = x + r + 1; v += (double)fr * ((double)a[xl < 0 ? 0 : xl] + (double)a[xr >= W ? W - 1 : xr]); }
                     o[x] = (float)(v * inv);
                     const int xa = x + r + 1, xb = x - r;
-                    s += a[xa >= W ? W - 1 : xa] - a[xb < 0 ? 0 : xb];
+                    s += (double)a[xa >= W ? W - 1 : xa] - (double)a[xb < 0 ? 0 : xb];   // 1.4.1+: the step in double too
                 }
             }
         };
@@ -1585,6 +1585,86 @@ int main(int argc, char** argv) {
         std::printf("density grain (after 1.4.1): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
                     "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
                     eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Film Sharpness (MTF) (after 1.4.1, physical engine): each layer's datasheet MTF, light scatter on the layer exposure and
+    // the adjacency effect on its density. Measured on low-contrast sine gratings in Negative mode (the scan of the negative):
+    // the response with / without, per frequency, against the fitted model of the stock's own chart (gen.py: the chart within a
+    // few %), with the frame's pixels per micrometre from the gauge; uniform areas unchanged; an edge gets the adjacency
+    // effect's dark / bright borders; a bigger gauge (more pixels per mm of film) softens a pixel-sized detail less.
+    {
+        bool ok = true;
+        auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return -1; };
+        film::Params b; b.engineMode = 1; b.srcSpace = film::SRC_LINEAR709; b.mode = film::MODE_NEG_ONLY; b.grainEnable = false; b.halEnable = false;
+        b.dustStyle = 0; b.bloomEnable = false; b.weaveStyle = 0; b.fineDetail = 0.0f; b.coarseDetail = 0.0f; b.grainGauge = 0;   // 8mm: 0.33 px / um at 1920
+        b.negStock = stockIdx("Kodak Vision3 500T");
+        const film::MeasuredStock* ms = film::physicalMeasured("Kodak Vision3 500T");
+        ok &= ms != nullptr && film::Params().physicalMtf == 1;
+        const int W = 1920, H = 2;
+        const double pxPerMm = W / film::kGaugeFrameMm[0];
+        auto grating = [&](const film::Params& p, double f, int ch) {          // response amplitude of channel ch at f c/mm
+            std::vector<float> src((size_t)W * H * 4), o(src.size());
+            const double w = 2.0 * M_PI * f / pxPerMm;
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                const float v = (float)(0.18 * (1.0 + 0.04 * std::sin(w * x)));
+                float* q = &src[((size_t)y * W + x) * 4]; q[0] = q[1] = q[2] = v; q[3] = 1.0f;
+            }
+            film::renderFrame(p, src.data(), o.data(), W, H);
+            double sc = 0, cc = 0, n = 0, mean = 0;
+            for (int x = 200; x < W - 200; ++x) { mean += o[(size_t)x * 4 + ch]; n += 1; }
+            mean /= n;                                                         // (the window is not a whole number of periods)
+            for (int x = 200; x < W - 200; ++x) { const double v = o[(size_t)x * 4 + ch] - mean; sc += v * std::sin(w * x); cc += v * std::cos(w * x); }
+            return std::sqrt(sc * sc + cc * cc) * 2.0 / n;
+        };
+        auto model = [&](int c, double f) {                                   // gen.py mtf_layers: scatter, interimage, adjacency
+            auto S = [&](int l) { const float* m = ms->mtf[l];
+                return std::exp(-2.0 * M_PI * M_PI * std::pow(m[1] * 1e-3 * f, 2)) / (1.0 + std::pow(2.0 * M_PI * m[0] * 1e-3 * f, 2)); };
+            const double ii = ms->interimage, mean = (S(0) + S(1) + S(2)) / 3.0;
+            const float* m = ms->mtf[c];
+            return ((1.0 + ii) * S(c) - ii * mean) * (1.0 + m[2] * (1.0 - std::exp(-2.0 * M_PI * M_PI * std::pow(m[3] * 1e-3 * f, 2))));
+        };
+        film::Params off = b; off.physicalMtf = 0;
+        std::string rep;
+        double worst = 0;
+        for (double f : {5.0, 10.0, 20.0, 40.0})
+            for (int c = 0; c < 3; ++c) {
+                const double r = grating(b, f, c) / grating(off, f, c), m = model(c, f);
+                worst = std::max(worst, std::fabs(r - m));
+                if (c == 1) { char t[64]; std::snprintf(t, sizeof t, " %g: %.3f (model %.3f)", f, r, m); rep += t; }
+            }
+        ok &= worst < 0.04;
+        // uniform field: unchanged
+        double flat = 0;
+        {
+            std::vector<float> src((size_t)64 * 16 * 4), a(src.size()), e(src.size());
+            for (size_t i = 0; i < src.size(); ++i) src[i] = (i % 4 == 3) ? 1.0f : 0.3f;
+            film::renderFrame(b, src.data(), a.data(), 64, 16); film::renderFrame(off, src.data(), e.data(), 64, 16);
+            for (size_t i = 0; i < a.size(); ++i) flat = std::max(flat, (double)std::fabs(a[i] - e[i]));
+        }
+        ok &= flat < 1e-5;
+        // edge: the scan (Negative mode) is a positive; next to the edge the dark side gets darker and the bright side brighter
+        float ed[4];
+        {
+            std::vector<float> src((size_t)W * H * 4), a(src.size()), e(src.size());
+            for (int i = 0; i < W * H; ++i) { const float v = (i % W) < W / 2 ? 0.06f : 0.6f; src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = v; src[4 * i + 3] = 1.0f; }
+            film::renderFrame(b, src.data(), a.data(), W, H); film::renderFrame(off, src.data(), e.data(), W, H);
+            const int x0 = W / 2, d = 12;                                    // 12 px = 36 um: inside the adjacency length, past the scatter
+            ed[0] = a[4 * (x0 - d) + 1]; ed[1] = e[4 * (x0 - d) + 1]; ed[2] = a[4 * (x0 + d) + 1]; ed[3] = e[4 * (x0 + d) + 1];
+            ok &= ed[0] < ed[1] - 0.002f && ed[2] > ed[3] + 0.002f;
+            ok &= std::fabs(a[4 * 100 + 1] - e[4 * 100 + 1]) < 1e-5f && std::fabs(a[4 * (W - 100) + 1] - e[4 * (W - 100) + 1]) < 1e-5f;
+        }
+        // gauge: a detail of a fixed pixel size (6 px period) is softened less on 65mm than on 8mm
+        double g8, g65;
+        {
+            const double f8 = pxPerMm / 6.0;                                  // c/mm on 8mm for a 6 px period
+            film::Params p65 = b; p65.grainGauge = 4; film::Params o65 = off; o65.grainGauge = 4;
+            g8 = grating(b, f8, 1) / grating(off, f8, 1);
+            g65 = grating(p65, f8, 1) / grating(o65, f8, 1);                 // same pixel frequency (grating() takes c/mm on 8mm)
+            ok &= g8 < g65 - 0.1 && g65 < 1.0 + 0.35;                              // at most the adjacency boost (k <= 0.35 here)
+        }
+        std::printf("film MTF (after 1.4.1): Vision3 500T on 8mm, green layer response%s; all layers within %.3f of the model; flat %.1e; "
+                    "edge %.3f | %.3f (Off %.3f | %.3f); 6 px detail 8mm %.3f, 65mm %.3f %s\n",
+                    rep.c_str(), worst, flat, ed[0], ed[2], ed[1], ed[3], g8, g65, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // NaN / infinite input pixels (a broken upstream node or file): no crash (a NaN used to index the datasheet curve tables

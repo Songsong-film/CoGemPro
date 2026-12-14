@@ -5,7 +5,10 @@
 // matrix and the print's dye -> display model from the dye spectra (print correction). Stocks without a datasheet (style
 // presets, Reala Ace, Classic Neg, Lomography, Agfa, Rollei) keep their preset translation (artistic, not measured).
 // The print is a measured print film (Kodak 2383 by default) for every stock; or a scan, scene-linear or Cineon log output.
-// The GPU kernels (k_phys_layers / k_phys_dir / k_phys_finish, the physical branches of k_output) use the same equations; the
+// Film sharpness: each layer's MTF from its datasheet chart (tools/filmdata/mtf.py, gen.py): light scatter blurs the layer's
+// exposure before development, the adjacency effect of development sharpens its density after (see physicalNegAdjacency).
+// The GPU kernels (k_phys_expose / k_phys_develop / k_phys_adj / k_phys_dir / k_phys_finish, the physical branches of
+// k_output) use the same equations; the
 // per-stock constants are computed here once per frame (physicalNegSetup / physicalPrintSetup) and handed to both.
 // Development and printing effects (own formulation; concepts from photographic practice): push / pull development,
 // DIR-coupler inhibition between and within layers (with diffusion: adjacency / edge effects), negative and print bleach
@@ -114,6 +117,7 @@ struct PhysNeg {
     float greyD[3];   // density of the grey at normal exposure and development (timing; scan pivot)
     float sref[3], sslope[3];    // positive scan pivot: grey density and its slope (density per stop)
     float toe[3];     // where each layer's curve leaves D-min (curve input: stops x contrast); exposure below it is floored
+    float mtf[3][4];  // per layer: scatter a, g and adjacency k, s (micrometres on the film; FilmProfiles.h MeasuredStock::mtf)
 };
 
 // Exposure floor of the layers: 3 stops under the toe, where a layer develops no density (so deep-shadow ramps stay strictly rising), so it can neither take up nor give off any more
@@ -168,9 +172,11 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     for (int k = 0; k < 9; ++k) n.mix[k] = s.mix[k];
     for (int k = 0; k < 3; ++k) n.monoW[k] = s.monoW[k];
     n.mono = s.mono;
+    for (int c = 0; c < 3; ++c) for (int k = 0; k < 4; ++k) n.mtf[c][k] = kMtfGeneric[s.mono ? 1 : 0][c][k];
     if (n.meas) {                     // datasheet: the curves and the exposure matrix carry the stock; dyes as measured
         const MeasuredStock& m = *n.meas;
         for (int k = 0; k < 9; ++k) { n.expMat[k] = m.expMat[k]; n.mix[k] = (k % 4 == 0) ? 1.0f : 0.0f; }
+        for (int c = 0; c < 3; ++c) for (int k = 0; k < 4; ++k) n.mtf[c][k] = m.mtf[c][k];
         n.exposure += m.speed;
         n.xt = -m.interimage; n.sat = 1.0f;          // interimage: layer exposures spread from their mean (see below)
         for (int c = 0; c < 3; ++c) {
@@ -203,12 +209,20 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     return n;
 }
 
-// 1) exposure -> developed density of each emulsion layer (before couplers / dyes). rgb: scene-linear in, layer density out.
-inline void physicalNegLayers(const PhysNeg& n, float* rgb) {
+// 1a) scene-linear light -> the exposure each emulsion layer receives (linear; the preset translation reads the channels as
+// they are), never below zero (no negative light: 1b reads it as "none" anyway, and the scatter blur must not spread a
+// negative camera value into its neighbours). Light scatter in the layers (film MTF) blurs these planes before 1b.
+inline void physicalNegExpose(const PhysNeg& n, float* rgb) {
+    float e[3] = {rgb[0], rgb[1], rgb[2]};
+    if (n.meas)
+        for (int c = 0; c < 3; ++c) e[c] = n.expMat[c * 3] * rgb[0] + n.expMat[c * 3 + 1] * rgb[1] + n.expMat[c * 3 + 2] * rgb[2];
+    for (int c = 0; c < 3; ++c) rgb[c] = std::max(e[c], 0.0f);
+}
+// 1b) layer exposure -> developed density of each emulsion layer (before couplers / dyes).
+inline void physicalNegDevelop(const PhysNeg& n, float* rgb) {
     float st[3];
     if (n.meas) {
-        float e[3];
-        for (int c = 0; c < 3; ++c) e[c] = n.expMat[c * 3] * rgb[0] + n.expMat[c * 3 + 1] * rgb[1] + n.expMat[c * 3 + 2] * rgb[2];
+        const float* e = rgb;
         for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(e[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
         // Interimage: the layers' spectral overlap (expMat) mutes colour; films offset it with inhibitor couplers acting
         // between layers. Datasheets chart neutral exposures only, so the strength is the model's estimate per stock
@@ -223,6 +237,15 @@ inline void physicalNegLayers(const PhysNeg& n, float* rgb) {
     for (int c = 0; c < 3; ++c)
         rgb[c] = physicalCharacteristic(st[c] * (1.0f - n.xt) + avg * n.xt, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
 }
+// 1) both: scene-linear in, layer density out (no film MTF: a uniform area, or Film Sharpness Off)
+inline void physicalNegLayers(const PhysNeg& n, float* rgb) { physicalNegExpose(n, rgb); physicalNegDevelop(n, rgb); }
+
+// 1c) adjacency (edge) effect of development, per layer: next to a dense area the developer is exhausted and its by-products
+// restrain development; next to a thin one fresh developer diffuses in. A layer's density gains k times its difference from
+// its own surroundings (b: the density blurred over the diffusion length s): d + k (d - b). Its frequency response,
+// 1 + k (1 - exp(-2 pi^2 s^2 f^2)), is the part of the datasheet MTF above 100 %. Uniform areas are unchanged; never below
+// D-min.
+inline float physicalNegAdjacency(float d, float b, float k, float dMin) { return std::max(dMin, d + k * (d - b)); }
 
 // 2) DIR couplers: where a layer develops it releases inhibitor, which holds back development in its own layer (weight 1/2)
 // and the two others (1/4 each), after diffusing over a small distance. d: layer densities, b: the same blurred by the

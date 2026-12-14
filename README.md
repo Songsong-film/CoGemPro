@@ -518,6 +518,8 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전 (1.4.1 이후)
+- **필름 선예도(Physical Film Engine > Film Sharpness (MTF))**: 각 스톡 데이터시트의 MTF 차트(16장)를 읽어 층별 광산란과 현상 인접 효과로 재현합니다. 기본값 Datasheet, 크기는 Grain Gauge를 따릅니다(Physical Film Engine의 "필름 선예도" 절). 엔진 렌더의 응답이 차트 맞춤 모델과 0.035 이내로 일치함을 테스트로 확인했습니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
+- **CPU 블러 정밀도**: 박스 블러의 누적 합이 아주 밝은 픽셀(예: 65504)을 지난 뒤 같은 줄의 어두운 값의 자릿수를 잃던 문제를 고쳤습니다(GPU는 이미 보정 합산을 씀).
 - **밀도 도메인 그레인(Grain > Grain Model)**: Physical density 엔진에 그레인을 현상된 네거티브의 농도에 넣는 **Density** 모델을 추가했습니다. 컬러 필름과 XP2 Super는 노출과다에서 곱고 노출부족에서 거칠어지며, 일반 흑백 필름은 노출과다에서 거칠어집니다(Grain 절 설명). 기본값은 Density이며, 이전 방식은 Exposure로 고를 수 있습니다. 이전 프로젝트도 Density로 열립니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
 - **모든 Look에서 Weave, Breath, Dust, Hair, Scratches를 끔**: Look을 고르면 이 다섯 효과가 Off로 설정됩니다(Vision3 500T 기본 룩 포함; 전에는 Full 35mm, 16mm, 8mm, Vision3 500T, Trix, HP5, Double-X, Vista, Sun-Faded, Silver Ash 등이 켜 두었습니다). 컨트롤은 그대로 있어 필요하면 직접 켭니다. 저장된 프로젝트의 값은 바뀌지 않고, Look 메뉴를 다시 고를 때부터 적용됩니다.
 - **기본 룩을 Vision3 500T로**: 새로 넣은 플러그인이 Look 메뉴에서 Vision3 500T를 고른 것과 같은 상태로 시작합니다(Stock Kodak Vision3 500T, Physical density). 파라미터 기본값(Look Custom, Stock Neutral 등)은 바꾸지 않았습니다. 호스트가 기본값과 같은 값을 프로젝트에 저장하지 않으면 기본값을 바꾸는 순간 이전 프로젝트의 그림이 바뀔 수 있기 때문입니다. 대신 인스턴스가 만들어질 때 모든 값이 기본값이면(키프레임 없음) 새로 넣은 것으로 보고 룩을 적용합니다. 값을 하나라도 바꾼 이전 프로젝트는 그대로 열리고, 아무것도 바꾸지 않고 저장한 이전 인스턴스만 Vision3 500T로 열립니다. Resolve에서 효과를 초기화(Reset)하면 파라미터 기본값(Custom, Neutral)으로 돌아갑니다.
@@ -686,9 +688,22 @@ spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다
 | Print Preflash (%) | 0 ~ 10 | 프린트에 회색 노출의 몇 %를 고르게 미리 노광합니다. 하이라이트가 농도를 얻어 부드럽게 눌립니다. |
 | Print Bleach Bypass | 0 ~ 1 | 프린트에 은을 남깁니다. 검은색이 더 깊어지고 대비가 오르며 색이 빠집니다. |
 
-Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출을 자동으로 맞춰 회색이 원래 밝기로 프린트되게 하고, 2383 프린트에서만 씁니다(스캔에는 프린트가 없음). 네거티브 쪽 항목(DIR, Negative Bleach Bypass, Push/Pull)은 Full·Negative 모드에서, 프린트 쪽 항목은 Full·Print 모드에서 켜집니다. 처리 순서는 노출 → 층별 현상(Push/Pull) → DIR 억제(확산) → 염료·채도 → 은 잔류 → 프린트(프리플래시 → 프린트 곡선 → 은 잔류) → 디스플레이입니다. CPU와 GPU(CUDA·OpenCL·Metal)가 같은 식을 쓰며 패리티 테스트로 확인합니다.
+Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출을 자동으로 맞춰 회색이 원래 밝기로 프린트되게 하고, 2383 프린트에서만 씁니다(스캔에는 프린트가 없음). 네거티브 쪽 항목(DIR, Negative Bleach Bypass, Push/Pull)은 Full·Negative 모드에서, 프린트 쪽 항목은 Full·Print 모드에서 켜집니다. 처리 순서는 노출 → 층별 광산란(Film Sharpness) → 층별 현상(Push/Pull) → 인접 효과(Film Sharpness) → DIR 억제(확산) → 염료·채도 → 은 잔류 → 프린트(프리플래시 → 프린트 곡선 → 은 잔류) → 디스플레이입니다. CPU와 GPU(CUDA·OpenCL·Metal)가 같은 식을 쓰며 패리티 테스트로 확인합니다.
 - **Lab > Light Red / Green / Blue, Invert Lights:** 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 방향은 Look-based 엔진과 같습니다(Invert Lights 포함).
 - **Use GPU:** 활성화하면 호스트 GPU 또는 플러그인 GPU 렌더러를 사용합니다. CUDA, OpenCL, Metal이 지원되며 실패 시 CPU 경로로 폴백합니다.
+
+### 필름 선예도 Film Sharpness (MTF) (다음 버전)
+
+**Film Sharpness (MTF)**: Off / Datasheet, 기본 Datasheet. 각 스톡 데이터시트의 MTF 차트를 층(R/G/B)별로 재현합니다. 두 가지가 합쳐진 결과입니다.
+
+- **광산란**: 빛이 유제 안에서 퍼져 층의 노광이 흐려집니다(현상 전, 노광에 적용). 아래층(빨강 감광층)일수록 보통 더 흐립니다.
+- **인접 효과**: 현상 중 진한 부분 옆은 현상액이 지치고 옅은 부분 옆은 새 현상액이 들어와, 경계의 진한 쪽은 더 진해지고 옅은 쪽은 더 옅어집니다(현상 후, 농도에 적용). 데이터시트 MTF가 낮은 주파수에서 100%를 넘는 부분이 이것입니다.
+
+필름 위 크기(µm)로 정해지므로 화면에서의 크기는 **Grain > Gauge**를 따릅니다(8mm 5.79mm, 16mm 12.52mm, 35mm 24.89mm, ff35mm 36mm, 65mm 52.48mm 폭을 영상 폭으로 봄). 같은 해상도라도 8mm는 많이 부드러워지고 65mm는 거의 그대로입니다. 1920 폭 Super 35에서는 산란이 1픽셀보다 작아 차이가 작고, 인접 효과(경계에서 몇 픽셀)가 주로 보입니다. 기존 DIR Diffusion은 층 사이 억제(색)를 함께 바꾸는 별도 효과로 그대로 둡니다.
+
+- 데이터: 16장의 차트를 읽었습니다(Vision3 50D / 250D / 200T / 500T, Portra 160 / 400 / 800, Ektar 100, Ektachrome E100, T-Max 100 / 400, Tri-X, Double-X, Velvia 50, Provia 100F, Pro 400H). 층별 차트는 Kodak 컬러 필름뿐이고, 흑백과 Fujifilm 시트는 한 곡선이라 세 층에 같게 씁니다. 모델은 차트에 맞춘 근사이며 대부분 로그 응답 기준 오차 2~5% 이내입니다(`tools/filmdata/gen.py` 보고).
+- 차트가 없는 스톡은 같은 계열에서 빌려 씁니다(추정): Gold 200 / Ultramax 400 → Portra 400, HP5 Plus → Tri-X, FP4 Plus / Pan F Plus / Delta 100 / Ortho Plus / Acros → T-Max 100, Delta 400 / 3200 → T-Max 400, XP2 Super → Portra 400 녹색층, Superia 400 → Pro 400H, Velvia 100 → Velvia 50, Eterna 500T / Vivid / 250D → Vision3 500T / 200T / 250D. 데이터시트가 없는 프리셋 스톡은 컬러는 Vision3 500T, 흑백은 Tri-X 값을 씁니다.
+- Physical density 엔진의 Full·Negative 모드에서만 작동합니다. 장면의 아주 밝은 점은 산란으로 주변에 조금 번집니다(할레이션과는 별개, 훨씬 좁음).
 
 ### 데이터시트 프로파일 (1.4.0)
 

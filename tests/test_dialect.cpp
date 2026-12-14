@@ -86,7 +86,7 @@ public:
     EmuDevice() {
 #define R(n) k_[#n] = wrap(n)
         R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_boxHd); R(k_boxVd); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_madd); R(k_logluma);
-        R(k_acut_apply); R(k_hal_src); R(k_halbase_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_phys_layers); R(k_phys_dir); R(k_phys_finish); R(k_noise); R(k_scale);
+        R(k_acut_apply); R(k_hal_src); R(k_halbase_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_phys_expose); R(k_phys_develop); R(k_phys_adj); R(k_phys_dir); R(k_phys_finish); R(k_noise); R(k_scale);
         R(k_grain_apply); R(k_grain_density); R(k_dust); R(k_lab); R(k_output); R(k_camc_video); R(k_camc_out);
 #undef R
     }
@@ -124,7 +124,7 @@ int main() {
     for (size_t i = 0; i < film::gpu::kNumKernels; ++i)
         if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel not translated: %s\n", film::gpu::kKernelNames[i]); ++fails; }
     const int W = 320, H = 180;
-    for (int c = 0; c < 11; ++c) {
+    for (int c = 0; c < 12; ++c) {
         film::Params p; p.instanceSeed = 3 + c; p.time = 2;
         if (c == 1) { p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_LOGC3; p.auraStrength = 0.5f; p.weaveStyle = 2; p.dustStyle = 3; }
         if (c == 2) { p.negStock = 20; p.display = film::DISP_SRGB; p.splitIntensity = 0.5f; p.fineDetail = 0.4f; }
@@ -136,6 +136,7 @@ int main() {
         if (c == 8) { p.printSystem = 5; p.negStock = 46; }                                                // Look-based 3513DI
         if (c == 9) { p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStreaks = 0.3f; p.granuleBright = 0.3f; }   // density grain (after 1.4.1)
         if (c == 10) { p.engineMode = 1; p.grainModel = 1; p.negStock = 18; p.mode = film::MODE_NEG_ONLY; }                   // density grain, B&W
+        if (c == 11) { p.engineMode = 1; p.grainGauge = 0; p.negStock = 16; p.physicalDir = 0.5f; }                             // film MTF on 8mm (after 1.4.1)
         std::vector<float> src, cpu((size_t)W * H * 4), out((size_t)W * H * 4, -9.f);
         scene(src, W, H, p.srcSpace);
         film::renderFrame(p, src.data(), cpu.data(), W, H);

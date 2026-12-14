@@ -16,6 +16,13 @@ Per measured negative / reversal stock:
                printing-band average of the dye's spectral density relative to its own band's. Printing band = printer lamp
                (3200 K) x print layer sensitivity.
   viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (peak-normalized).
+  mtf[3][4]    per layer R, G, B: {a, g, k, s} in micrometres on the film, fitted (log response, least squares) to the sheet's
+               MTF chart (data/mtf.json, mtf.py): M(f) = S(f) (1 + k (1 - A(f))); per-layer charts jointly, through the
+               stock's interimage, which spreads the layers' log exposures after the scatter (see mtf_layers). S = 1 / (1 + (2 pi a f)^2) exp(-2 pi^2 g^2 f^2):
+               light scatter in the emulsion (an exponential line spread of length a, the classic turbid-layer form, times a
+               gaussian g), acting on the layer's exposure; 1 + k (1 - A), A = exp(-2 pi^2 s^2 f^2): the adjacency (edge)
+               effect of development, acting on the developed density: d + k (d - blur_s(d)) - responses above 100 % at low
+               frequencies. Bounds: k <= 1, 10 <= s <= 150 um. A chart with one (visual) curve gives all three layers.
 Print films (stocks.py PRINTS, in the engine's order; 2383 first, its sensitivities also give printMat):
   curve[3][NP] END per channel at log2 printer exposure (lux-seconds, absolute; the engine times it per stock).
   viewMat[9], viewRgb[9]   END above D-min -> Rec.709 linear: rgb = viewRgb . 10^-(viewMat . END), fitted (CIELAB least
@@ -271,6 +278,91 @@ def reversal_speed(curves, V, VM):
 
 
 # --------------------------------------------------------------------------------------------------- stocks
+MTF_A_MAX, MTF_G_MAX, MTF_K_MAX, MTF_S_MIN, MTF_S_MAX = 15.0, 15.0, 1.0, 10.0, 150.0
+
+
+def mtf_scatter(p, f):
+    a, g = p[0], p[1]
+    return np.exp(-2.0 * np.pi ** 2 * (g * 1e-3) ** 2 * f ** 2) / (1.0 + (2.0 * np.pi * a * 1e-3 * f) ** 2)
+
+
+def mtf_adjacency(p, f):
+    return 1.0 + p[2] * (1.0 - np.exp(-2.0 * np.pi ** 2 * (p[3] * 1e-3) ** 2 * f ** 2))
+
+
+def mtf_layers(P, f, ii):
+    """the three layers' responses at f as the engine makes them: scatter on each layer's exposure, then the interimage
+    spread of the log exposures from their mean (ii: the stock's interimage, gen.py fit_interimage; small signals:
+    (1 + ii) S_c - ii mean(S)), then each layer's adjacency effect on its density"""
+    S = [mtf_scatter(P[c], f) for c in range(3)]
+    m = (S[0] + S[1] + S[2]) / 3.0
+    return [((1.0 + ii) * S[c] - ii * m) * mtf_adjacency(P[c], f) for c in range(3)]
+
+
+def fit_mtf(curves, ii=0.0):
+    """per layer (a, g, k, s) in um, fitted to the charted curves (c/mm, %) of one stock: a list of three (R, G, B: jointly,
+    through the stock's interimage, which mixes the layers' scatter) or of one (a single curve: all layers alike, no mixing).
+    Returns the parameters and each curve's rms / max error (log10 response)."""
+    cs = [np.asarray(c, float) for c in curves]
+    lo, hi = [0.0, 0.0, 0.0, MTF_S_MIN], [MTF_A_MAX, MTF_G_MAX, MTF_K_MAX, MTF_S_MAX]
+    n = len(cs)
+    def unpack(x):
+        return [x[4 * c:4 * c + 4] for c in range(n)] if n == 3 else [x[0:4]] * 3
+    def res(x):
+        P = unpack(x)
+        out = []
+        for c in range(n):
+            f, r = cs[c][:, 0], cs[c][:, 1] / 100.0
+            M = mtf_layers(P, f, ii)[c] if n == 3 else mtf_scatter(P[0], f) * mtf_adjacency(P[0], f)
+            out.append(np.log10(np.maximum(M, 1e-4)) - np.log10(r))
+        return np.concatenate(out)
+    best = None
+    for s0 in (12.0, 30.0, 80.0):
+        for k0 in (0.05, 0.3):
+            for g0 in (0.5, 4.0):
+                o = least_squares(res, [3.0, g0, k0, s0] * n, bounds=(lo * n, hi * n))
+                if best is None or o.cost < best.cost:
+                    best = o
+    P = unpack(best.x)
+    errs, k = [], 0
+    for c in range(n):
+        e = best.fun[k:k + len(cs[c])]; k += len(cs[c])
+        errs.append((float(np.sqrt(np.mean(e ** 2))), float(np.abs(e).max())))
+    return [np.array(p) for p in P], errs
+
+
+def stock_mtf(st, mono, ii, report):
+    """per layer R, G, B: (a, g, k, s); from the stock's own chart or the one named by mtf_from"""
+    with open(os.path.join(HERE, "data", "mtf.json")) as fh:
+        charts = json.load(fh)
+    src = st.get("mtf_from", st["data"])
+    if src not in charts:
+        raise SystemExit("%s: no MTF chart for %s (add it to mtf.py or give mtf_from)" % (st["name"], src))
+    cur = charts[src]["curves"]
+    if "N" in cur:
+        names = ["N"]
+    elif mono:                                   # a dye-image black-and-white (XP2) borrowing a colour sheet: its green layer
+        names = ["G"]
+    else:
+        names = ["R", "G", "B"]
+    P, errs = fit_mtf([cur[k] for k in names], 0.0 if len(names) == 1 else ii)
+    report.append("%-24s MTF from %s%s%s: " % (st["name"], src, "" if src == st["data"] else " (borrowed)",
+                                                 " (interimage %.3f)" % ii if len(names) == 3 else "") + "  ".join(
+        "%s a %.2f g %.2f k %.3f s %.1f um (rms %.3f max %.3f)" % (k, *P[c if len(names) == 3 else 0], *errs[c if len(names) == 3 else 0])
+        for c, k in enumerate(names)))
+    return np.array(P)
+
+
+def lorentz_mix():
+    """1 / (1 + x^2) (x = 2 pi a f) as w exp(-(c1 x)^2 / 2) + (1 - w) exp(-(c2 x)^2 / 2): the engine blurs the exponential
+    line spread as two gaussians of sigma c1 a and c2 a (fitted for x <= 2.5, where the response is above 14 %)"""
+    x = np.linspace(0.0, 2.5, 251)
+    L = 1.0 / (1.0 + x ** 2)
+    m = lambda p: p[0] * np.exp(-0.5 * (p[1] * x) ** 2) + (1.0 - p[0]) * np.exp(-0.5 * (p[2] * x) ** 2)
+    o = least_squares(lambda p: m(p) - L, [0.5, 0.7, 1.9], bounds=([0.0, 0.0, 0.0], [1.0, 10.0, 10.0]))
+    return o.x, float(np.abs(m(o.x) - L).max())
+
+
 def stock_index():
     src = open(os.path.join(ROOT, "src", "FilmEngine.h")).read()
     body = src[src.index("static const Stock kStocks[] = {"):src.index("static const int kNumStocks")]
@@ -338,8 +430,9 @@ def main():
         speed = st.get("speed", 0.0)
         if rev:
             speed = max(speed, reversal_speed(curves, V, VM))
+        mtf = stock_mtf(st, mono, k_ii, report)
         entries.append(dict(name=st["name"], index=idx[st["name"]], rev=rev, curves=curves, E=E, T=T, V=V, VM=VM, ii=k_ii,
-                            speed=speed, src=st["data"]))
+                            speed=speed, src=st["data"], mtf=mtf))
         report.append("%-24s speed %+.3f | exp fit log2 err mean %.3f max %.3f | interimage %.3f (chroma without %.2f) | grey D %s | E rows %s | T %s" % (
             st["name"], entries[-1]["speed"], emean, emax, k_ii, r0, np.round([np.interp(0.0, NEG_X0 + NEG_DX * np.arange(NEG_N), c) for c in curves], 3),
             np.round(E, 3).tolist(), np.round(T[0], 3).tolist()))
@@ -360,15 +453,28 @@ def main():
                "    float expMat[9];      // Rec.709 scene-linear -> layer exposure\n"
                "    float printMat[kMeasPrintCount][9];   // negative density -> printing density of each print film (layers R, G, B)\n"
                "    float viewMat[9];     // reversal: density above D-min -> display density (Q)\n"
-               "    float viewRgb[9];     // reversal: 10^-(Q d) -> Rec.709 linear (M)\n};")
+               "    float viewRgb[9];     // reversal: 10^-(Q d) -> Rec.709 linear (M)\n"
+               "    float mtf[3][4];      // per layer R, G, B: scatter a, g / adjacency k, s (um on the film; see gen.py)\n};")
     out.append("static const MeasuredStock kMeasuredStocks[] = {")
     for e in entries:
         out.append("    // %s" % e["name"])
-        out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s},' % (
+        out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s,\n     %s},' % (
             e["name"], e["src"], "true" if e["rev"] else "false", e["speed"], e["ii"], fmt(e["curves"][0]), fmt(e["curves"][1]), fmt(e["curves"][2]),
-            fmt(e["E"]), "{" + ", ".join(fmt(t) for t in e["T"]) + "}", fmt(e["V"]), fmt(e["VM"])))
+            fmt(e["E"]), "{" + ", ".join(fmt(t) for t in e["T"]) + "}", fmt(e["V"]), fmt(e["VM"]),
+            "{" + ", ".join(fmt(np.round(v, 3)) for v in e["mtf"]) + "}"))
     out.append("};")
     out.append("static const int kNumMeasuredStocks = (int)(sizeof(kMeasuredStocks) / sizeof(kMeasuredStocks[0]));")
+    lm, lerr = lorentz_mix()
+    report.append("MTF scatter as two gaussians: w %.4f c1 %.4f c2 %.4f (max error %.4f)" % (lm[0], lm[1], lm[2], lerr))
+    out.append("// the exponential line spread of the scatter, 1 / (1 + (2 pi a f)^2), blurred as w G(c1 a) + (1 - w) G(c2 a)")
+    out.append("static const float kMtfLorentzW = %s, kMtfLorentzC1 = %s, kMtfLorentzC2 = %s;" % (cfloat(lm[0]), cfloat(lm[1]), cfloat(lm[2])))
+    gen = {}
+    for nm, st in (("colour", dict(name="(stocks without a datasheet, colour)", data="kodak_5219")),
+                   ("mono", dict(name="(stocks without a datasheet, b&w)", data="kodak_trix400"))):
+        gen[nm] = stock_mtf(st, nm == "mono", 0.0, report)      # the preset translation: its own crosstalk, not mixed in
+    out.append("// stocks without a datasheet (preset translation): Vision3 500T's layers (colour), Tri-X (black-and-white)")
+    out.append("static const float kMtfGeneric[2][3][4] = {%s, %s};" % ("{" + ", ".join(fmt(np.round(v, 3)) for v in gen["colour"]) + "}",
+                                                                          "{" + ", ".join(fmt(np.round(v, 3)) for v in gen["mono"]) + "}"))
     n = max(idx.values()) + 1
     m = [-1] * n
     for i, e in enumerate(entries):

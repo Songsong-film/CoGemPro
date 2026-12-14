@@ -208,6 +208,10 @@ static const Gauge kGauge[kNumGauges] = {   // 8mm, 16mm, Super 35, full-frame 3
     {0.0010f, 0.80f, 0.06f, 0.8f},
 };
 
+// Film frame width of each gauge (mm), for sizes given on the film (film MTF): Super 8, Super 16, Super 35, full-frame 35
+// (36 x 24) and 65 mm (5-perf camera aperture). The image width is taken as the frame width.
+static const float kGaugeFrameMm[kNumGauges] = {5.79f, 12.52f, 24.89f, 36.0f, 52.48f};
+
 // film damage: bigger and more frequent on small formats
 struct DamageGauge { float freq, size; };
 static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0f, 1.0f}, {0.7f, 0.85f}, {0.5f, 0.7f}};   // 8mm, 16mm, Super 35, full-frame 35, 65mm
@@ -432,6 +436,36 @@ inline float grainRadiusReal(float sigBase, float m) {
     double lo = 0.0, hi = 256.0;
     for (int i = 0; i < 40; ++i) { const double mid = 0.5 * (lo + hi); if (var3(mid) < s2) lo = mid; else hi = mid; }
     return (float)(0.5 * (lo + hi));
+}
+
+// Film sharpness (Physical engine, Film Sharpness = Datasheet): per layer, the light scatter (two gaussians standing for the
+// exponential line spread of a, cascaded with the gaussian g) on the layer exposure and the adjacency blur (s) on its density,
+// as box radii for this frame; the film's size in pixels follows the Grain Gauge. CPU and GPU use the same radii.
+struct MtfBox { int rx, ry; float fx, fy; };   // a 3-pass box blur: whole + fractional radius per axis
+inline MtfBox mtfBox(float sigma, int W, int H) {
+    MtfBox b; const float rr = grainRadiusReal(sigma, 1.0f);          // 3-pass box of exactly this variance
+    splitRadius(rr, W, b.rx, b.fx); splitRadius(rr, H, b.ry, b.fy);
+    return b;
+}
+struct PhysMtf {
+    bool on;
+    float w;                        // weight of the narrower scatter gaussian
+    MtfBox s1[3], s2[3], adj[3];    // scatter narrow / wide, adjacency diffusion
+    float k[3];                     // adjacency strength
+};
+inline PhysMtf physicalMtfSetup(const Params& P, const PhysNeg& n, int W, int H) {
+    PhysMtf m;
+    m.on = P.physicalMtf > 0 && W > 1 && H > 1;
+    m.w = kMtfLorentzW;
+    const float pxPerUm = (float)W / (kGaugeFrameMm[clampi(P.grainGauge, 0, kNumGauges - 1)] * 1000.0f);
+    for (int c = 0; c < 3; ++c) {
+        const float a = n.mtf[c][0], g = n.mtf[c][1];
+        m.s1[c] = mtfBox(std::sqrt(kMtfLorentzC1 * a * kMtfLorentzC1 * a + g * g) * pxPerUm, W, H);
+        m.s2[c] = mtfBox(std::sqrt(kMtfLorentzC2 * a * kMtfLorentzC2 * a + g * g) * pxPerUm, W, H);
+        m.adj[c] = mtfBox(n.mtf[c][3] * pxPerUm, W, H);
+        m.k[c] = std::max(0.0f, n.mtf[c][2]);
+    }
+    return m;
 }
 
 // black & white stocks have monochrome grain (no colour noise); Halation & Grain Only has no stock
@@ -1232,14 +1266,44 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             // Gamut Comp acts here as it does in the Look-based engine: saturated camera colours (stage lights in S-Gamut3, ...)
             // land outside Rec.709 with a negative channel, which the layers would read as "no light" (hard-clipped pure red)
             const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
+            const PhysMtf mt = physicalMtfSetup(P, n, W, H);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
                 gamutCompress(c, gAmt, gS);
-                physicalNegLayers(n, c);
+                if (mt.on) physicalNegExpose(n, c); else physicalNegLayers(n, c);
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
+            if (mt.on) {
+                // film MTF: light scatter in each layer blurs its exposure (w G1 + (1 - w) G2), development follows, then the
+                // adjacency effect sharpens each layer's density against its own surroundings (same order as the GPU)
+                Plane t1(N), tmp(N);
+                float* lay[3] = {R.data(), G.data(), B.data()};
+                for (int k = 0; k < 3; ++k) {
+                    float* L = lay[k];
+                    const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
+                    boxPasses(L, t1.data(), tmp.data(), W, H, b1.rx, b1.fx, b1.ry, b1.fy);
+                    boxPasses(L, L, tmp.data(), W, H, b2.rx, b2.fx, b2.ry, b2.fy);
+                    const float w = mt.w, w2 = 1.0f - mt.w;
+                    parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { L[i] *= w2; L[i] += t1[i] * w; } });
+                }
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float c[3] = {R[i], G[i], B[i]};
+                    physicalNegDevelop(n, c);
+                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+                }
+                });
+                for (int k = 0; k < 3; ++k) {
+                    if (!(mt.k[k] > 0.0f)) continue;
+                    float* L = lay[k];
+                    const MtfBox& bs = mt.adj[k];
+                    boxPasses(L, t1.data(), tmp.data(), W, H, bs.rx, bs.fx, bs.ry, bs.fy);
+                    const float kk = mt.k[k], dm = n.dMin[k];
+                    parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) L[i] = physicalNegAdjacency(L[i], t1[i], kk, dm); });
+                }
+            }
             if (n.dir > 0.0f) {
                 // DIR inhibitor diffuses from where it is released: blurred copies of the layer densities
                 const float sd = std::max(0.0f, P.physicalDirSize) * scale;

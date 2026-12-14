@@ -5,7 +5,11 @@ D55 = daylight. speed: exposure offset in stops (a stock rated at another speed 
 borrowed from another datasheet when the stock's own sheet charts only the neutral (only the dyes' shapes are used, for the
 print correction; Kodak's colour negatives share the coupler dye set charted on the Vision3 sheets). sens_from: spectral
 sensitivities borrowed the same way when the stock's sheet charts none (Fujifilm's motion picture manual charts only the
-characteristic curves: Eterna takes the Vision3 stock of its balance - an estimate).
+characteristic curves: Eterna takes the Vision3 stock of its balance - an estimate). mtf_from: the MTF chart (data/mtf.json,
+mtf.py) borrowed from another sheet when the stock's own has none (estimates, by kind and speed: Kodak consumer C-41 ->
+Portra 400; ILFORD / Fujifilm black-and-white -> T-Max 100 (ISO 50-125), T-Max 400 (Delta 400 / 3200), Tri-X (HP5 Plus, a
+conventional-grain 400); XP2 Super (a C-41 dye image) -> Portra 400's green layer; Superia 400 -> Pro 400H; Velvia 100 ->
+Velvia 50; Eterna -> the Vision3 stock of its balance and speed).
 Stocks not listed keep their preset values (no datasheet, or none reachable / readable - see docs/PHYSICAL_FILM_ENGINE_1.4.0.md).
 """
 KODAK_DYES = "kodak_5219"
@@ -26,32 +30,34 @@ STOCKS = [
     dict(name="Kodak Portra 400", data="kodak_portra400", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Kodak Portra 800", data="kodak_portra800", illuminant="D55", dyes_from=KODAK_DYES),
     dict(name="Kodak Ektar 100", data="kodak_ektar100", illuminant="D55", dyes_from=KODAK_DYES),
-    dict(name="Kodak Gold 200", data="kodak_gold200", illuminant="D55", dyes_from=KODAK_DYES),
-    dict(name="Kodak Ultramax 400", data="kodak_ultramax400", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Kodak Gold 200", data="kodak_gold200", illuminant="D55", dyes_from=KODAK_DYES, mtf_from="kodak_portra400"),
+    dict(name="Kodak Ultramax 400", data="kodak_ultramax400", illuminant="D55", dyes_from=KODAK_DYES, mtf_from="kodak_portra400"),
     # Kodak black-and-white
     dict(name="Kodak Tri-X 400", data="kodak_trix400", illuminant="D55", mono=True),
     dict(name="Kodak T-Max 100", data="kodak_tmax100", illuminant="D55", mono=True),
     dict(name="Kodak T-Max 400", data="kodak_tmax400", illuminant="D55", mono=True),
     # ILFORD black-and-white (relative-exposure sheets: grey from the speed point, see sources.ilford)
-    dict(name="Ilford HP5 Plus 400", data="ilford_hp5", illuminant="D55", mono=True),
-    dict(name="Ilford FP4 Plus 125", data="ilford_fp4", illuminant="D55", mono=True),
-    dict(name="Ilford Pan F Plus 50", data="ilford_panf", illuminant="D55", mono=True),
-    dict(name="Ilford Delta 100", data="ilford_delta100", illuminant="D55", mono=True),
-    dict(name="Ilford Delta 3200", data="ilford_delta3200", illuminant="D55", mono=True),
-    dict(name="Ilford Delta 400", data="ilford_delta400", illuminant="D55", mono=True),
-    dict(name="Ilford XP2 Super 400", data="harman_xp2", illuminant="D55", mono=True),
-    dict(name="Ilford Ortho Plus 80", data="ilford_ortho", illuminant="D55", mono=True),
+    dict(name="Ilford HP5 Plus 400", data="ilford_hp5", illuminant="D55", mono=True, mtf_from="kodak_trix400"),
+    dict(name="Ilford FP4 Plus 125", data="ilford_fp4", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
+    dict(name="Ilford Pan F Plus 50", data="ilford_panf", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
+    dict(name="Ilford Delta 100", data="ilford_delta100", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
+    dict(name="Ilford Delta 3200", data="ilford_delta3200", illuminant="D55", mono=True, mtf_from="kodak_tmax400"),
+    dict(name="Ilford Delta 400", data="ilford_delta400", illuminant="D55", mono=True, mtf_from="kodak_tmax400"),
+    dict(name="Ilford XP2 Super 400", data="harman_xp2", illuminant="D55", mono=True, mtf_from="kodak_portra400"),
+    dict(name="Ilford Ortho Plus 80", data="ilford_ortho", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
     # Fujifilm
-    dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
-    dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),
+    dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES, mtf_from="fuji_pro400h"),
+    dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True, mtf_from="fuji_velvia50"),
     # 1.4.2
     dict(name="Fuji Velvia 50", data="fuji_velvia50", illuminant="D55", reversal=True),
     dict(name="Fuji Provia 100F", data="fuji_provia100f", illuminant="D55", reversal=True),
     dict(name="Fuji Pro 400H", data="fuji_pro400h", illuminant="D55", dyes_from=KODAK_DYES),
-    dict(name="Fuji Acros 100", data="fuji_acros2", illuminant="D55", mono=True),
-    dict(name="Fuji Eterna 500T", data="fuji_eterna500", illuminant="BB3200", dyes_from=KODAK_DYES),   # sens: ETERNA 500 brochure
-    dict(name="Fuji Eterna Vivid", data="fuji_eternavivid160", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES),
-    dict(name="Fuji Eterna 250D", data="fuji_eterna250d", illuminant="D55", sens_from="kodak_5207", dyes_from=KODAK_DYES),
+    dict(name="Fuji Acros 100", data="fuji_acros2", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
+    dict(name="Fuji Eterna 500T", data="fuji_eterna500", illuminant="BB3200", dyes_from=KODAK_DYES, mtf_from="kodak_5219"),   # sens: ETERNA 500 brochure
+    dict(name="Fuji Eterna Vivid", data="fuji_eternavivid160", illuminant="BB3200", sens_from="kodak_5219", dyes_from=KODAK_DYES,
+         mtf_from="kodak_5213"),
+    dict(name="Fuji Eterna 250D", data="fuji_eterna250d", illuminant="D55", sens_from="kodak_5207", dyes_from=KODAK_DYES,
+         mtf_from="kodak_5207"),
     dict(name="Kodak Ektachrome E100", data="kodak_e100", illuminant="D55", reversal=True),
     dict(name="Kodak Double-X 5222", data="kodak_5222", illuminant="D55", mono=True),
 ]

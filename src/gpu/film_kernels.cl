@@ -519,16 +519,25 @@ static float physTab(__constant float* P, int o, int n, float x0, float dx, floa
     return h00 * P[o + i] + h10 * physTabSlope(P, o, n, i) +
            h01 * P[o + i + 1] + h11 * physTabSlope(P, o, n, i + 1);
 }
-/* physical density engine, negative (PhysicalFilm.h): 1) layers, 2) DIR couplers, 3) dyes + retained silver.
+/* physical density engine, negative (PhysicalFilm.h): 1a) layer exposure, [film MTF scatter: blurs on the host],
+   1b) development, [1c) adjacency: k_phys_adj], 2) DIR couplers, 3) dyes + retained silver.
    The planes hold scene-linear light before and negative density after. */
-__kernel void k_phys_layers(__global float* R, __global float* G, __global float* B, __constant float* P) {
+__kernel void k_phys_expose(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float v[3] = {R[i], G[i], B[i]}, st[3], d[3];
+    float v[3] = {R[i], G[i], B[i]};
     gamutCompress(v, P[PI_NEG_GAMUT]);                  /* as the CPU: Gamut Comp before the layers */
     if (P[PI_PHY_MEAS] > 0.5f) {
         float e[3];
         for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
-        for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(e[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));   /* layer floor (PhysicalFilm.h physicalExposureFloor) */
+        for (int c = 0; c < 3; ++c) v[c] = e[c];
+    }
+    R[i] = fmax(v[0], 0.0f); G[i] = fmax(v[1], 0.0f); B[i] = fmax(v[2], 0.0f);   /* no negative light */
+}
+__kernel void k_phys_develop(__global float* R, __global float* G, __global float* B, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float v[3] = {R[i], G[i], B[i]}, st[3], d[3];
+    if (P[PI_PHY_MEAS] > 0.5f) {
+        for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));   /* layer floor (PhysicalFilm.h physicalExposureFloor) */
         float mavg = (st[0] + st[1] + st[2]) / 3.0f, mxt = P[PI_PHY_NXT];          /* interimage (xt = -strength) */
         for (int c = 0; c < 3; ++c)
             d[c] = physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], (st[c] * (1.0f - mxt) + mavg * mxt) * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
@@ -542,6 +551,13 @@ __kernel void k_phys_layers(__global float* R, __global float* G, __global float
         d[c] = P[PI_PHY_NDMIN + c] + (P[PI_PHY_NDMAX + c] - P[PI_PHY_NDMIN + c]) / (1.0f + exp(-x));
     }
     R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
+}
+/* adjacency (edge) effect of development on one layer (PhysicalFilm.h physicalNegAdjacency): b = the density blurred over
+   the diffusion length */
+__kernel void k_phys_adj(__global float* D, __global const float* b, float k, float dmin) {
+    uint i = (uint)get_global_id(0);
+    float d = D[i];
+    D[i] = fmax(dmin, d + k * (d - b[i]));
 }
 
 __kernel void k_phys_dir(__global float* R, __global float* G, __global float* B,

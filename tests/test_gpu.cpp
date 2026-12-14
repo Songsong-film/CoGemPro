@@ -140,6 +140,13 @@ int main() {
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Ilford XP2 Super 400"); p.instanceSeed = 123; p.mode = film::MODE_NEG_ONLY; add("density grain, XP2 (dye B&W), Negative mode", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.grainGauge = 0; p.instanceSeed = 124; add("density grain, Portra 400, scan, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainBleach = 1.0f; p.physicalDir = 0.6f; p.physicalNegBleach = 0.5f; p.instanceSeed = 125; add("density grain, Bleach Bypass + DIR", p); }
+    // after 1.4.1: Film Sharpness (MTF): per-layer scatter + adjacency effect; 8mm makes the blurs several pixels wide at test size
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Vision3 500T"); p.instanceSeed = 126; add("film MTF, Vision3 500T, 8mm", p); }
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Fuji Provia 100F"); p.physicalDir = 0.7f; p.physicalDirSize = 4.0f; p.mode = film::MODE_NEG_ONLY;
+      p.instanceSeed = 127; add("film MTF + DIR, Provia (s 150 um), Negative mode, 8mm", p); }
+    { Params p; p.engineMode = 1; p.grainGauge = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainModel = 1; p.instanceSeed = 128; add("film MTF, Tri-X, 16mm, density grain", p); }
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.instanceSeed = 129; add("film MTF, preset stock (generic MTF), 8mm", p); }
+    { Params p; p.engineMode = 1; p.physicalMtf = 0; p.grainGauge = 0; p.negStock = 16; p.instanceSeed = 130; add("film MTF Off, 8mm", p); }
 
     int fails = 0;
     emu::EmuDevice dev;

@@ -357,7 +357,31 @@ public:
             }
 
             if (usesPhysicalFilm(P)) {                         // develop the negative: the planes hold density from here
-                K("k_phys_layers", N, {R.b, G.b, B.b, mP.b});
+                const PhysNeg pn = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);
+                const PhysMtf mt = physicalMtfSetup(P, pn, W, H);
+                K("k_phys_expose", N, {R.b, G.b, B.b, mP.b});
+                if (mt.on) {                                   // film MTF: scatter on the layer exposures (as the CPU)
+                    Lease t1(this, N * sizeof(float)), tmp(this, N * sizeof(float));
+                    Buf L[3] = {R.b, G.b, B.b};
+                    for (int k = 0; k < 3; ++k) {
+                        const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
+                        blurCoreR(L[k], t1.b, tmp.b, b1.rx, b1.fx, b1.ry, b1.fy, W, H);
+                        blurCoreR(L[k], L[k], tmp.b, b2.rx, b2.fx, b2.ry, b2.fy, W, H);
+                        K("k_scale", N, {L[k], 1.0f - mt.w});
+                        K("k_madd", N, {L[k], t1.b, mt.w});
+                    }
+                }
+                K("k_phys_develop", N, {R.b, G.b, B.b, mP.b});
+                if (mt.on) {                                   // adjacency effect on each layer's density
+                    Lease t1(this, N * sizeof(float)), tmp(this, N * sizeof(float));
+                    Buf L[3] = {R.b, G.b, B.b};
+                    for (int k = 0; k < 3; ++k) {
+                        if (!(mt.k[k] > 0.0f)) continue;
+                        const MtfBox& bs = mt.adj[k];
+                        blurCoreR(L[k], t1.b, tmp.b, bs.rx, bs.fx, bs.ry, bs.fy, W, H);
+                        K("k_phys_adj", N, {L[k], t1.b, mt.k[k], pn.dMin[k]});
+                    }
+                }
                 if (P.physicalDir > 0.0f) {
                     const float sd = std::max(0.0f, P.physicalDirSize) * scale;
                     Lease bR(this, N * sizeof(float)), bG(this, N * sizeof(float)), bB(this, N * sizeof(float));

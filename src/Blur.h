@@ -14,7 +14,8 @@ inline int boxRadius(float sigma) {
 }
 
 // fr: fractional radius. The window is [-r, r] (weight 1) plus weight fr on the two taps at +-(r+1); fr = 0 is the plain box.
-// One running sum per line. The pixels whose window stays inside the line (all but r + 1 at each end) run without the edge clamps;
+// One running sum per line, in double, and so is each step's difference (in float, a step past a very bright pixel lost the
+// dim ones' digits for the rest of the line). The pixels whose window stays inside the line (all but r + 1 at each end) run without the edge clamps;
 // the arithmetic is the same for every pixel, so the result does not depend on that split.
 inline void boxH(const float* in, float* out, int W, int H, int r, float fr = 0.0f) {
     const float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
@@ -33,7 +34,7 @@ inline void boxH(const float* in, float* out, int W, int H, int r, float fr = 0.
                 double v = s;
                 if (frac) v += frd * ((double)a[cl(x - r - 1)] + (double)a[cl(x + r + 1)]);
                 o[x] = (float)(v * inv);
-                s += a[cl(x + r + 1)] - a[cl(x - r)];
+                s += (double)a[cl(x + r + 1)] - (double)a[cl(x - r)];
             };
             int x = 0;
             for (; x < xm0; ++x) edge(x);
@@ -42,12 +43,12 @@ inline void boxH(const float* in, float* out, int W, int H, int r, float fr = 0.
                     double v = s;
                     v += frd * ((double)a[x - r - 1] + (double)a[x + r + 1]);
                     o[x] = (float)(v * inv);
-                    s += a[x + r + 1] - a[x - r];
+                    s += (double)a[x + r + 1] - (double)a[x - r];
                 }
             } else {
                 for (; x <= xm1; ++x) {
                     o[x] = (float)(s * inv);
-                    s += a[x + r + 1] - a[x - r];
+                    s += (double)a[x + r + 1] - (double)a[x - r];
                 }
             }
             for (; x < W; ++x) edge(x);
@@ -72,11 +73,11 @@ inline void boxV(const float* in, float* out, int W, int H, int r, float fr = 0.
             if (fr > 0.0f) {
                 const float* lo = in + (size_t)((y - r - 1) < 0 ? 0 : (y - r - 1)) * W + x0;
                 const float* hi = in + (size_t)((y + r + 1) >= H ? H - 1 : (y + r + 1)) * W + x0;
-                for (size_t x = 0; x < bw; ++x) { o[x] = (float)((cs[x] + (double)fr * ((double)lo[x] + (double)hi[x])) * inv); cs[x] += add[x] - sub[x]; }
+                for (size_t x = 0; x < bw; ++x) { o[x] = (float)((cs[x] + (double)fr * ((double)lo[x] + (double)hi[x])) * inv); cs[x] += (double)add[x] - (double)sub[x]; }
             } else
             for (size_t x = 0; x < bw; ++x) {
                 o[x] = (float)(cs[x] * inv);
-                cs[x] += add[x] - sub[x];
+                cs[x] += (double)add[x] - (double)sub[x];
             }
         }
     }, 64);
@@ -118,7 +119,7 @@ inline void splitRadius(float rr, int len, int& r, float& f) {
     if (r > len - 1) { r = len - 1; f = 0.0f; }
 }
 
-// 3 box passes with fractional radii (grain only; every other blur keeps the whole-number radius above)
+// 3 box passes with fractional radii (grain, film MTF; every other blur keeps the whole-number radius above)
 inline void gaussBlurF(float* a, float* tmp, int W, int H, int rx, float fx, int ry, float fy) { boxPasses(a, a, tmp, W, H, rx, fx, ry, fy); }
 
 // Wide blurs of smooth signals (halation, aura, coarse acutance) run on a reduced-resolution copy: ~f^2 times cheaper.
