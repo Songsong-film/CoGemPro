@@ -7,6 +7,7 @@
 #include <cstring>
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <utility>
 #include "Params.h"
@@ -473,8 +474,6 @@ inline PhysMtf physicalMtfSetup(const Params& P, const PhysNeg& n, int W, int H)
     return m;
 }
 
-// black & white stocks have monochrome grain (no colour noise); Halation & Grain Only has no stock
-inline float effectiveGrainSat(const Params& P);   // defined after the stock table
 
 // bloom (optical diffuse glow): per-format radius / strength
 struct BloomGauge { float radiusFrac, strength; };
@@ -518,7 +517,7 @@ inline void makeNoiseRad(Plane& out, Plane& tmp, int W, int H, uint32_t seedStat
     });
     int rx, ry; float fx, fy;
     splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
-    gaussBlurF(out.data(), tmp.data(), W, H, rx, fx, ry, fy);
+    boxPasses(out.data(), out.data(), tmp.data(), W, H, rx, fx, ry, fy);
     const float g = noiseGainF(rx, fx, ry, fy);
     parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) out[i] *= g; });
     if (shape > 0.0f) {      // edge boost: out = (out * (1 + shape) - shape * blur2(out)) * gain
@@ -719,7 +718,6 @@ struct GrainLut {
     static const int NX = 193, NS = 24;
     float x0 = -14.0f, dx = 0.125f, smax = 0.0f;
     std::vector<float> mu;                                    // [k][s][x]
-    bool used = false;
     float at(int k, float x, float sg) const {
         float fx = physicalTableIndex((x - x0) / dx, (float)(NX - 1)), fs = smax > 0.0f ? physicalTableIndex(sg / smax * (NS - 1), (float)(NS - 1)) : 0.0f;   // NaN-safe
         int ix = std::min((int)fx, NX - 2), is = std::min((int)fs, NS - 2);
@@ -751,23 +749,49 @@ inline std::vector<float> grainLutKey(const Params& P, float baseAmp, float stre
 }
 // baseAmp: grain amplitude before the tone weights; streak: grainStreaks * 0.25
 inline void makeGrainLut(const Params& P, float baseAmp, float streak, GrainLut& L) {
-    L.used = true;
     const GrainView gv = makeGrainView(P);
     const float tilt = (1.0f - gv.pc.color) * (1.0f - gv.pc.neutral), gb = P.granuleBright;
     L.smax = grainLutSmax(P, baseAmp);
     L.mu.assign((size_t)3 * GrainLut::NS * GrainLut::NX, 0.0f);
-    for (int k = 0; k < 3; ++k) {
+    // one row (channel k, sigma step is) per task: in Full mode with the Cinema / Telecine print a row is ~190 mean-shift
+    // solutions through the print curve (the whole table ~10 ms on one core). Every entry is computed on its own: same table.
+    parallelFor((size_t)3 * GrainLut::NS, [&](size_t r0, size_t r1) {
+    for (size_t row = r0; row < r1; ++row) {
+        const int k = (int)(row / GrainLut::NS), is = (int)(row % GrainLut::NS);
         const float ss = streak > 0.0f ? streak * (k == 1 ? 1.0f : 1.118034f) : 0.0f;
-        for (int is = 0; is < GrainLut::NS; ++is) {
-            const float sg = L.smax * is / (GrainLut::NS - 1);
-            const float sp = std::sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = std::sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
-            for (int ix = 0; ix < GrainLut::NX; ++ix) {
-                const float x = L.x0 + L.dx * ix, ts = std::tanh(x / 3.0f) * tilt;
-                const float cast = k == 0 ? 0.25f * ts : (k == 1 ? (ts > 0 ? 0.06f * ts : 0.0f) : -0.25f * ts);
-                L.mu[((size_t)k * GrainLut::NS + is) * GrainLut::NX + ix] = gv.print ? grainMeanShift(gv, k, x, cast, sp, sm) : grainMeanShiftLinear(sp, sm);
-            }
+        const float sg = L.smax * is / (GrainLut::NS - 1);
+        const float sp = std::sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = std::sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
+        for (int ix = 0; ix < GrainLut::NX; ++ix) {
+            const float x = L.x0 + L.dx * ix, ts = std::tanh(x / 3.0f) * tilt;
+            const float cast = k == 0 ? 0.25f * ts : (k == 1 ? (ts > 0 ? 0.06f * ts : 0.0f) : -0.25f * ts);
+            L.mu[((size_t)k * GrainLut::NS + is) * GrainLut::NX + ix] = gv.print ? grainMeanShift(gv, k, x, cast, sp, sm) : grainMeanShiftLinear(sp, sm);
         }
     }
+    }, 1);
+}
+// The table only changes with the settings in grainLutKey(), so it is kept between frames (CPU and GPU, every plug-in instance):
+// the last few tables by key, most recently used first. Before, the CPU engine rebuilt it for every frame.
+inline std::shared_ptr<const GrainLut> grainLutCached(const Params& P, float baseAmp, float streak) {
+    typedef std::pair<std::vector<float>, std::shared_ptr<const GrainLut> > Entry;
+    static std::mutex m;
+    static std::vector<Entry> cache;
+    static const size_t kMax = 8;
+    std::vector<float> key = grainLutKey(P, baseAmp, streak);
+    {
+        std::lock_guard<std::mutex> l(m);
+        for (size_t i = 0; i < cache.size(); ++i)
+            if (cache[i].first == key) {
+                Entry e = cache[i];
+                cache.erase(cache.begin() + (std::ptrdiff_t)i); cache.insert(cache.begin(), e);
+                return e.second;
+            }
+    }
+    std::shared_ptr<GrainLut> L = std::make_shared<GrainLut>();
+    makeGrainLut(P, baseAmp, streak, *L);                     // outside the lock (two threads may both build it: same table)
+    std::lock_guard<std::mutex> l(m);
+    cache.insert(cache.begin(), Entry(std::move(key), L));
+    if (cache.size() > kMax) cache.pop_back();
+    return L;
 }
 // Texture: in a Boolean grain model the correlation between neighbouring points narrows as the grains crowd together. With
 // coverage u = 1 - 10^-D (D = negative density) the share of correlation that is lost at the half-overlap distance is
@@ -780,7 +804,7 @@ inline float grainFineShare(float lumaStops) {
 }
 static const float kGrainCoarse = 1.45f, kGrainFine = 0.6f;          // sizes of the two luma fields relative to the grain sigma
 
-// ------------------------------------------------------------------ grain in negative density (after 1.4.1, physical engine)
+// ------------------------------------------------------------------ grain in negative density (1.5.0, physical engine)
 // Grain Model = Density. The grain is put on the developed negative's density, so it reaches the picture through the print
 // (or scan) the way a real negative's grain does. Grain on the exposure (Exposure model) is the same at every exposure; real
 // grain is not, and differs by film type (Ilford / Harman XP2 Super datasheet: "down-rated or overexposed XP2 SUPER negatives
@@ -860,22 +884,24 @@ inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, fl
     const float w = w0 + g.sfine * (1.0f - w0);
     const float nl = std::sqrt(1.0f - w) * nL + std::sqrt(w) * nF;
     float o[3];
-    for (int k = 0; k < 3; ++k) {
-        const int kk = g.mono ? 1 : k;                                  // black-and-white: the green record's grain for all
-        const float nc = kk == 0 ? nR : (kk == 1 ? nG : nB);
+    // black-and-white: the green record's grain for all three (worked out once and copied: every input is the same)
+    const int k0 = g.mono ? 1 : 0, k1 = g.mono ? 2 : 3;
+    for (int k = k0; k < k1; ++k) {
+        const float nc = k == 0 ? nR : (k == 1 ? nG : nB);
         float n = (nl * (1.0f - g.sat) + nc * g.sat) * g.norm;
         if (g.gb != 0.0f) n = n > 0.0f ? n * (1.0f + g.gb) : n * (1.0f - g.gb);
-        const float sg = amp * g.chan[kk];
+        const float sg = amp * g.chan[k];
         float st = sg * n, ss = 0.0f;
         if (g.streak) {
-            st += g.sa * sL + g.sa * 0.5f * sC * (kk == 0 ? 1.0f : (kk == 2 ? -1.0f : 0.0f));
-            ss = g.sa * (kk == 1 ? 1.0f : 1.118034f);
+            st += g.sa * sL + g.sa * 0.5f * sC * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
+            ss = g.sa * (k == 1 ? 1.0f : 1.118034f);
         }
-        const float I = std::max(d[kk] - g.dMin[kk], 0.0f);
-        const float kd = g.slope[kk] * std::sqrt(grainDensityVar(I, g.dye, g.F[kk], g.Fm[kk]) / g.vGrey[kk]);   // density per stop
+        const float I = std::max(d[k] - g.dMin[k], 0.0f);
+        const float kd = g.slope[k] * std::sqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) / g.vGrey[k]);   // density per stop
         const float sp = std::sqrt(sg * (1.0f + g.gb) * sg * (1.0f + g.gb) + ss * ss), sm = std::sqrt(sg * (1.0f - g.gb) * sg * (1.0f - g.gb) + ss * ss);
-        o[k] = physicalSafeDensity(d[kk] + kd * st + grainDensityShift(kd, sp, sm));
+        o[k] = physicalSafeDensity(d[k] + kd * st + grainDensityShift(kd, sp, sm));
     }
+    if (g.mono) { d[0] = d[1] = d[2] = o[1]; return; }
     d[0] = o[0]; d[1] = o[1]; d[2] = o[2];
 }
 
@@ -1144,7 +1170,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 // the Look-based engine's (grain in stops, dust on the image), so their tone weights, exposure preservation
                 // and dust polarity stay right.
             } else {
-            const Stock& st = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
+            const Stock& st = stockRef;
             const float nz = 1.0f - P.neutralize;
             const float fog = st.fog * (1.0f - P.defog);
             const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
@@ -1222,7 +1248,8 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float sa = P.grainStreaks * 0.25f;
             const float silv = grainSilverGain(P), sfine = grainSilverFine(P);
             if (usesDensityGrain(P)) densGrain = true; else {
-            GrainLut glut; makeGrainLut(P, baseAmp * (1.0f + silv), sa, glut);   // the table covers the silver gain
+            const std::shared_ptr<const GrainLut> glutP = grainLutCached(P, baseAmp * (1.0f + silv), sa);   // the table covers the silver gain
+            const GrainLut& glut = *glutP;
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
@@ -1267,7 +1294,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         // ------------------------------------------------------ physical density: develop the negative (scene -> density)
         // From here the planes hold negative density (the output stage prints or scans it).
         if (usesPhysicalFilm(P)) {
-            PhysNeg n = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]); physicalNegSetupGrey(n);
+            PhysNeg n = physicalNegSetup(P, stockRef); physicalNegSetupGrey(n);
             // Gamut Comp acts here as it does in the Look-based engine: saturated camera colours (stage lights in S-Gamut3, ...)
             // land outside Rec.709 with a negative channel, which the layers would read as "no light" (hard-clipped pure red)
             const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
@@ -1342,7 +1369,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             }
             });
             if (densGrain) {                        // Grain Model = Density: grain on the developed negative (see grainDensity)
-                const DensityGrain dg = makeDensityGrain(P, n, kStocks[clampi(P.negStock, 0, kNumStocks - 1)], stockGrainMul);
+                const DensityGrain dg = makeDensityGrain(P, n, stockRef, stockGrainMul);
                 const bool col = dg.sat > 0.001f, str = P.grainStreaks > 0.0f;
                 parallelFor(N, [&](size_t i0_, size_t i1_) {
                 for (size_t i = i0_; i < i1_; ++i) {
@@ -1381,7 +1408,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     }
     if (P.mode == MODE_NEG_ONLY) {
         const bool phys = usesPhysicalFilm(P);     // physical: a positive scan of the negative (Print mode reads it back)
-        const PhysNeg sn = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);   // scan pivot: the stock's grey
+        const PhysNeg sn = physicalNegSetup(P, stockRef);   // scan pivot: the stock's grey
         parallelFor(N, [&](size_t i0_, size_t i1_) {
         for (size_t i = i0_; i < i1_; ++i) {
             float* d = dst + 4 * i;
@@ -1400,7 +1427,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     const M3& toDisp = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
     const bool physOut = usesPhysicalFilm(P);
     const int lookOut = lookOutKind(P.printSystem);
-    const PhysPrint php = physOut ? physicalPrintSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]) : lookPrintSetup(P);
+    const PhysPrint php = physOut ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
     parallelFor(N, [&](size_t i0_, size_t i1_) {
     for (size_t i = i0_; i < i1_; ++i) {
         float c[3] = {R[i], G[i], B[i]};

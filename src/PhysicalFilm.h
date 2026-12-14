@@ -59,7 +59,9 @@ inline float physicalTableSlope(const float* t, int n, int i) {
 // Table position clamped to 0..hi. A NaN (a NaN pixel handed over by the host) gives 0: before, the NaN went through the clamp
 // and was cast to an index far outside the table, which crashed the plug-in (and DaVinci Resolve with it). Same in film_kernels.cl.
 inline float physicalTableIndex(float v, float hi) { return v > 0.0f ? (v < hi ? v : hi) : 0.0f; }
-inline float physicalTable(const float* t, int n, float x0, float dx, float x) {
+// sl: the curve's slopes (physicalTableSlope of every sample) when they are already worked out (physicalCurveSlopes), else
+// nullptr. Either way the same numbers go into the same sum: same result.
+inline float physicalTable(const float* t, int n, float x0, float dx, float x, const float* sl = nullptr) {
     float f = physicalTableIndex((x - x0) / dx, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
@@ -68,8 +70,26 @@ inline float physicalTable(const float* t, int n, float x0, float dx, float x) {
     const float h10 = f3 - 2.0f * f2 + f;
     const float h01 = -2.0f * f3 + 3.0f * f2;
     const float h11 = f3 - f2;
-    return h00 * t[i] + h10 * physicalTableSlope(t, n, i) +
-           h01 * t[i + 1] + h11 * physicalTableSlope(t, n, i + 1);
+    const float s0 = sl ? sl[i] : physicalTableSlope(t, n, i), s1 = sl ? sl[i + 1] : physicalTableSlope(t, n, i + 1);
+    return h00 * t[i] + h10 * s0 +
+           h01 * t[i + 1] + h11 * s1;
+}
+// Slopes of every datasheet curve (negative / reversal and print), worked out once per process: the per-pixel curve lookups
+// used to compute the two slopes (with a division each) on every call.
+struct PhysCurveSlopes {
+    float neg[kNumMeasuredStocks][3][kMeasNegN];
+    float print[kNumMeasuredPrints][3][kMeasPrintN];
+};
+inline const PhysCurveSlopes& physicalCurveSlopes() {
+    static const PhysCurveSlopes* s = [] {
+        PhysCurveSlopes* t = new PhysCurveSlopes;        // ~40 KB, kept for the life of the process
+        for (int m = 0; m < kNumMeasuredStocks; ++m)
+            for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) t->neg[m][c][i] = physicalTableSlope(kMeasuredStocks[m].curve[c], kMeasNegN, i);
+        for (int m = 0; m < kNumMeasuredPrints; ++m)
+            for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) t->print[m][c][i] = physicalTableSlope(kMeasuredPrints[m].curve[c], kMeasPrintN, i);
+        return t;
+    }();
+    return *s;
 }
 // x where a rising sampled curve reaches y (setup only)
 inline float physicalTableInverse(const float* t, int n, float x0, float dx, float y) {
@@ -107,6 +127,7 @@ inline float physicalScanDensity(float lin, float ref, float slope) {
 // Per-frame constants of the negative: per-layer characteristic curve (from the stock and push / pull) and the dye stage.
 struct PhysNeg {
     const MeasuredStock* meas;   // datasheet curves (nullptr: preset translation below)
+    const float (*mslope)[kMeasNegN];   // their slopes (physicalCurveSlopes)
     float dMin[3], dMax[3], mid[3], scale[3];   // preset translation: logistic curve per layer
     float expMat[9];             // measured: Rec.709 scene-linear -> layer exposure
     float fog;                   // measured: push fog added to the curves
@@ -157,6 +178,7 @@ template <class StockT>
 inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     PhysNeg n;
     n.meas = physicalMeasured(s.name);
+    n.mslope = n.meas ? physicalCurveSlopes().neg[n.meas - kMeasuredStocks] : nullptr;
     float speed, gamma, fog; physicalPush(P.pushPull, speed, gamma, fog);
     const float sat = physicalClamp(s.sat, 0.0f, 1.8f);
     for (int c = 0; c < 3; ++c) {
@@ -239,7 +261,7 @@ inline void physicalNegLog(const PhysNeg& n, float* v) {
 }
 // the layer's developed density at log exposure x (its characteristic curve, with Negative Contrast and push fog)
 inline float physicalNegCurve(const PhysNeg& n, int c, float x) {
-    if (n.meas) return physicalTable(n.meas->curve[c], kMeasNegN, kMeasNegX0, kMeasNegDX, x * n.contrast) + n.fog;
+    if (n.meas) return physicalTable(n.meas->curve[c], kMeasNegN, kMeasNegX0, kMeasNegDX, x * n.contrast, n.mslope[c]) + n.fog;
     return physicalCharacteristic(x, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
 }
 // Interimage field: how much more each layer develops than it would on a neutral of the same mean log exposure (its excess
@@ -367,6 +389,7 @@ struct PhysPrint {
     bool reversal;
     bool mono;         // black-and-white stock: shown neutral (the print's green record for all three channels)
     const MeasuredPrint* pr;   // the print film (kind PRINT)
+    const float (*prSlope)[kMeasPrintN];   // its curves' slopes (physicalCurveSlopes)
     float lights[3];   // print: stops of printer exposure with timing and lights; reversal: display density offsets;
                        // scan / linear / Cineon: the printer lights as scan exposure (stops)
     float peGrey[3];   // print: the grey's printer exposure (Print Contrast pivots there); reversal: the grey's display density
@@ -383,7 +406,7 @@ static const float kPhysPeGrey = kPhysPrintRef - kPhysRefD * kPhysLog2of10;   //
 inline float physicalPrintEnd(const PhysPrint& p, float pe, int c) {
     if (p.flash[c] > 0.0f) pe = std::log2(std::exp2(pe) + p.flash[c]);
     const float pc = (pe - p.peGrey[c]) * p.contrast + p.peGrey[c];
-    return physicalTable(p.pr->curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, pc);
+    return physicalTable(p.pr->curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, pc, p.prSlope[c]);
 }
 inline float physicalPrintSilver(const PhysPrint& p, const float* e) {
     return p.bleach * 0.35f * std::max(0.0f, (e[0] - p.dMin[0] + e[1] - p.dMin[1] + e[2] - p.dMin[2]) / 3.0f);
@@ -454,6 +477,7 @@ inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
     const MeasuredStock* m = n.meas;
     p.kind = physicalOutKind(P.physicalPrintStock);
     p.pr = &kMeasuredPrints[physicalPrintIndex(P.physicalPrintStock)];
+    p.prSlope = physicalCurveSlopes().print[physicalPrintIndex(P.physicalPrintStock)];
     p.reversal = m && m->reversal;
     p.mono = s.mono;
     p.contrast = P.physicalPrintContrast;
@@ -496,6 +520,7 @@ inline PhysPrint lookPrintSetup(const Params& P) {
     PhysPrint p;
     p.kind = PHYS_OUT_PRINT;
     p.pr = &kMeasuredPrints[lookPrintIndex(P.printSystem)];
+    p.prSlope = physicalCurveSlopes().print[lookPrintIndex(P.printSystem)];
     p.reversal = false; p.mono = false; p.contrast = 1.0f; p.bleach = 0.0f;
     for (int k = 0; k < 9; ++k) { p.T[k] = (k % 4 == 0) ? 1.0f : 0.0f; p.Q[k] = p.pr->viewMat[k]; p.M[k] = p.pr->viewRgb[k]; }
     const float grey[3] = {kPhysRefD, kPhysRefD, kPhysRefD}, user[3] = {0.0f, 0.0f, 0.0f};

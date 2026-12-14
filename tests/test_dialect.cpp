@@ -85,7 +85,7 @@ class EmuDevice : public film::gpu::Device {
 public:
     EmuDevice() {
 #define R(n) k_[#n] = wrap(n)
-        R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_boxHd); R(k_boxVd); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_madd); R(k_logluma);
+        R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_boxHd); R(k_boxVd); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_mix); R(k_logluma);
         R(k_acut_apply); R(k_hal_src); R(k_halbase_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_phys_expose); R(k_phys_develop); R(k_phys_adj); R(k_phys_log); R(k_phys_curves); R(k_phys_finish); R(k_noise); R(k_scale);
         R(k_grain_apply); R(k_grain_density); R(k_dust); R(k_lab); R(k_output); R(k_camc_video); R(k_camc_out);
 #undef R
@@ -134,9 +134,9 @@ int main() {
         if (c == 6) { p.engineMode = 1; p.negStock = 7; p.physicalPrintStock = 5; }                       // Endura paper
         if (c == 7) { p.engineMode = 1; p.negStock = 3; p.physicalPrintStock = 3; p.pLight[0] = 2.0f; }   // Cineon
         if (c == 8) { p.printSystem = 5; p.negStock = 46; }                                                // Look-based 3513DI
-        if (c == 9) { p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStreaks = 0.3f; p.granuleBright = 0.3f; }   // density grain (after 1.4.1)
+        if (c == 9) { p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStreaks = 0.3f; p.granuleBright = 0.3f; }   // density grain (1.5.0)
         if (c == 10) { p.engineMode = 1; p.grainModel = 1; p.negStock = 18; p.mode = film::MODE_NEG_ONLY; }                   // density grain, B&W
-        if (c == 11) { p.engineMode = 1; p.grainGauge = 0; p.negStock = 16; p.physicalDir = 0.5f; }                             // film MTF on 8mm (after 1.4.1)
+        if (c == 11) { p.engineMode = 1; p.grainGauge = 0; p.negStock = 16; p.physicalDir = 0.5f; }                             // film MTF on 8mm (1.5.0)
         std::vector<float> src, cpu((size_t)W * H * 4), out((size_t)W * H * 4, -9.f);
         scene(src, W, H, p.srcSpace);
         film::renderFrame(p, src.data(), cpu.data(), W, H);

@@ -6,6 +6,14 @@
 #include <cstddef>
 #include "Parallel.h"
 
+#ifndef FILM_RESTRICT
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#define FILM_RESTRICT __restrict
+#else
+#define FILM_RESTRICT
+#endif
+#endif
+
 namespace film {
 
 inline int boxRadius(float sigma) {
@@ -56,27 +64,29 @@ inline void boxH(const float* in, float* out, int W, int H, int r, float fr = 0.
     }, 8);
 }
 
-// vertical pass: the image is split into column bands, each band keeps its own running sums
+// vertical pass: the image is split into column bands, each band keeps its own running sums (one per column, in double).
+// Both loops (with and without the fractional taps) are plain element-wise loops over the band that the compiler vectorises.
 inline void boxV(const float* in, float* out, int W, int H, int r, float fr = 0.0f) {
     const float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
+    const double invd = (double)inv, frd = (double)fr;
     parallelFor((size_t)W, [=](size_t x0, size_t x1) {
         const size_t bw = x1 - x0;
-        std::vector<double> cs(bw, 0.0);
+        std::vector<double> csv(bw, 0.0);
+        double* FILM_RESTRICT cs = csv.data();
         for (int k = -r; k <= r; ++k) {
-            const float* a = in + (size_t)(k < 0 ? 0 : (k >= H ? H - 1 : k)) * W + x0;
+            const float* FILM_RESTRICT a = in + (size_t)(k < 0 ? 0 : (k >= H ? H - 1 : k)) * W + x0;
             for (size_t x = 0; x < bw; ++x) cs[x] += a[x];
         }
         for (int y = 0; y < H; ++y) {
-            float* o = out + (size_t)y * W + x0;
-            const float* add = in + (size_t)((y + r + 1) >= H ? H - 1 : (y + r + 1)) * W + x0;
-            const float* sub = in + (size_t)((y - r) < 0 ? 0 : (y - r)) * W + x0;
+            float* FILM_RESTRICT o = out + (size_t)y * W + x0;
+            const float* FILM_RESTRICT add = in + (size_t)((y + r + 1) >= H ? H - 1 : (y + r + 1)) * W + x0;
+            const float* FILM_RESTRICT sub = in + (size_t)((y - r) < 0 ? 0 : (y - r)) * W + x0;
             if (fr > 0.0f) {
-                const float* lo = in + (size_t)((y - r - 1) < 0 ? 0 : (y - r - 1)) * W + x0;
-                const float* hi = in + (size_t)((y + r + 1) >= H ? H - 1 : (y + r + 1)) * W + x0;
-                for (size_t x = 0; x < bw; ++x) { o[x] = (float)((cs[x] + (double)fr * ((double)lo[x] + (double)hi[x])) * inv); cs[x] += (double)add[x] - (double)sub[x]; }
+                const float* FILM_RESTRICT lo = in + (size_t)((y - r - 1) < 0 ? 0 : (y - r - 1)) * W + x0;
+                for (size_t x = 0; x < bw; ++x) { o[x] = (float)((cs[x] + frd * ((double)lo[x] + (double)add[x])) * invd); cs[x] += (double)add[x] - (double)sub[x]; }
             } else
             for (size_t x = 0; x < bw; ++x) {
-                o[x] = (float)(cs[x] * inv);
+                o[x] = (float)(cs[x] * invd);
                 cs[x] += (double)add[x] - (double)sub[x];
             }
         }
@@ -119,8 +129,6 @@ inline void splitRadius(float rr, int len, int& r, float& f) {
     if (r > len - 1) { r = len - 1; f = 0.0f; }
 }
 
-// 3 box passes with fractional radii (grain, film MTF; every other blur keeps the whole-number radius above)
-inline void gaussBlurF(float* a, float* tmp, int W, int H, int rx, float fx, int ry, float fy) { boxPasses(a, a, tmp, W, H, rx, fx, ry, fy); }
 
 // Wide blurs of smooth signals (halation, aura, coarse acutance) run on a reduced-resolution copy: ~f^2 times cheaper.
 inline int blurDownFactor(float sx, float sy, int W, int H) {

@@ -68,6 +68,13 @@ int main(int argc, char** argv) {
                            {"weaveStyle", 1}, {"weaveStrength", 1.0}, {"breathStyle", 3}, {"breathStrength", 1.0},
                            {"dustStyle", 4}, {"hairStyle", 2}, {"scratchStyle", 2}, {"grainStreaks", 0.5},
                            {"grainSaturation", 0.4}, {"richness", 0.3}, {"splitIntensity", 0.5}, {"display", 1}}},
+        // physical engine on datasheet stocks (curves, film MTF, interimage, density grain), black-and-white, the Exposure grain
+        // model, and the Look-based engine through the Cinema print curve (grain mean-shift table through the print)
+        {"physical Vision3 500T", {{"negStock", 16}}},
+        {"physical Double-X", {{"negStock", 43}}},
+        {"physical Exposure grain", {{"negStock", 16}, {"grainModel", 0}, {"grainStreaks", 0.4}}},
+        {"physical Velvia, Endura", {{"negStock", 20}, {"physicalPrintStock", 5}, {"physicalPreflash", 2.0}}},
+        {"look Cinema print", {{"engineMode", 0}, {"negStock", 16}, {"printSystem", 0}}},
     };
     double total = 0.0;
     const char* only = std::getenv("BENCH_CASE");                 // run a single case (profiling)
@@ -82,7 +89,7 @@ int main(int argc, char** argv) {
             if (ms < best) best = ms;
         }
         total += best;
-        std::printf("%-24s %dx%d  %8.1f ms  hash %016llx\n", cases[c].name, W, H, best, fnv(dst));
+        std::printf("%-26s %dx%d  %8.1f ms  hash %016llx\n", cases[c].name, W, H, best, fnv(dst));
         if (!outdir.empty()) {
             const std::string p = outdir + "/case" + std::to_string(c) + ".f32";
             FILE* fo = std::fopen(p.c_str(), "wb");

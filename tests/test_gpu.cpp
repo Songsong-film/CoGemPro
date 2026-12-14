@@ -131,7 +131,7 @@ int main() {
     { Params p; p.instanceSeed = 47; p.time = 7; p.grainBleach = 1.0f; p.grainGauge = 0; p.grainStrength = 2.0f; p.engineMode = 1; p.negStock = 16; add("grain Bleach Bypass Full, 8mm, physical 500T", p); }
     { Params p; p.instanceSeed = 48; p.time = 8; p.grainBleach = 0.6f; p.mode = film::MODE_HG_ONLY; p.grainSat = 0.9f; add("grain Bleach Bypass 60%, Halation & Grain Only", p); }
     auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return 0; };
-    // after 1.4.1: Grain Model = Density (grain on the developed negative): colour (dye), silver and chromogenic black-and-white,
+    // 1.5.0: Grain Model = Density (grain on the developed negative): colour (dye), silver and chromogenic black-and-white,
     // reversal, streaks / bright grains / tone weights, Bleach Bypass, Negative mode and the scan output
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStrength = 1.6f; p.instanceSeed = 120; p.time = 3; add("density grain, Vision3 500T, 2383", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Fuji Provia 100F"); p.grainStreaks = 0.5f; p.granuleBright = 0.4f; p.gSh = 1.6f; p.gHi = 0.3f;
@@ -140,14 +140,14 @@ int main() {
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Ilford XP2 Super 400"); p.instanceSeed = 123; p.mode = film::MODE_NEG_ONLY; add("density grain, XP2 (dye B&W), Negative mode", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.grainGauge = 0; p.instanceSeed = 124; add("density grain, Portra 400, scan, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainBleach = 1.0f; p.physicalDir = 0.6f; p.physicalNegBleach = 0.5f; p.instanceSeed = 125; add("density grain, Bleach Bypass + DIR", p); }
-    // after 1.4.1: Film Sharpness (MTF): per-layer scatter + adjacency effect; 8mm makes the blurs several pixels wide at test size
+    // 1.5.0: Film Sharpness (MTF): per-layer scatter + adjacency effect; 8mm makes the blurs several pixels wide at test size
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Vision3 500T"); p.instanceSeed = 126; add("film MTF, Vision3 500T, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Fuji Provia 100F"); p.physicalDir = 0.7f; p.physicalDirSize = 60.0f; p.mode = film::MODE_NEG_ONLY;
       p.instanceSeed = 127; add("film MTF + DIR, Provia (s 150 um), Negative mode, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainModel = 1; p.instanceSeed = 128; add("film MTF, Tri-X, 16mm, density grain", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.instanceSeed = 129; add("film MTF, preset stock (generic MTF), 8mm", p); }
     { Params p; p.engineMode = 1; p.physicalMtf = 0; p.grainGauge = 0; p.negStock = 16; p.instanceSeed = 130; add("film MTF Off, 8mm", p); }
-    // after 1.4.1: interimage with diffusion (field -> blur -> curves) without the MTF, per pixel (diffusion 0), a preset stock
+    // 1.5.0: interimage with diffusion (field -> blur -> curves) without the MTF, per pixel (diffusion 0), a preset stock
     { Params p; p.engineMode = 1; p.physicalMtf = 0; p.grainGauge = 0; p.negStock = stockIdx("Kodak Portra 400"); p.physicalDirSize = 150.0f; p.instanceSeed = 131; add("interimage diffusion, MTF Off, Portra 400, 8mm", p); }
     { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Vision3 50D"); p.physicalDirSize = 0.0f; p.physicalDir = 0.4f; p.instanceSeed = 132; add("interimage per pixel + MTF, Vision3 50D", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.physicalDir = 1.0f; p.physicalDirSize = 80.0f; p.instanceSeed = 133; add("interimage (DIR Couplers), preset stock, 8mm", p); }

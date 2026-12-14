@@ -1027,11 +1027,11 @@ int main(int argc, char** argv) {
         std::printf("parameter groups closed when the plug-in is added %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.4.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.5.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.4.1";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.5.0";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -1514,7 +1514,7 @@ int main(int argc, char** argv) {
                     "silver gain dark x%.2f / bright x%.2f, ISO ignored, mean kept %s\n", s0, s3, sf, c0, c3, cf, k0, kf, sb / sd, sfb / s0b, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // Grain Model = Density (after 1.4.1, physical engine): grain on the developed negative. Measured on flat fields in Negative mode
+    // Grain Model = Density (1.5.0, physical engine): grain on the developed negative. Measured on flat fields in Negative mode
     // as the scan's grain (the negative's density grain) and that divided by the local gamma (against the picture's own contrast,
     // as when a thin negative is printed up): the Exposure model is the same at every exposure; with Density a dye stock
     // (Vision3 500T, XP2 Super) has finer grain over-exposed and coarser (against its contrast) under-exposed, a silver stock
@@ -1573,12 +1573,12 @@ int main(int argc, char** argv) {
         ok &= same;
         // Density is the default (parameter and engine)
         for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "grainModel")) ok &= film::kDefs[i].def == 1 && film::Params().grainModel == 1;
-        std::printf("density grain (after 1.4.1): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
+        std::printf("density grain (1.5.0): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
                     "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
                     eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // Film Sharpness (MTF) (after 1.4.1, physical engine): each layer's datasheet MTF, light scatter on the layer exposure and
+    // Film Sharpness (MTF) (1.5.0, physical engine): each layer's datasheet MTF, light scatter on the layer exposure and
     // the adjacency effect on its density. Measured on low-contrast sine gratings in Negative mode (the scan of the negative):
     // the response with / without, per frequency, against the fitted model of the stock's own chart (gen.py: the chart within a
     // few %), with the frame's pixels per micrometre from the gauge; uniform areas unchanged; an edge gets the adjacency
@@ -1658,12 +1658,12 @@ int main(int argc, char** argv) {
             g65 = grating(p65, f8, 1) / grating(o65, f8, 1);                 // same pixel frequency (grating() takes c/mm on 8mm)
             ok &= g8 < g65 - 0.1 && g65 < 1.0 + 0.35;                              // at most the adjacency boost (k <= 0.35 here)
         }
-        std::printf("film MTF (after 1.4.1): Vision3 500T on 8mm, green layer response%s; all layers within %.3f of the model; flat %.1e; "
+        std::printf("film MTF (1.5.0): Vision3 500T on 8mm, green layer response%s; all layers within %.3f of the model; flat %.1e; "
                     "edge %.3f | %.3f (Off %.3f | %.3f); 6 px detail 8mm %.3f, 65mm %.3f %s\n",
                     rep.c_str(), worst, flat, ed[0], ed[2], ed[1], ed[3], g8, g65, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // Interimage (after 1.4.1): DIR inhibition between layers following each layer's developed density (PhysicalFilm.h
+    // Interimage (1.5.0): DIR inhibition between layers following each layer's developed density (PhysicalFilm.h
     // physicalNegCurves). Neutral exposures keep the charted curves; colour gains most in the mid-tones, little in the toe;
     // with diffusion large areas gain more than fine colour detail, and the inhibitor crosses a colour edge.
     {
@@ -1730,7 +1730,7 @@ int main(int argc, char** argv) {
         // colour edge red | grey: 8 px into the grey side the inhibitor from the red side shows; without diffusion none
         const float edge = chroma(eA, W / 2 + 8) - chroma(eA, W - 100), edge0 = chroma(eB, W / 2 + 8) - chroma(eB, W - 100);
         ok &= std::fabs(edge0) < 1e-5f && std::fabs(edge) > 1e-3f;
-        std::printf("interimage (after 1.4.1): neutral ramps max change %.1e; Vision3 500T colour gain toe %.2f mid %.2f high %.2f; "
+        std::printf("interimage (1.5.0): neutral ramps max change %.1e; Vision3 500T colour gain toe %.2f mid %.2f high %.2f; "
                     "4 px colour stripes keep %.2f of their undiffused colour, large areas %.4f vs %.4f; red | grey edge +8 px %.4f (%.1e) %s\n",
                     neutral, gain[0], gain[1], gain[2], fine, large, large0, edge, edge0, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
