@@ -1600,11 +1600,12 @@ int main(int argc, char** argv) {
         b.negStock = stockIdx("Kodak Vision3 500T");
         const film::MeasuredStock* ms = film::physicalMeasured("Kodak Vision3 500T");
         ok &= ms != nullptr && film::Params().physicalMtf == 1;
+        const double kPi = 3.14159265358979323846;                        // (M_PI is not standard C++: MinGW -std=c++14 lacks it)
         const int W = 1920, H = 2;
         const double pxPerMm = W / film::kGaugeFrameMm[0];
         auto grating = [&](const film::Params& p, double f, int ch) {          // response amplitude of channel ch at f c/mm
             std::vector<float> src((size_t)W * H * 4), o(src.size());
-            const double w = 2.0 * M_PI * f / pxPerMm;
+            const double w = 2.0 * kPi * f / pxPerMm;
             for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
                 const float v = (float)(0.18 * (1.0 + 0.04 * std::sin(w * x)));
                 float* q = &src[((size_t)y * W + x) * 4]; q[0] = q[1] = q[2] = v; q[3] = 1.0f;
@@ -1618,10 +1619,10 @@ int main(int argc, char** argv) {
         };
         auto model = [&](int c, double f) {                                   // gen.py mtf_layers: scatter, interimage, adjacency
             auto S = [&](int l) { const float* m = ms->mtf[l];
-                return std::exp(-2.0 * M_PI * M_PI * std::pow(m[1] * 1e-3 * f, 2)) / (1.0 + std::pow(2.0 * M_PI * m[0] * 1e-3 * f, 2)); };
+                return std::exp(-2.0 * kPi * kPi * std::pow(m[1] * 1e-3 * f, 2)) / (1.0 + std::pow(2.0 * kPi * m[0] * 1e-3 * f, 2)); };
             const double ii = ms->interimage, mean = (S(0) + S(1) + S(2)) / 3.0;
             const float* m = ms->mtf[c];
-            return ((1.0 + ii) * S(c) - ii * mean) * (1.0 + m[2] * (1.0 - std::exp(-2.0 * M_PI * M_PI * std::pow(m[3] * 1e-3 * f, 2))));
+            return ((1.0 + ii) * S(c) - ii * mean) * (1.0 + m[2] * (1.0 - std::exp(-2.0 * kPi * kPi * std::pow(m[3] * 1e-3 * f, 2))));
         };
         film::Params off = b; off.physicalMtf = 0;
         std::string rep;
