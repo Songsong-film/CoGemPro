@@ -1521,6 +1521,70 @@ int main(int argc, char** argv) {
                     "silver gain dark x%.2f / bright x%.2f, ISO ignored, mean kept %s\n", s0, s3, sf, c0, c3, cf, k0, kf, sb / sd, sfb / s0b, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Grain Model = Density (after 1.4.1, physical engine): grain on the developed negative. Measured on flat fields in Negative mode
+    // as the scan's grain (the negative's density grain) and that divided by the local gamma (against the picture's own contrast,
+    // as when a thin negative is printed up): the Exposure model is the same at every exposure; with Density a dye stock
+    // (Vision3 500T, XP2 Super) has finer grain over-exposed and coarser (against its contrast) under-exposed, a silver stock
+    // (Tri-X) coarser grain over-exposed (Ilford / Harman XP2 Super datasheet); at the grey both models give the same grain; the
+    // mean stays; black-and-white keeps neutral grain; the Look-based engine and Halation & Grain Only ignore the setting.
+    {
+        auto flat = [&](const film::Params& base, float stops, double& sd, double& meanLin, double& chroma) {
+            const int GW = 384, GH = 96; const size_t n = (size_t)GW * GH; std::vector<float> src(n * 4), o(n * 4);
+            const float lin = 0.18f * std::exp2(stops);
+            for (size_t i = 0; i < n; ++i) { src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = lin; src[4 * i + 3] = 1.0f; }
+            film::Params p = base; p.srcSpace = film::SRC_LINEAR709; p.halEnable = false;
+            film::renderFrame(p, src.data(), o.data(), GW, GH);
+            double m = 0, ml = 0, v = 0, ch = 0;
+            for (size_t i = 0; i < n; ++i) { const double y = film::di2lin(o[4 * i + 1]); m += std::log2(std::max(y, 1e-9)); ml += y; }
+            m /= n; ml /= n;
+            for (size_t i = 0; i < n; ++i) { const double a = std::log2(std::max((double)film::di2lin(o[4 * i + 1]), 1e-9)) - m; v += a * a;
+                const double dr = o[4 * i] - o[4 * i + 1], db = o[4 * i + 2] - o[4 * i + 1]; ch += dr * dr + db * db; }
+            sd = std::sqrt(v / n); meanLin = ml; chroma = std::sqrt(ch / n); };
+        // grain / local gamma at an exposure (gamma from the grain-free means half a stop either side)
+        auto rel = [&](film::Params p, float stops) {
+            double sd, m, c, m1, m2, s1, c1; flat(p, stops, sd, m, c);
+            film::Params q = p; q.grainEnable = false;
+            flat(q, stops - 0.25f, s1, m1, c1); flat(q, stops + 0.25f, s1, m2, c1);
+            return sd / ((std::log2(m2) - std::log2(m1)) / 0.5); };
+        auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return -1; };
+        film::Params b; b.engineMode = 1; b.mode = film::MODE_NEG_ONLY; b.instanceSeed = 31; b.time = 2; b.grainStrength = 1.0f;
+        bool ok = true;
+        film::Params e = b, d = b; d.grainModel = 1;
+        e.negStock = d.negStock = stockIdx("Kodak Vision3 500T");                                      // Vision3 500T (dye)
+        const double e0 = rel(e, 0.0f), e3 = rel(e, 3.0f), eu = rel(e, -4.0f);
+        const double d0 = rel(d, 0.0f), d3 = rel(d, 3.0f), du = rel(d, -4.0f);
+        ok &= std::fabs(e3 / e0 - 1.0) < 0.05 && std::fabs(eu / e0 - 1.0) < 0.05;          // Exposure: the same everywhere
+        ok &= std::fabs(d0 / e0 - 1.0) < 0.12;                                              // same grain at the grey
+        ok &= du > 1.1 * d0;                                                               // dye: coarser under (against its contrast)
+        auto absSd = [&](const film::Params& p, float stops) { double sd, m, c; flat(p, stops, sd, m, c); return sd; };
+        const double a0 = absSd(d, 0.0f), a3 = absSd(d, 3.0f);
+        film::Params x = d; x.negStock = stockIdx("Ilford XP2 Super 400");                                // XP2 Super: chromogenic black-and-white
+        const double x0 = absSd(x, 0.0f), x3 = absSd(x, 3.0f);
+        film::Params t = d; t.negStock = stockIdx("Kodak Tri-X 400");                                // Tri-X: silver
+        const double t0 = absSd(t, 0.0f), t2 = absSd(t, 2.0f);
+        ok &= a3 < 0.95 * a0 && x3 < 0.95 * x0 && t2 > 1.1 * t0;
+        double sd, me, ce, md, cd, ct;
+        flat(e, 0.0f, sd, me, ce); flat(d, 0.0f, sd, md, cd);
+        film::Params q = e; q.grainEnable = false; double mq, cq; flat(q, 0.0f, sd, mq, cq);
+        ok &= std::fabs(md / mq - 1.0) < 0.01;                                              // the mean stays (1 %)
+        flat(t, 0.0f, sd, me, ct); ok &= ct < 1e-6;                                         // black-and-white: neutral grain
+        // the Look-based engine and Halation & Grain Only ignore the Grain Model
+        bool same = true;
+        for (int m = 0; m < 2; ++m) {
+            film::Params l = b; l.engineMode = 0; l.mode = m ? film::MODE_HG_ONLY : film::MODE_FULL; l.negStock = 16;
+            film::Params l1 = l; l1.grainModel = 1;
+            const int GW = 64, GH = 32; std::vector<float> src((size_t)GW * GH * 4, 0.3f), o0(src.size()), o1(src.size());
+            film::renderFrame(l, src.data(), o0.data(), GW, GH); film::renderFrame(l1, src.data(), o1.data(), GW, GH);
+            for (size_t i = 0; i < o0.size(); ++i) same &= o0[i] == o1[i];
+        }
+        ok &= same;
+        // saved projects: the parameter's default stays Exposure; new instances start on Density
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "grainModel")) ok &= film::kDefs[i].def == 0 && film::kDefaultGrainModel == 1;
+        std::printf("density grain (after 1.4.1): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
+                    "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
+                    eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // NaN / infinite input pixels (a broken upstream node or file): no crash (a NaN used to index the datasheet curve tables
     // far out of range), and the bad pixel does not spread along the blurs' running sums into a streak.
     {

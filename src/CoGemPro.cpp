@@ -57,6 +57,7 @@ public:
         lastLook_ = film::kDefaultLook;                           // first, so the menu change below is not taken as a new pick
         fetchChoiceParam("lookPreset")->setValue(film::kDefaultLook);
         applyLookValues(film::kDefaultLook);
+        fetchChoiceParam("grainModel")->setValue(film::kDefaultGrainModel);
     }
 
     // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode; Print hides it (see below)
@@ -88,6 +89,7 @@ public:
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
         fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printFilm);
         fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printFilm);
+        fetchChoiceParam("grainModel")->setEnabled(physNeg);              // the Look-based engine always has exposure grain
         fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;

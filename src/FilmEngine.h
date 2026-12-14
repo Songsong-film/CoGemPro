@@ -741,6 +741,105 @@ inline float grainFineShare(float lumaStops) {
 }
 static const float kGrainCoarse = 1.45f, kGrainFine = 0.6f;          // sizes of the two luma fields relative to the grain sigma
 
+// ------------------------------------------------------------------ grain in negative density (after 1.4.1, physical engine)
+// Grain Model = Density. The grain is put on the developed negative's density, so it reaches the picture through the print
+// (or scan) the way a real negative's grain does. Grain on the exposure (Exposure model) is the same at every exposure; real
+// grain is not, and differs by film type (Ilford / Harman XP2 Super datasheet: "down-rated or overexposed XP2 SUPER negatives
+// have finer grain, the opposite of that expected and obtained with conventional films"):
+//  - silver (conventional black-and-white): a layer's density is the sum of many silver grains, so its variance grows with the
+//    density above base (Selwyn: var D proportional to D, as for Poisson counts): an over-exposed (denser) negative is grainier;
+//  - dye (colour and chromogenic black-and-white): each record has a fast emulsion of large dye clouds, which forms the first
+//    density and saturates, and slower emulsions of small clouds for the rest (both binomial: a population's variance falls again
+//    as it runs out of grains). The thin part of the negative is made of the coarse clouds; past the fast emulsion's saturation
+//    the fine clouds carry the image: an over-exposed negative is finer, an under-exposed one coarser.
+// Plus a fog floor: the fog grains of base + fog density. The model's constants are estimates (no datasheet charts granularity
+// against exposure for these stocks): coarse clouds 10x the fine ones' density each (about 3x their size), the fast emulsion
+// saturating at 0.8x the grey's density above D-min, the fine ones over the rest of the curve; fog floor about 0.35-0.4x the
+// grey's grain at D-min.
+// Scale: at the stock's grey both models give the same density grain (the Exposure model's grain there is its stops times the
+// curve's slope), so the Strength / Gauge / Style / stock amounts keep their meaning; the noise fields and the tone, colour,
+// streak and Bleach Bypass controls are the Exposure model's. Mean: the curves are large-area densities (-log10 of the mean
+// transmission), so the grain keeps the mean transmission (grainDensityShift). Black-and-white stocks: one grain for the three
+// channels. Same equations in film_kernels.cl.
+static const float kGrainFogSilver = 0.08f;     // silver: fog floor, density units
+static const float kGrainCloudRatio = 10.0f;    // dye: density of a coarse cloud / a fine one
+static const float kGrainFastSat = 0.8f;        // dye: the fast emulsion's density at saturation / the grey's density above D-min
+static const float kGrainFogDye = 0.02f;        // dye: fog floor (in coarse-cloud units)
+// chromogenic: colour stocks and Ilford XP2 Super (dye image); the other black-and-white stocks are silver
+inline bool grainChromogenic(const Stock& s) { return !s.mono || std::strstr(s.name, "XP2") != nullptr; }
+// relative density variance at density I above D-min (F: fast emulsion's saturation density, Fm: the fine emulsions')
+inline float grainDensityVar(float I, bool dye, float F, float Fm) {
+    if (!dye) return I + kGrainFogSilver;
+    const float e = std::exp(-I / F), Ic = F * (1.0f - e);
+    const float If = std::max(I - Ic, 0.0f);
+    return kGrainCloudRatio * (Ic * e + kGrainFogDye) + If * std::max(1.0f - If / Fm, 0.0f);
+}
+struct DensityGrain {
+    float dMin[3], slope[3], F[3], Fm[3], vGrey[3], greyD1;
+    float baseAmp, sh, mid, hi, silv, sfine, sat, norm, gb, chan[3], sa;
+    bool mono, dye, streak;
+};
+inline DensityGrain makeDensityGrain(const Params& P, const PhysNeg& n, const Stock& s, float stockGrainMul) {
+    DensityGrain g;
+    g.dye = grainChromogenic(s);
+    for (int c = 0; c < 3; ++c) {
+        const float iGrey = std::max(n.greyD[c] - n.dMin[c], 0.05f);
+        g.dMin[c] = n.dMin[c];
+        g.slope[c] = n.sslope[c];
+        g.F[c] = kGrainFastSat * iGrey;
+        g.Fm[c] = std::max(n.dMax[c] - n.dMin[c] - g.F[c], 0.3f);
+        g.vGrey[c] = grainDensityVar(iGrey, g.dye, g.F[c], g.Fm[c]);
+        g.chan[c] = P.chan[c];
+    }
+    g.greyD1 = n.greyD[1];
+    const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
+    g.baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
+    g.sh = P.gSh; g.mid = P.gMid; g.hi = P.gHi;
+    g.silv = grainSilverGain(P); g.sfine = grainSilverFine(P);
+    g.sat = effectiveGrainSat(P);
+    g.norm = 1.0f / std::sqrt((1.0f - g.sat) * (1.0f - g.sat) + g.sat * g.sat);
+    g.gb = P.granuleBright;
+    g.sa = P.grainStreaks * 0.25f; g.streak = P.grainStreaks > 0.0f;
+    g.mono = n.mono;
+    return g;
+}
+// Density to add so that the mean transmission stays when the grain k * st is added (st: noise in stops with spread sp above
+// and sm below zero; k: density per stop, negative for a reversal stock)
+inline float grainDensityShift(float k, float sp, float sm) {
+    const float a = std::fabs(k) * kPhysLog2of10;
+    return -grainMeanShiftLinear(a * (k > 0.0f ? sm : sp), a * (k > 0.0f ? sp : sm)) / kPhysLog2of10;
+}
+// d: negative density (in and out); the noise samples of this pixel
+inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, float nR, float nG, float nB, float sL, float sC) {
+    // tone proxy: the exposure (stops from the grey) the green record's density stands for
+    const float lx = (d[1] - g.greyD1) / g.slope[1];
+    const float v = 1.0f / (1.0f + std::exp(-(0.6f * lx - 0.2f)));
+    const float zg = toneGain3(v, g.sh, g.mid, g.hi);
+    // coarse / fine luma texture from the green record's density above D-min (grainFineShare, measured here)
+    const float w0 = std::tanh(0.5756463f * (std::max(d[1] - g.dMin[1], 0.0f) + 0.03f));
+    const float amp = g.baseAmp * zg * (1.0f + g.silv * w0);
+    const float w = w0 + g.sfine * (1.0f - w0);
+    const float nl = std::sqrt(1.0f - w) * nL + std::sqrt(w) * nF;
+    float o[3];
+    for (int k = 0; k < 3; ++k) {
+        const int kk = g.mono ? 1 : k;                                  // black-and-white: the green record's grain for all
+        const float nc = kk == 0 ? nR : (kk == 1 ? nG : nB);
+        float n = (nl * (1.0f - g.sat) + nc * g.sat) * g.norm;
+        if (g.gb != 0.0f) n = n > 0.0f ? n * (1.0f + g.gb) : n * (1.0f - g.gb);
+        const float sg = amp * g.chan[kk];
+        float st = sg * n, ss = 0.0f;
+        if (g.streak) {
+            st += g.sa * sL + g.sa * 0.5f * sC * (kk == 0 ? 1.0f : (kk == 2 ? -1.0f : 0.0f));
+            ss = g.sa * (kk == 1 ? 1.0f : 1.118034f);
+        }
+        const float I = std::max(d[kk] - g.dMin[kk], 0.0f);
+        const float kd = g.slope[kk] * std::sqrt(grainDensityVar(I, g.dye, g.F[kk], g.Fm[kk]) / g.vGrey[kk]);   // density per stop
+        const float sp = std::sqrt(sg * (1.0f + g.gb) * sg * (1.0f + g.gb) + ss * ss), sm = std::sqrt(sg * (1.0f - g.gb) * sg * (1.0f - g.gb) + ss * ss);
+        o[k] = physicalSafeDensity(d[kk] + kd * st + grainDensityShift(kd, sp, sm));
+    }
+    d[0] = o[0]; d[1] = o[1]; d[2] = o[2];
+}
+
 // ------------------------------------------------------------------ display
 // y: Rec.709 display code values (gamma 2.4) -> the chosen Output
 inline void writeDisplay(const Params& P, const M3& toDisp, const float y[3], float* d) {
@@ -1050,6 +1149,10 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         }
 
         // ------------------------------------------------------ grain (+ streaks) and dust
+        // Grain Model = Density (physical engine): the noise fields are made here and put on the negative's density after it
+        // is developed (below); Exposure: applied here, on the exposure in stops
+        Plane nL, nF, nR, nG, nB, sL, sC;
+        bool densGrain = false;
         if (P.grainEnable && P.grainStrength > 0.0f) {
             const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
             const float sig = 0.5f * gg.grainSize * grainIsoSize(P) * scale;                    // blur sigma at the default Softness
@@ -1059,7 +1162,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float sat = effectiveGrainSat(P);
             const float gm = grainSizeMul(P) * grainSoftMul(P);
             const float rrx = grainRadiusReal(sig, gm), rry = grainRadiusReal(sig * desq, gm), shp = grainShape(P);
-            Plane nL(N), nF(N), nR, nG, nB, sL, sC;
+            nL.resize(N); nF.resize(N);
             // luma grain: a coarse and a fine field (texture follows the negative density, see grainFineShare)
             makeNoiseRad(nL, T, W, H, base ^ 0x1111u, fseed ^ 0xA1u, 1.0f, grainRadiusReal(sig * kGrainCoarse, gm), grainRadiusReal(sig * desq * kGrainCoarse, gm), shp);
             makeNoiseRad(nF, T, W, H, base ^ 0x7777u, fseed ^ 0xA7u, 1.0f, grainRadiusReal(sig * kGrainFine, gm), grainRadiusReal(sig * desq * kGrainFine, gm), shp);
@@ -1079,6 +1182,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float gb = P.granuleBright;
             const float sa = P.grainStreaks * 0.25f;
             const float silv = grainSilverGain(P), sfine = grainSilverFine(P);
+            if (usesDensityGrain(P)) densGrain = true; else {
             GrainLut glut; makeGrainLut(P, baseAmp * (1.0f + silv), sa, glut);   // the table covers the silver gain
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {
@@ -1102,6 +1206,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
+            }
         }
         if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
             std::vector<DustParticle> dust;
@@ -1155,6 +1260,18 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
+            if (densGrain) {                        // Grain Model = Density: grain on the developed negative (see grainDensity)
+                const DensityGrain dg = makeDensityGrain(P, n, kStocks[clampi(P.negStock, 0, kNumStocks - 1)], stockGrainMul);
+                const bool col = dg.sat > 0.001f, str = P.grainStreaks > 0.0f;
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float c[3] = {R[i], G[i], B[i]};
+                    grainDensity(dg, c, nL[i], nF[i], col ? nR[i] : 0.0f, col ? nG[i] : 0.0f, col ? nB[i] : 0.0f,
+                                 str ? sL[i] : 0.0f, str ? sC[i] : 0.0f);
+                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+                }
+                });
+            }
         }
 
         // ------------------------------------------------------ lab (Full / Negative Only)

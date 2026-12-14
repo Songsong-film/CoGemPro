@@ -59,6 +59,9 @@ enum {
     PI_OUT_KIND = PI_PHY_PCURVE + 3 * PHY_PRINT_N, PI_LOOK_OUT,
     PI_CIN_GREY,                                 /* 3 floats */
     PI_PHY_NTOE = PI_CIN_GREY + 3,               /* 3 floats: exposure floor of each layer, curve input units (PhysNeg::toe) */
-    PI_COUNT = PI_PHY_NTOE + 3
+    /* after 1.4.1: Grain Model = Density (FilmEngine.h DensityGrain): 3 floats each, then the grey's green density and two flags */
+    PI_GRD_F = PI_PHY_NTOE + 3, PI_GRD_FM = PI_GRD_F + 3, PI_GRD_VGREY = PI_GRD_FM + 3, PI_GRD_DMIN = PI_GRD_VGREY + 3,
+    PI_GRD_SLOPE = PI_GRD_DMIN + 3, PI_GRD_GREY1 = PI_GRD_SLOPE + 3, PI_GRD_DYE, PI_GRD_MONO,
+    PI_COUNT
 };
 #endif

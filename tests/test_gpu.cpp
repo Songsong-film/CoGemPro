@@ -130,6 +130,16 @@ int main() {
     { Params p; p.instanceSeed = 46; p.time = 6; p.grainBleach = 0.3f; p.negStock = 5; p.grainStrength = 1.5f; add("grain Bleach Bypass 30% (Bleach Bypass stock)", p); }
     { Params p; p.instanceSeed = 47; p.time = 7; p.grainBleach = 1.0f; p.grainGauge = 0; p.grainStrength = 2.0f; p.engineMode = 1; p.negStock = 16; add("grain Bleach Bypass Full, 8mm, physical 500T", p); }
     { Params p; p.instanceSeed = 48; p.time = 8; p.grainBleach = 0.6f; p.mode = film::MODE_HG_ONLY; p.grainSat = 0.9f; add("grain Bleach Bypass 60%, Halation & Grain Only", p); }
+    auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return 0; };
+    // after 1.4.1: Grain Model = Density (grain on the developed negative): colour (dye), silver and chromogenic black-and-white,
+    // reversal, streaks / bright grains / tone weights, Bleach Bypass, Negative mode and the scan output
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStrength = 1.6f; p.instanceSeed = 120; p.time = 3; add("density grain, Vision3 500T, 2383", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Fuji Provia 100F"); p.grainStreaks = 0.5f; p.granuleBright = 0.4f; p.gSh = 1.6f; p.gHi = 0.3f;
+      p.chan[0] = 1.5f; p.instanceSeed = 121; p.time = 4; add("density grain, Provia (reversal), streaks + bright + tones", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainSat = 0.9f; p.instanceSeed = 122; add("density grain, silver B&W", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Ilford XP2 Super 400"); p.instanceSeed = 123; p.mode = film::MODE_NEG_ONLY; add("density grain, XP2 (dye B&W), Negative mode", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.grainGauge = 0; p.instanceSeed = 124; add("density grain, Portra 400, scan, 8mm", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainBleach = 1.0f; p.physicalDir = 0.6f; p.physicalNegBleach = 0.5f; p.instanceSeed = 125; add("density grain, Bleach Bypass + DIR", p); }
 
     int fails = 0;
     emu::EmuDevice dev;

@@ -130,6 +130,12 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_GR_SILVER] = grainSilverGain(P); B[PI_GR_SFINE] = grainSilverFine(P);
         { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP] * (1.0f + B[PI_GR_SILVER])); }
         B[PI_DUST_STR] = P.dustStrength;
+        {                                                            // Grain Model = Density (FilmEngine.h makeDensityGrain)
+            PhysNeg n = physicalNegSetup(P, stockRef);
+            const DensityGrain dg = makeDensityGrain(P, n, stockRef, stockGrainMul);
+            for (int c = 0; c < 3; ++c) { B[PI_GRD_F + c] = dg.F[c]; B[PI_GRD_FM + c] = dg.Fm[c]; B[PI_GRD_VGREY + c] = dg.vGrey[c]; B[PI_GRD_DMIN + c] = dg.dMin[c]; B[PI_GRD_SLOPE + c] = dg.slope[c]; }
+            B[PI_GRD_GREY1] = dg.greyD1; B[PI_GRD_DYE] = dg.dye ? 1.0f : 0.0f; B[PI_GRD_MONO] = dg.mono ? 1.0f : 0.0f;
+        }
     }
 
     {                                                                // lab
@@ -297,7 +303,10 @@ public:
                 if (!usesPhysicalFilm(P)) K("k_negcolor", N, {R.b, G.b, B.b, mP.b});   // physical: after grain and dust (as on the CPU)
             }
 
-            if (P.grainEnable && P.grainStrength > 0.0f) {
+            // grain: Exposure model here (on the exposure, before dust and the negative); Density model (physical engine) on the
+            // developed negative below. The noise fields are the same.
+            const bool grainOn = P.grainEnable && P.grainStrength > 0.0f, densGrain = usesDensityGrain(P);
+            auto grainStage = [&](bool density) {
                 const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
                 const int64_t frameI = (int64_t)std::floor(P.time);
                 const float sig = 0.5f * gg.grainSize * grainIsoSize(P) * scale;                    // blur sigma at the default Softness
@@ -325,6 +334,7 @@ public:
                 // unused optional planes are bound to a real buffer (never read: flags in the parameter block)
                 const Buf& bR = nR.b.h ? nR.b : nL.b; const Buf& bG = nG.b.h ? nG.b : nL.b; const Buf& bB = nB.b.h ? nB.b : nL.b;
                 const Buf& bSL = sL.b.h ? sL.b : nL.b; const Buf& bSC = sC.b.h ? sC.b : nL.b;
+                if (density) { K("k_grain_density", N, {R.b, G.b, B.b, nL.b, nF.b, bR, bG, bB, bSL, bSC, mP.b}); return; }
                 // exposure-preserving shift table (same as the CPU engine), uploaded with its position in the parameter block
                 const float lutAmp = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)].grainAmp * grainIsoAmp(P) * P.grainStrength *
                                      (P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].grainMul) *
@@ -334,7 +344,8 @@ public:
                 Lease lut(this, lut_.mu.size() * sizeof(float));
                 if (!fail_ && !dev_.write(lut.b, lut_.mu.data(), lut_.mu.size() * sizeof(float))) fail_ = true;
                 K("k_grain_apply", N, {R.b, G.b, B.b, nL.b, nF.b, bR, bG, bB, bSL, bSC, lut.b, mP.b});
-            }
+            };
+            if (grainOn && !densGrain) grainStage(false);
 
             if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
                 std::vector<float> parts = makeDust(P, W, H);
@@ -354,6 +365,7 @@ public:
                     K("k_phys_dir", N, {R.b, G.b, B.b, bR.b, bG.b, bB.b, mP.b});
                 }
                 K("k_phys_finish", N, {R.b, G.b, B.b, mP.b});
+                if (grainOn && densGrain) grainStage(true);
             }
             if ((P.mode == MODE_FULL || P.mode == MODE_NEG_ONLY) && !usesPhysicalFilm(P) && !labIsIdentity(P)) K("k_lab", N, {R.b, G.b, B.b, mP.b});
         }

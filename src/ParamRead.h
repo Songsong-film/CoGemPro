@@ -65,6 +65,7 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.grainSat = clamp01(0.5f + 0.5f * (float)d("grainSaturation")); P.grainAutoTime = b("grainAutoTime"); P.grainTimeOffset = (float)d("grainTimeOffset");
     P.grainSoft = clamp01(0.5f + 0.5f * (float)d("grainSoftness")); P.grainStreaks = (float)d("grainStreaks");
     P.grainDesq = (float)d("grainDesq"); P.grainSize = (float)d("grainSize");
+    P.grainModel = c("grainModel");
     P.gSh = clamp02(1.0f + (float)d("grainShadows")); P.gMid = clamp02(1.0f + (float)d("grainMidtones")); P.gHi = clamp02((float)d("grainHighlights"));
     P.chan[0] = (float)d("chanR"); P.chan[1] = (float)d("chanG"); P.chan[2] = (float)d("chanB");
     P.granuleBright = (float)d("granuleBright"); P.dustStyle = c("dustStyle"); P.dustStrength = (float)d("dustStrength");
