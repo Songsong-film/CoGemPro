@@ -73,8 +73,8 @@ its stock's datasheet. Two mechanisms, in the order they happen on film:
 2. **Adjacency effect** of development sharpens the layer's density (after development): `d + k (d - blur_s(d))`, response
    `1 + k (1 - exp(-2 pi^2 s^2 f^2))`: the part of a datasheet MTF above 100 % at low frequencies.
 
-Between them the measured stocks' interimage spreads the layers' log exposures (gen.py fit_interimage), which mixes the
-layers' scatter; the per-layer charts are therefore fitted jointly through it (gen.py mtf_layers / fit_mtf), so the engine's
+Between them the measured stocks' interimage (next section) inhibits each layer by the others' excess density, which mixes
+the layers' scatter; the per-layer charts are therefore fitted jointly through it (gen.py mtf_layers / fit_mtf), so the engine's
 own response reproduces each charted curve. Bounds: `k <= 1`, `10 <= s <= 150 um`. The film's size in pixels follows the
 Grain Gauge (frame width 5.79 / 12.52 / 24.89 / 36 / 52.48 mm = the image width). Blurs are 3-pass boxes with a fractional
 radius of exactly the gaussian's variance, the same on the CPU and the GPU.
@@ -91,8 +91,49 @@ a datasheet use Vision3 500T (colour) or Tri-X (black-and-white).
 `tests/test_engine.cpp` renders low-contrast gratings through the whole engine (Negative mode) and finds the responses within
 0.035 of the fitted model at 5–40 c/mm for all three layers of Vision3 500T, uniform areas unchanged, the adjacency borders at
 an edge, and less softening on a larger gauge; `tests/test_gpu.cpp`, the dialect and CUDA mock tests cover the new kernels
-(`k_phys_expose`, `k_phys_develop`, `k_phys_adj`).
+(`k_phys_expose`, `k_phys_develop`, `k_phys_adj`). The test model includes the interimage of the next section.
 
 Not claimed: the charts are for the manufacturer's standard process and exposure level; the adjacency effect depends on
 development (agitation, developer) and density level, which the model keeps fixed; the camera image's own sharpness comes
 before the film's and is not removed.
+
+## After 1.4.1 – density-dependent interimage (DIR couplers between layers)
+
+Before, the measured stocks' interimage was one number per stock that spread the layers' log exposures from their mean,
+`st' = st + k (st - mean st)`, the same at every exposure level and per pixel. Real interimage comes from DIR couplers: where a
+layer develops it releases an inhibitor that holds back development in the other layers, in proportion to how much it
+developed, after diffusing some distance through the coating.
+
+**Model** (`PhysicalFilm.h` physicalNegLog / physicalNegField / physicalNegCurves; `film_kernels.cl` k_phys_develop, or
+k_phys_log + k_phys_curves with the field blurred on the host):
+
+- the field `F_j = U_j(x_j) - U_j(mean x)`: how much more layer `j` develops than on a neutral of the same mean log exposure
+  (`U_j` its charted curve). Zero on neutrals, so the grey scale is exactly the datasheet's; small where the layer is in its
+  toe or shoulder.
+- the inhibitor diffuses: `Fb = blur_sigma(F)`, `sigma` = DIR Diffusion in micrometres on the film (default 25 um), sized by
+  the Grain Gauge like the MTF.
+- each layer is held back by the other two: `x_c' = x_c - ii sum_{j != c} Fb_j`, then its curve. `ii` in stops of exposure per
+  unit of excess density; negative for reversal stocks (their first developer's silver, which rises with exposure, releases
+  it).
+
+To first order around the grey this is the old spread with `k = ii g` (g: the curve slope), so the effect now follows the curve
+slope: strongest in the mid-tones, weak in the toe and shoulder, and with diffusion it is a low-pass on colour: large areas get
+the full correction, fine colour detail less, and a little of it crosses a colour edge.
+
+**Strength** (`tools/filmdata/gen.py` fit_interimage): as before, chosen so the negative keeps, on average over the
+ColorChecker's 18 colour patches, the density chroma it would have without the layers' spectral overlap. Datasheets do not
+publish interimage, so this is an estimate, and the layer-to-layer split is uniform (no published matrix). Colour negatives
+come out at 2.1–3.1, reversal 1.0–1.1 (steeper curves). DIR Couplers adds up to the stock's own value again (1 = twice;
+stocks without a datasheet: the median of the datasheet stocks, 2.58, on top of their preset crosstalk). The previous DIR
+control's within-layer term (local contrast at neutral edges) is gone: the datasheet adjacency effect of the film MTF covers
+it. The MTF fits go through the new interimage, including its diffusion (`mtf_layers`).
+
+**Validation** (`tests/test_engine.cpp` "interimage"): neutral ramps of every datasheet stock unchanged within 2e-6; Vision3
+500T colour gain over no interimage 1.08 at -6 stops, 1.45 at the grey, 1.43 at +4; on 8mm 4 px colour stripes keep 0.69 of
+their undiffused colour while large areas are unchanged; a red | grey edge shows the inhibitor 8 px into the grey side;
+D-min floor at maximum DIR and extreme colours. `tests/test_gpu.cpp` adds diffusion with MTF off, per pixel with MTF, a preset
+stock with DIR Couplers and a reversal stock.
+
+Not claimed: the strength and the uniform matrix are estimates; development conditions (developer, agitation) change real
+interimage; the field is first order (the inhibited development does not feed back into the field).
+

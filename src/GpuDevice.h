@@ -36,7 +36,7 @@ inline void setCudaPtx(const char* ptx) { cudaPtxRef() = (ptx && *ptx) ? ptx : n
 
 static const char* const kKernelNames[] = {
     "k_decode", "k_weave", "k_boxH", "k_boxV", "k_down", "k_up", "k_copy", "k_fill", "k_madd", "k_logluma", "k_acut_apply",
-    "k_hal_src", "k_halbase_src", "k_hal_apply", "k_aura_apply", "k_negcolor", "k_phys_expose", "k_phys_develop", "k_phys_adj", "k_phys_dir", "k_phys_finish", "k_noise", "k_scale",
+    "k_hal_src", "k_halbase_src", "k_hal_apply", "k_aura_apply", "k_negcolor", "k_phys_expose", "k_phys_develop", "k_phys_adj", "k_phys_log", "k_phys_curves", "k_phys_finish", "k_noise", "k_scale",
     "k_grain_apply", "k_dust", "k_lab", "k_output", "k_camc_video", "k_camc_out", "k_boxHd", "k_boxVd", "k_grain_density"};
 static const size_t kNumKernels = sizeof(kKernelNames) / sizeof(kKernelNames[0]);
 

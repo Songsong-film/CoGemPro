@@ -447,11 +447,14 @@ inline MtfBox mtfBox(float sigma, int W, int H) {
     splitRadius(rr, W, b.rx, b.fx); splitRadius(rr, H, b.ry, b.fy);
     return b;
 }
+// The interimage inhibitor's diffusion (DIR Diffusion, um on the film) is sized the same way.
 struct PhysMtf {
     bool on;
     float w;                        // weight of the narrower scatter gaussian
     MtfBox s1[3], s2[3], adj[3];    // scatter narrow / wide, adjacency diffusion
     float k[3];                     // adjacency strength
+    bool dirOn;                     // interimage with diffusion (else per pixel)
+    MtfBox dir;                     // its diffusion
 };
 inline PhysMtf physicalMtfSetup(const Params& P, const PhysNeg& n, int W, int H) {
     PhysMtf m;
@@ -465,6 +468,8 @@ inline PhysMtf physicalMtfSetup(const Params& P, const PhysNeg& n, int W, int H)
         m.adj[c] = mtfBox(n.mtf[c][3] * pxPerUm, W, H);
         m.k[c] = std::max(0.0f, n.mtf[c][2]);
     }
+    m.dirOn = n.ii != 0.0f && P.physicalDirSize > 0.0f && W > 1 && H > 1;
+    m.dir = mtfBox(std::max(0.0f, P.physicalDirSize) * pxPerUm, W, H);
     return m;
 }
 
@@ -1271,15 +1276,15 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             for (size_t i = i0_; i < i1_; ++i) {
                 float c[3] = {R[i], G[i], B[i]};
                 gamutCompress(c, gAmt, gS);
-                if (mt.on) physicalNegExpose(n, c); else physicalNegLayers(n, c);
+                if (mt.on || mt.dirOn) physicalNegExpose(n, c); else physicalNegLayers(n, c);
                 R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
             }
             });
+            float* lay[3] = {R.data(), G.data(), B.data()};
             if (mt.on) {
-                // film MTF: light scatter in each layer blurs its exposure (w G1 + (1 - w) G2), development follows, then the
+                // film MTF: light scatter in each layer blurs its exposure (w G1 + (1 - w) G2); development follows, then the
                 // adjacency effect sharpens each layer's density against its own surroundings (same order as the GPU)
                 Plane t1(N), tmp(N);
-                float* lay[3] = {R.data(), G.data(), B.data()};
                 for (int k = 0; k < 3; ++k) {
                     float* L = lay[k];
                     const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
@@ -1288,6 +1293,28 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                     const float w = mt.w, w2 = 1.0f - mt.w;
                     parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { L[i] *= w2; L[i] += t1[i] * w; } });
                 }
+            }
+            if (mt.dirOn) {
+                // development with the interimage inhibitor diffusing between the layers: log exposures and the field, the
+                // field blurred, then the curves
+                Plane fR(N), fG(N), fB(N), tmp(N);
+                float* f[3] = {fR.data(), fG.data(), fB.data()};
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float c[3] = {R[i], G[i], B[i]}, F[3];
+                    physicalNegLog(n, c); physicalNegField(n, c, F);
+                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2]; fR[i] = F[0]; fG[i] = F[1]; fB[i] = F[2];
+                }
+                });
+                for (int k = 0; k < 3; ++k) boxPasses(f[k], f[k], tmp.data(), W, H, mt.dir.rx, mt.dir.fx, mt.dir.ry, mt.dir.fy);
+                parallelFor(N, [&](size_t i0_, size_t i1_) {
+                for (size_t i = i0_; i < i1_; ++i) {
+                    float c[3] = {R[i], G[i], B[i]}; const float F[3] = {fR[i], fG[i], fB[i]};
+                    physicalNegCurves(n, c, F);
+                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
+                }
+                });
+            } else if (mt.on) {
                 parallelFor(N, [&](size_t i0_, size_t i1_) {
                 for (size_t i = i0_; i < i1_; ++i) {
                     float c[3] = {R[i], G[i], B[i]};
@@ -1295,6 +1322,9 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                     R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
                 }
                 });
+            }
+            if (mt.on) {
+                Plane t1(N), tmp(N);
                 for (int k = 0; k < 3; ++k) {
                     if (!(mt.k[k] > 0.0f)) continue;
                     float* L = lay[k];
@@ -1303,19 +1333,6 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                     const float kk = mt.k[k], dm = n.dMin[k];
                     parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) L[i] = physicalNegAdjacency(L[i], t1[i], kk, dm); });
                 }
-            }
-            if (n.dir > 0.0f) {
-                // DIR inhibitor diffuses from where it is released: blurred copies of the layer densities
-                const float sd = std::max(0.0f, P.physicalDirSize) * scale;
-                Plane bR(R), bG(G), bB(B), tmp(N);
-                if (sd > 0.0f) { gaussBlur(bR.data(), tmp.data(), W, H, sd, sd); gaussBlur(bG.data(), tmp.data(), W, H, sd, sd); gaussBlur(bB.data(), tmp.data(), W, H, sd, sd); }
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float c[3] = {R[i], G[i], B[i]}; const float b[3] = {bR[i], bG[i], bB[i]};
-                    physicalNegDir(n, c, b);
-                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-                }
-                });
             }
             parallelFor(N, [&](size_t i0_, size_t i1_) {
             for (size_t i = i0_; i < i1_; ++i) {

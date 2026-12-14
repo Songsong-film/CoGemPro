@@ -18,7 +18,7 @@ Per measured negative / reversal stock:
   viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (peak-normalized).
   mtf[3][4]    per layer R, G, B: {a, g, k, s} in micrometres on the film, fitted (log response, least squares) to the sheet's
                MTF chart (data/mtf.json, mtf.py): M(f) = S(f) (1 + k (1 - A(f))); per-layer charts jointly, through the
-               stock's interimage, which spreads the layers' log exposures after the scatter (see mtf_layers). S = 1 / (1 + (2 pi a f)^2) exp(-2 pi^2 g^2 f^2):
+               stock's interimage (layers inhibiting each other, after the scatter; see interimage, mtf_layers). S = 1 / (1 + (2 pi a f)^2) exp(-2 pi^2 g^2 f^2):
                light scatter in the emulsion (an exponential line spread of length a, the classic turbid-layer form, times a
                gaussian g), acting on the layer's exposure; 1 + k (1 - A), A = exp(-2 pi^2 s^2 f^2): the adjacency (edge)
                effect of development, acting on the developed density: d + k (d - blur_s(d)) - responses above 100 % at low
@@ -215,11 +215,26 @@ def view_fit(dyes, illum, amax=3.0, seed=1):
     return Q, M, float(dE.mean()), float(np.percentile(dE, 95))
 
 
-def fit_interimage(curves, E):
-    """Interimage strength k: layer log exposures are spread from their mean, st' = st + k (st - mean(st)) (neutral exposures
-    are unchanged), so that the negative keeps, on average over the ColorChecker's 18 colour patches, the chroma it would have
-    without the layers' spectral overlap (density chroma with E vs with the identity). Datasheets chart neutral exposures
-    only; interimage (DIR) effects, which films use to offset the overlap, are not published - this is the model's estimate."""
+DIR_DIFFUSION_UM = 25.0       # how far the inhibitor spreads (gaussian sigma, um on the film): ParamTable physicalDirSize default
+
+
+def interimage(curves, st, m, sign):
+    """Interimage (DIR couplers between layers), first order: where a layer develops more than it would on a neutral of the
+    same mean log exposure s^ (U_j(st_j) - U_j(s^): its excess density, from the charted curve; zero on neutrals, small in
+    its toe and shoulder) its inhibitor holds back the other two layers: st_c' = st_c - sign m sum_{j != c} (U_j(st_j) -
+    U_j(s^)). m: stops per unit density (sign -1 for reversal, whose curves fall: there the first developer's silver, which
+    rises with exposure, releases it). Same as PhysicalFilm.h physicalNegCurves without the diffusion."""
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    sh = st.mean(1)
+    F = np.stack([np.interp(st[:, c], xs, curves[c]) - np.interp(sh, xs, curves[c]) for c in range(3)], 1)
+    return st - sign * m * (F.sum(1, keepdims=True) - F)
+
+
+def fit_interimage(curves, E, sign):
+    """Interimage strength m (see interimage()), so that the negative keeps, on average over the ColorChecker's 18 colour
+    patches, the chroma it would have without the layers' spectral overlap (density chroma with E vs with the identity).
+    Datasheets chart neutral exposures only; interimage (DIR) effects, which films use to offset the overlap, are not
+    published - the strength is the model's estimate, the inhibition matrix uniform (no published layer-to-layer split)."""
     R = checker()
     rgb = np.maximum(scene_rgb(R, illuminant("D65")), 1e-6)    # the patches as a D65-balanced camera sees them
     xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
@@ -236,20 +251,27 @@ def fit_interimage(curves, E):
     target = chroma(neg(st0))
     stE = np.log2(np.maximum(rgb @ E.T, 1e-6) / 0.18)
 
-    def ratio(k):
-        st = stE + k * (stE - stE.mean(1, keepdims=True))
-        return float((chroma(neg(st)) / np.maximum(target, 1e-6)).mean())
+    def ratio(m):
+        return float((chroma(neg(interimage(curves, stE, m, sign))) / np.maximum(target, 1e-6)).mean())
 
-    lo, hi = 0.0, 1.5
+    lo, hi = 0.0, 20.0
     if ratio(lo) >= 1.0:
         return 0.0, ratio(0.0)
     for _ in range(50):
-        m = 0.5 * (lo + hi)
-        if ratio(m) < 1.0:
-            lo = m
+        mid = 0.5 * (lo + hi)
+        if ratio(mid) < 1.0:
+            lo = mid
         else:
-            hi = m
+            hi = mid
     return 0.5 * (lo + hi), ratio(0.0)
+
+
+def interimage_small(curves, m, sign):
+    """small-signal form of interimage() around the grey: st_c' = st_c - m sum_{j != c} g_j (st_j - mean st), g_j = the
+    layer's curve slope at the grey (density per stop, sign applied). Returns (m, g) for mtf_layers."""
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    g = [sign * (np.interp(0.25, xs, c) - np.interp(-0.25, xs, c)) / 0.5 for c in curves]
+    return float(m), np.array(g)
 
 
 GREY_CODE = 0.462                                 # kPhysGreyCode (PhysicalFilm.h)
@@ -292,14 +314,20 @@ def mtf_adjacency(p, f):
 
 def mtf_layers(P, f, ii):
     """the three layers' responses at f as the engine makes them: scatter on each layer's exposure, then the interimage
-    spread of the log exposures from their mean (ii: the stock's interimage, gen.py fit_interimage; small signals:
-    (1 + ii) S_c - ii mean(S)), then each layer's adjacency effect on its density"""
+    (ii = (m, g): interimage_small; None: none) on the log exposures, its inhibitor spread over DIR_DIFFUSION_UM (small
+    signals: S_c - m B(f) sum_{j != c} g_j (S_j - mean S)), then each layer's adjacency effect on its density"""
     S = [mtf_scatter(P[c], f) for c in range(3)]
-    m = (S[0] + S[1] + S[2]) / 3.0
-    return [((1.0 + ii) * S[c] - ii * m) * mtf_adjacency(P[c], f) for c in range(3)]
+    if ii is None:
+        return [S[c] * mtf_adjacency(P[c], f) for c in range(3)]
+    m, g = ii
+    mS = (S[0] + S[1] + S[2]) / 3.0
+    Bf = np.exp(-2.0 * np.pi ** 2 * (DIR_DIFFUSION_UM * 1e-3) ** 2 * f ** 2)
+    X = [g[j] * (S[j] - mS) for j in range(3)]
+    tot = X[0] + X[1] + X[2]
+    return [(S[c] - m * Bf * (tot - X[c])) * mtf_adjacency(P[c], f) for c in range(3)]
 
 
-def fit_mtf(curves, ii=0.0):
+def fit_mtf(curves, ii=None):
     """per layer (a, g, k, s) in um, fitted to the charted curves (c/mm, %) of one stock: a list of three (R, G, B: jointly,
     through the stock's interimage, which mixes the layers' scatter) or of one (a single curve: all layers alike, no mixing).
     Returns the parameters and each curve's rms / max error (log10 response)."""
@@ -345,9 +373,9 @@ def stock_mtf(st, mono, ii, report):
         names = ["G"]
     else:
         names = ["R", "G", "B"]
-    P, errs = fit_mtf([cur[k] for k in names], 0.0 if len(names) == 1 else ii)
+    P, errs = fit_mtf([cur[k] for k in names], None if len(names) == 1 else ii)
     report.append("%-24s MTF from %s%s%s: " % (st["name"], src, "" if src == st["data"] else " (borrowed)",
-                                                 " (interimage %.3f)" % ii if len(names) == 3 else "") + "  ".join(
+                                                 " (interimage %.3f)" % ii[0] if len(names) == 3 and ii else "") + "  ".join(
         "%s a %.2f g %.2f k %.3f s %.1f um (rms %.3f max %.3f)" % (k, *P[c if len(names) == 3 else 0], *errs[c if len(names) == 3 else 0])
         for c, k in enumerate(names)))
     return np.array(P)
@@ -419,7 +447,8 @@ def main():
         else:
             s = layer_sens(sbase)
         E, emean, emax = fit_expmat(s, illum)
-        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, E)
+        sign = -1.0 if rev else 1.0
+        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, E, sign)
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
         T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
         if rev:
@@ -430,7 +459,7 @@ def main():
         speed = st.get("speed", 0.0)
         if rev:
             speed = max(speed, reversal_speed(curves, V, VM))
-        mtf = stock_mtf(st, mono, k_ii, report)
+        mtf = stock_mtf(st, mono, None if mono else interimage_small(curves, k_ii, sign), report)
         entries.append(dict(name=st["name"], index=idx[st["name"]], rev=rev, curves=curves, E=E, T=T, V=V, VM=VM, ii=k_ii,
                             speed=speed, src=st["data"], mtf=mtf))
         report.append("%-24s speed %+.3f | exp fit log2 err mean %.3f max %.3f | interimage %.3f (chroma without %.2f) | grey D %s | E rows %s | T %s" % (
@@ -448,7 +477,7 @@ def main():
     out.append("static const float kMeasPrintX0 = %.1ff, kMeasPrintDX = %.2ff;   // log2 printer exposure (lux-seconds)\n" % (PR_X0, PR_DX))
     out.append("struct MeasuredStock {\n    const char* name;     // the kStocks entry it replaces\n    const char* source;   // tools/filmdata/data/<source>.json\n    bool reversal;\n"
                "    float speed;          // exposure offset in stops (Cinestill: the base stock at its box speed)\n"
-               "    float interimage;     // spread of the layer log exposures from their mean (estimate; see gen.py)\n"
+               "    float interimage;     // inhibition between layers, stops per unit of excess density (estimate; see gen.py interimage)\n"
                "    float curve[3][kMeasNegN];   // density R, G, B (Status M for negatives, Status A / diffuse for reversal)\n"
                "    float expMat[9];      // Rec.709 scene-linear -> layer exposure\n"
                "    float printMat[kMeasPrintCount][9];   // negative density -> printing density of each print film (layers R, G, B)\n"
@@ -471,7 +500,12 @@ def main():
     gen = {}
     for nm, st in (("colour", dict(name="(stocks without a datasheet, colour)", data="kodak_5219")),
                    ("mono", dict(name="(stocks without a datasheet, b&w)", data="kodak_trix400"))):
-        gen[nm] = stock_mtf(st, nm == "mono", 0.0, report)      # the preset translation: its own crosstalk, not mixed in
+        gen[nm] = stock_mtf(st, nm == "mono", None, report)     # the preset translation: its own crosstalk, not mixed in
+    extra = float(np.median([e["ii"] for e in entries if e["ii"] > 0.0]))
+    report.append("interimage: generic strength (median of the colour stocks) %.3f, diffusion %.1f um" % (extra, DIR_DIFFUSION_UM))
+    out.append("// DIR Couplers at 1 adds this interimage strength (median of the colour datasheet stocks); the inhibitor's diffusion")
+    out.append("// (gaussian sigma on the film) the fits assume: the DIR Diffusion default (ParamTable.h)")
+    out.append("static const float kInterimageExtra = %s, kInterimageDiffusionUm = %s;" % (cfloat(extra), cfloat(DIR_DIFFUSION_UM)))
     out.append("// stocks without a datasheet (preset translation): Vision3 500T's layers (colour), Tri-X (black-and-white)")
     out.append("static const float kMtfGeneric[2][3][4] = {%s, %s};" % ("{" + ", ".join(fmt(np.round(v, 3)) for v in gen["colour"]) + "}",
                                                                           "{" + ", ".join(fmt(np.round(v, 3)) for v in gen["mono"]) + "}"))

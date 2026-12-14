@@ -69,9 +69,9 @@ int main() {
     { Params p; p.engineMode = 1; p.negStock = 66; p.physicalPrintStock = 0; p.pLight[0] = 3.0f; p.pLight[2] = -2.0f; p.instanceSeed = 104; add("Physical Fuji Classic Neg + printer lights", p); }
     { Params p; p.engineMode = 1; p.negStock = 9; p.dustStyle = 5; p.hairStyle = 3; p.scratchStyle = 2; p.grainStreaks = 0.6f; p.grainStrength = 1.4f;
       p.printerInvert = false; p.pLight[1] = -4.0f; p.physicalPrintContrast = 1.3f; p.halStrength = 1.2f; p.instanceSeed = 107; p.time = 6; add("Physical grain + dust + halation (1.3.2 order)", p); }
-    { Params p; p.engineMode = 1; p.negStock = 6; p.physicalDir = 0.8f; p.physicalDirSize = 10.0f; p.physicalNegBleach = 0.5f;
+    { Params p; p.engineMode = 1; p.negStock = 6; p.physicalDir = 0.8f; p.physicalDirSize = 100.0f; p.physicalNegBleach = 0.5f;
       p.physicalPreflash = 4.0f; p.physicalPrintBleach = 0.6f; p.pushPull = 0.7f; p.instanceSeed = 108; p.time = 2; add("Physical 1.4 DIR + bleach + preflash + push", p); }
-    { Params p; p.engineMode = 1; p.negStock = 10; p.physicalDir = 1.0f; p.physicalDirSize = 3.0f; p.physicalNegBleach = 1.0f; p.mode = film::MODE_NEG_ONLY;
+    { Params p; p.engineMode = 1; p.negStock = 10; p.physicalDir = 1.0f; p.physicalDirSize = 0.0f; p.physicalNegBleach = 1.0f; p.mode = film::MODE_NEG_ONLY;
       p.pushPull = -1.0f; p.instanceSeed = 109; add("Physical 1.4 DIR + bleach, Negative mode", p); }
     { Params p; p.engineMode = 1; p.physicalPrintStock = 1; p.physicalDir = 0.5f; p.physicalPreflash = 6.0f; p.physicalPrintBleach = 1.0f;
       p.instanceSeed = 110; add("Physical 1.4 scan (preflash / print bleach unused)", p); }
@@ -142,11 +142,16 @@ int main() {
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainBleach = 1.0f; p.physicalDir = 0.6f; p.physicalNegBleach = 0.5f; p.instanceSeed = 125; add("density grain, Bleach Bypass + DIR", p); }
     // after 1.4.1: Film Sharpness (MTF): per-layer scatter + adjacency effect; 8mm makes the blurs several pixels wide at test size
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Vision3 500T"); p.instanceSeed = 126; add("film MTF, Vision3 500T, 8mm", p); }
-    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Fuji Provia 100F"); p.physicalDir = 0.7f; p.physicalDirSize = 4.0f; p.mode = film::MODE_NEG_ONLY;
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Fuji Provia 100F"); p.physicalDir = 0.7f; p.physicalDirSize = 60.0f; p.mode = film::MODE_NEG_ONLY;
       p.instanceSeed = 127; add("film MTF + DIR, Provia (s 150 um), Negative mode, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainModel = 1; p.instanceSeed = 128; add("film MTF, Tri-X, 16mm, density grain", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.instanceSeed = 129; add("film MTF, preset stock (generic MTF), 8mm", p); }
     { Params p; p.engineMode = 1; p.physicalMtf = 0; p.grainGauge = 0; p.negStock = 16; p.instanceSeed = 130; add("film MTF Off, 8mm", p); }
+    // after 1.4.1: interimage with diffusion (field -> blur -> curves) without the MTF, per pixel (diffusion 0), a preset stock
+    { Params p; p.engineMode = 1; p.physicalMtf = 0; p.grainGauge = 0; p.negStock = stockIdx("Kodak Portra 400"); p.physicalDirSize = 150.0f; p.instanceSeed = 131; add("interimage diffusion, MTF Off, Portra 400, 8mm", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Vision3 50D"); p.physicalDirSize = 0.0f; p.physicalDir = 0.4f; p.instanceSeed = 132; add("interimage per pixel + MTF, Vision3 50D", p); }
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.physicalDir = 1.0f; p.physicalDirSize = 80.0f; p.instanceSeed = 133; add("interimage (DIR Couplers), preset stock, 8mm", p); }
+    { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Ektachrome E100"); p.physicalMtf = 0; p.mode = film::MODE_NEG_ONLY; p.instanceSeed = 134; add("interimage, reversal E100, 8mm", p); }
 
     int fails = 0;
     emu::EmuDevice dev;

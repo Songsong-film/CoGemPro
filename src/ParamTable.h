@@ -87,7 +87,7 @@ static const ParamDef kDefs[] = {
     // film sharpness from the datasheet MTF charts: light scatter in each layer + the adjacency (edge) effect of development
     {PT_C, "physicalMtf", "Film Sharpness (MTF)", "grpPhysical", 1, 0, 0, "Off|Datasheet"},
     {PT_D, "physicalDir", "DIR Couplers", "grpPhysical", 0.0, 0, 1, nullptr},
-    {PT_D, "physicalDirSize", "DIR Diffusion", "grpPhysical", 2.0, 0, 10, nullptr},
+    {PT_D, "physicalDirSize", "DIR Diffusion (um)", "grpPhysical", 25.0, 0, 150, nullptr},   // = kInterimageDiffusionUm
     {PT_D, "physicalNegBleach", "Negative Bleach Bypass", "grpPhysical", 0.0, 0, 1, nullptr},
     {PT_D, "physicalPreflash", "Print Preflash (%)", "grpPhysical", 0.0, 0, 10, nullptr},
     {PT_D, "physicalPrintBleach", "Print Bleach Bypass", "grpPhysical", 0.0, 0, 1, nullptr},
