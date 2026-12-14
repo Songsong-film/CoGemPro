@@ -1,5 +1,7 @@
 # CoGem Pro 1.4.1 사용 설명서
 
+> 이 플러그인은 Anthropic의 Claude를 이용해 제작했습니다.
+
 DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메라 영상(로그나 Rec.709)에 필름의 색, 프린트, 할레이션, 그레인, 블룸, 먼지, 위브를 입히고, 23개의 룩 프리셋(필름 룩 15개, 오리지널 룩 8개), 별도의 농도 기반 Physical Film Engine, LUT 생성 기능을 제공합니다. 1.1부터는 일반 카메라 영상을 가정용 캠코더(Hi8, MiniDV, VHS-C, HDV) 느낌으로 바꾸는 **Camcorder 모드**도 있습니다.
 
 ## 목차
