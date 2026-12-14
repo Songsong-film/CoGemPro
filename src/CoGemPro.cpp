@@ -88,6 +88,7 @@ public:
         fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
         fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printFilm);
         fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printFilm);
+        fetchChoiceParam("grainModel")->setEnabled(physNeg);              // the Look-based engine always has exposure grain
         fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
         for (size_t i = 0; i < film::kNumDefs; ++i) {
             if (!film::kDefs[i].group) continue;
