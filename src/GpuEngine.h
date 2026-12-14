@@ -96,7 +96,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         PhysNeg n = physicalNegSetup(P, stockRef); physicalNegSetupGrey(n);
         for (int c = 0; c < 3; ++c) { B[PI_PHY_NDMIN + c] = n.dMin[c]; B[PI_PHY_NDMAX + c] = n.dMax[c]; B[PI_PHY_NMID + c] = n.mid[c]; B[PI_PHY_NSCALE + c] = n.scale[c]; }
         B[PI_PHY_EXPOSURE] = n.exposure; B[PI_PHY_NEG_CONTRAST] = n.contrast;       // with push / pull
-        B[PI_PHY_NXT] = n.xt; B[PI_PHY_NSAT] = n.sat; B[PI_PHY_DIR] = n.dir; B[PI_PHY_NBLEACH] = n.bleach;
+        B[PI_PHY_NXT] = n.xt; B[PI_PHY_NSAT] = n.sat; B[PI_PHY_II] = n.ii; B[PI_PHY_NBLEACH] = n.bleach;
         B[PI_PHY_NBREF] = n.bleachRef;
         for (int c = 0; c < 3; ++c) B[PI_PHY_NTOE + c] = n.toe[c];
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
@@ -357,12 +357,38 @@ public:
             }
 
             if (usesPhysicalFilm(P)) {                         // develop the negative: the planes hold density from here
-                K("k_phys_layers", N, {R.b, G.b, B.b, mP.b});
-                if (P.physicalDir > 0.0f) {
-                    const float sd = std::max(0.0f, P.physicalDirSize) * scale;
-                    Lease bR(this, N * sizeof(float)), bG(this, N * sizeof(float)), bB(this, N * sizeof(float));
-                    blurFrom(R.b, bR.b, sd, sd, W, H); blurFrom(G.b, bG.b, sd, sd, W, H); blurFrom(B.b, bB.b, sd, sd, W, H);
-                    K("k_phys_dir", N, {R.b, G.b, B.b, bR.b, bG.b, bB.b, mP.b});
+                const PhysNeg pn = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);
+                const PhysMtf mt = physicalMtfSetup(P, pn, W, H);
+                K("k_phys_expose", N, {R.b, G.b, B.b, mP.b});
+                if (mt.on) {                                   // film MTF: scatter on the layer exposures (as the CPU)
+                    Lease t1(this, N * sizeof(float)), tmp(this, N * sizeof(float));
+                    Buf L[3] = {R.b, G.b, B.b};
+                    for (int k = 0; k < 3; ++k) {
+                        const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
+                        blurCoreR(L[k], t1.b, tmp.b, b1.rx, b1.fx, b1.ry, b1.fy, W, H);
+                        blurCoreR(L[k], L[k], tmp.b, b2.rx, b2.fx, b2.ry, b2.fy, W, H);
+                        K("k_scale", N, {L[k], 1.0f - mt.w});
+                        K("k_madd", N, {L[k], t1.b, mt.w});
+                    }
+                }
+                if (mt.dirOn) {                                // interimage with diffusion (as the CPU): field, blur, curves
+                    Lease fR(this, N * sizeof(float)), fG(this, N * sizeof(float)), fB(this, N * sizeof(float)), tmp(this, N * sizeof(float));
+                    K("k_phys_log", N, {R.b, G.b, B.b, fR.b, fG.b, fB.b, mP.b});
+                    Buf F[3] = {fR.b, fG.b, fB.b};
+                    for (int k = 0; k < 3; ++k) blurCoreR(F[k], F[k], tmp.b, mt.dir.rx, mt.dir.fx, mt.dir.ry, mt.dir.fy, W, H);
+                    K("k_phys_curves", N, {R.b, G.b, B.b, fR.b, fG.b, fB.b, mP.b});
+                } else {
+                    K("k_phys_develop", N, {R.b, G.b, B.b, mP.b});
+                }
+                if (mt.on) {                                   // adjacency effect on each layer's density
+                    Lease t1(this, N * sizeof(float)), tmp(this, N * sizeof(float));
+                    Buf L[3] = {R.b, G.b, B.b};
+                    for (int k = 0; k < 3; ++k) {
+                        if (!(mt.k[k] > 0.0f)) continue;
+                        const MtfBox& bs = mt.adj[k];
+                        blurCoreR(L[k], t1.b, tmp.b, bs.rx, bs.fx, bs.ry, bs.fy, W, H);
+                        K("k_phys_adj", N, {L[k], t1.b, mt.k[k], pn.dMin[k]});
+                    }
                 }
                 K("k_phys_finish", N, {R.b, G.b, B.b, mP.b});
                 if (grainOn && densGrain) grainStage(true);

@@ -38,7 +38,7 @@ enum {
     PI_PHY_EXPOSURE, PI_PHY_NEG_CONTRAST, PI_PHY_PLIGHT_R, PI_PHY_PLIGHT_G, PI_PHY_PLIGHT_B,
     /* 1.4.0: per-frame negative constants (PhysicalFilm.h physicalNegSetup) and the development / printing effects */
     PI_PHY_NDMIN, PI_PHY_NDMAX = PI_PHY_NDMIN + 3, PI_PHY_NMID = PI_PHY_NDMAX + 3, PI_PHY_NSCALE = PI_PHY_NMID + 3,   /* 3 floats each */
-    PI_PHY_NXT = PI_PHY_NSCALE + 3, PI_PHY_NSAT, PI_PHY_DIR, PI_PHY_NBLEACH, PI_PHY_NBREF,
+    PI_PHY_NXT = PI_PHY_NSCALE + 3, PI_PHY_NSAT, PI_PHY_II, PI_PHY_NBLEACH, PI_PHY_NBREF,
     PI_PHY_FLASH,                                /* 3 floats: preflash per print layer */
     PI_PHY_PBLEACH = PI_PHY_FLASH + 3,
     /* 1.4.0: datasheet stocks (FilmProfiles.h): exposure matrix, curve tables, print correction, timing, scan pivot */

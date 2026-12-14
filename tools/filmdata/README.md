@@ -5,6 +5,7 @@ Generates `src/FilmProfiles.h` (do not edit it by hand). See `docs/PHYSICAL_FILM
 ```
 pip install pymupdf colour-science scipy pillow
 python3 -I tools/filmdata/extract.py <folder with the datasheet PDFs> [source id ...]   # -> tools/filmdata/data/<id>.json
+python3 -I tools/filmdata/mtf.py <folder with the datasheet PDFs> [--png <folder>]   # -> tools/filmdata/data/mtf.json (MTF charts)
 python3 -I tools/filmdata/gen.py                                                     # -> src/FilmProfiles.h + report
 ```
 
@@ -14,6 +15,7 @@ python3 -I tools/filmdata/gen.py                                                
 | `stocks.py` | which engine stock (kStocks name) takes which datasheet, balance illuminant, speed offset, borrowed dye shapes |
 | `extract.py`, `vecdig.py` | vector digitizer (PyMuPDF paths -> data units) |
 | `rastrace.py` | line follower for raster-only charts |
+| `mtf.py` | MTF charts (log-log): which page / image, axis limits, curve names; vector or raster tracing -> `data/mtf.json` (`--png` writes overlays to check the reading) |
 | `gen.py` | tables, colour-mixing / print-correction / display fits, interimage estimate -> `src/FilmProfiles.h` |
 | `data/*.json` | the digitized curves (data units), committed so `gen.py` runs without the PDFs |
 

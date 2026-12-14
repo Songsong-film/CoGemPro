@@ -5,10 +5,14 @@
 // matrix and the print's dye -> display model from the dye spectra (print correction). Stocks without a datasheet (style
 // presets, Reala Ace, Classic Neg, Lomography, Agfa, Rollei) keep their preset translation (artistic, not measured).
 // The print is a measured print film (Kodak 2383 by default) for every stock; or a scan, scene-linear or Cineon log output.
-// The GPU kernels (k_phys_layers / k_phys_dir / k_phys_finish, the physical branches of k_output) use the same equations; the
+// Film sharpness: each layer's MTF from its datasheet chart (tools/filmdata/mtf.py, gen.py): light scatter blurs the layer's
+// exposure before development, the adjacency effect of development sharpens its density after (see physicalNegAdjacency).
+// The GPU kernels (k_phys_expose / k_phys_develop (or k_phys_log + k_phys_curves) / k_phys_adj / k_phys_finish, the physical branches of
+// k_output) use the same equations; the
 // per-stock constants are computed here once per frame (physicalNegSetup / physicalPrintSetup) and handed to both.
 // Development and printing effects (own formulation; concepts from photographic practice): push / pull development,
-// DIR-coupler inhibition between and within layers (with diffusion: adjacency / edge effects), negative and print bleach
+// interimage (DIR-coupler inhibition between layers, following each layer's developed density, with diffusion; per-stock
+// strength estimated by tools/filmdata/gen.py, DIR Couplers adds to it), negative and print bleach
 // bypass (retained silver), and print preflash.
 #pragma once
 #include <cmath>
@@ -108,12 +112,14 @@ struct PhysNeg {
     float fog;                   // measured: push fog added to the curves
     float exposure, contrast, xt, sat;
     float mix[9], monoW[3]; bool mono;
-    float dir;        // DIR-coupler inhibition (0 off)
+    float ii;         // interimage: inhibition between layers, stops of exposure per unit of the others' excess density
+                      // (the stock's estimate + DIR Couplers; negative for reversal stocks; 0 off - see physicalNegCurves)
     float bleach;     // negative bleach bypass: retained silver (0 off)
     float bleachRef;  // the silver a grey area gets: taken off again, like printer timing (grey keeps its print density)
     float greyD[3];   // density of the grey at normal exposure and development (timing; scan pivot)
     float sref[3], sslope[3];    // positive scan pivot: grey density and its slope (density per stop)
     float toe[3];     // where each layer's curve leaves D-min (curve input: stops x contrast); exposure below it is floored
+    float mtf[3][4];  // per layer: scatter a, g and adjacency k, s (micrometres on the film; FilmProfiles.h MeasuredStock::mtf)
 };
 
 // Exposure floor of the layers: 3 stops under the toe, where a layer develops no density (so deep-shadow ramps stay strictly rising), so it can neither take up nor give off any more
@@ -168,11 +174,13 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     for (int k = 0; k < 9; ++k) n.mix[k] = s.mix[k];
     for (int k = 0; k < 3; ++k) n.monoW[k] = s.monoW[k];
     n.mono = s.mono;
+    for (int c = 0; c < 3; ++c) for (int k = 0; k < 4; ++k) n.mtf[c][k] = kMtfGeneric[s.mono ? 1 : 0][c][k];
     if (n.meas) {                     // datasheet: the curves and the exposure matrix carry the stock; dyes as measured
         const MeasuredStock& m = *n.meas;
         for (int k = 0; k < 9; ++k) { n.expMat[k] = m.expMat[k]; n.mix[k] = (k % 4 == 0) ? 1.0f : 0.0f; }
+        for (int c = 0; c < 3; ++c) for (int k = 0; k < 4; ++k) n.mtf[c][k] = m.mtf[c][k];
         n.exposure += m.speed;
-        n.xt = -m.interimage; n.sat = 1.0f;          // interimage: layer exposures spread from their mean (see below)
+        n.xt = 0.0f; n.sat = 1.0f;                   // no preset crosstalk: the interimage below (physicalNegCurves)
         for (int c = 0; c < 3; ++c) {
             float lo = m.curve[c][0], hi = m.curve[c][0];
             for (int i = 1; i < kMeasNegN; ++i) { lo = std::min(lo, m.curve[c][i]); hi = std::max(hi, m.curve[c][i]); }
@@ -180,14 +188,21 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
         }
     }
     physicalNegSetupToe(n);
-    n.dir = physicalClamp(P.physicalDir, 0.0f, 1.0f);
+    // interimage: a datasheet colour stock's own estimate (FilmProfiles.h interimage); DIR Couplers adds up to as much again
+    // (stocks without a datasheet: up to the median of the datasheet stocks; they keep their preset crosstalk as well).
+    // Reversal: the first developer's silver, which rises with exposure, releases the inhibitor (sign).
+    {
+        const float own = (n.meas && !n.mono) ? n.meas->interimage : 0.0f;
+        const float extra = physicalClamp(P.physicalDir, 0.0f, 1.0f) * (own > 0.0f ? own : kInterimageExtra);
+        n.ii = n.mono ? 0.0f : (own + extra) * ((n.meas && n.meas->reversal) ? -1.0f : 1.0f);
+    }
     n.bleach = physicalClamp(P.physicalNegBleach, 0.0f, 1.0f);
     n.bleachRef = 0.0f;
     // grey at normal exposure and development (no Exposure Offset, push, Negative Contrast, DIR or bleach): what the lab
     // times the print on and the scanner balances on
     for (int c = 0; c < 3; ++c) { n.greyD[c] = kPhysRefD; n.sref[c] = kPhysRefD; n.sslope[c] = kPhysRefSlope; }
     if (n.meas) {
-        PhysNeg g = n; g.exposure = n.meas->speed; g.contrast = 1.0f; g.fog = 0.0f; g.dir = 0.0f; g.bleach = 0.0f;
+        PhysNeg g = n; g.exposure = n.meas->speed; g.contrast = 1.0f; g.fog = 0.0f; g.ii = 0.0f; g.bleach = 0.0f;
         for (int c = 0; c < 3; ++c) g.dMin[c] = n.dMin[c] - fog;
         float d0[3] = {0.18f, 0.18f, 0.18f}, dm[3] = {0.18f * 0.7071068f, 0.18f * 0.7071068f, 0.18f * 0.7071068f};
         float dp[3] = {0.18f * 1.4142136f, 0.18f * 1.4142136f, 0.18f * 1.4142136f};
@@ -203,44 +218,63 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     return n;
 }
 
-// 1) exposure -> developed density of each emulsion layer (before couplers / dyes). rgb: scene-linear in, layer density out.
-inline void physicalNegLayers(const PhysNeg& n, float* rgb) {
-    float st[3];
-    if (n.meas) {
-        float e[3];
+// 1a) scene-linear light -> the exposure each emulsion layer receives (linear; the preset translation reads the channels as
+// they are), never below zero (no negative light: 1b reads it as "none" anyway, and the scatter blur must not spread a
+// negative camera value into its neighbours). Light scatter in the layers (film MTF) blurs these planes before 1b.
+inline void physicalNegExpose(const PhysNeg& n, float* rgb) {
+    float e[3] = {rgb[0], rgb[1], rgb[2]};
+    if (n.meas)
         for (int c = 0; c < 3; ++c) e[c] = n.expMat[c * 3] * rgb[0] + n.expMat[c * 3 + 1] * rgb[1] + n.expMat[c * 3 + 2] * rgb[2];
-        for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(e[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
-        // Interimage: the layers' spectral overlap (expMat) mutes colour; films offset it with inhibitor couplers acting
-        // between layers. Datasheets chart neutral exposures only, so the strength is the model's estimate per stock
-        // (tools/filmdata/gen.py fit_interimage); neutral exposures are unchanged.
-        const float avg = (st[0] + st[1] + st[2]) / 3.0f;
-        for (int c = 0; c < 3; ++c)
-            rgb[c] = physicalTable(n.meas->curve[c], kMeasNegN, kMeasNegX0, kMeasNegDX, (st[c] * (1.0f - n.xt) + avg * n.xt) * n.contrast) + n.fog;
-        return;
-    }
-    for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(rgb[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
+    for (int c = 0; c < 3; ++c) rgb[c] = std::max(e[c], 0.0f);
+}
+// 1b) layer exposure -> developed density of each emulsion layer (before couplers / dyes), in three steps so that the
+// interimage inhibitor can diffuse between them (FilmEngine.h / GpuEngine.h blur the field; one pixel: no diffusion).
+// physicalNegLog: exposure -> the layer's log exposure (stops from the grey, exposure offset and push, floored; the preset
+// translation mixes its crosstalk in here).
+inline void physicalNegLog(const PhysNeg& n, float* v) {
+    float st[3];
+    for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(v[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
     const float avg = (st[0] + st[1] + st[2]) / 3.0f;
-    for (int c = 0; c < 3; ++c)
-        rgb[c] = physicalCharacteristic(st[c] * (1.0f - n.xt) + avg * n.xt, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
+    for (int c = 0; c < 3; ++c) v[c] = st[c] * (1.0f - n.xt) + avg * n.xt;
 }
+// the layer's developed density at log exposure x (its characteristic curve, with Negative Contrast and push fog)
+inline float physicalNegCurve(const PhysNeg& n, int c, float x) {
+    if (n.meas) return physicalTable(n.meas->curve[c], kMeasNegN, kMeasNegX0, kMeasNegDX, x * n.contrast) + n.fog;
+    return physicalCharacteristic(x, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
+}
+// Interimage field: how much more each layer develops than it would on a neutral of the same mean log exposure (its excess
+// density; zero on neutrals, small where the layer is in its toe or shoulder). Its inhibitor (DIR couplers) holds back the
+// other layers.
+inline void physicalNegField(const PhysNeg& n, const float* x, float* F) {
+    const float s = (x[0] + x[1] + x[2]) / 3.0f;
+    for (int c = 0; c < 3; ++c) F[c] = physicalNegCurve(n, c, x[c]) - physicalNegCurve(n, c, s);
+}
+// Development with interimage: each layer's log exposure is held back by the other two layers' excess density (Fb: the field
+// after the inhibitor's diffusion), x_c' = x_c - ii sum_{j != c} Fb_j, then its curve. Datasheets chart neutral exposures
+// only, and there the field is zero: the grey scale is the charted one. In colour a layer that develops less than its
+// neighbours is held back more (colour separation: the saturation the layers' spectral overlap takes away), strongest where
+// the curves are steep (mid-tones), weak in the toe and shoulder; with diffusion, fine colour detail gets less of it than
+// large areas. Strength: tools/filmdata/gen.py fit_interimage (an estimate). Same in film_kernels.cl.
+inline void physicalNegCurves(const PhysNeg& n, float* x, const float* Fb) {
+    const float sum = Fb[0] + Fb[1] + Fb[2];
+    for (int c = 0; c < 3; ++c) x[c] = physicalNegCurve(n, c, x[c] - n.ii * (sum - Fb[c]));
+}
+// all three in one pixel (no diffusion)
+inline void physicalNegDevelop(const PhysNeg& n, float* rgb) {
+    physicalNegLog(n, rgb);
+    float F[3] = {0.0f, 0.0f, 0.0f};
+    if (n.ii != 0.0f) physicalNegField(n, rgb, F);
+    physicalNegCurves(n, rgb, F);
+}
+// 1) both: scene-linear in, layer density out (no film MTF: a uniform area, or Film Sharpness Off)
+inline void physicalNegLayers(const PhysNeg& n, float* rgb) { physicalNegExpose(n, rgb); physicalNegDevelop(n, rgb); }
 
-// 2) DIR couplers: where a layer develops it releases inhibitor, which holds back development in its own layer (weight 1/2)
-// and the two others (1/4 each), after diffusing over a small distance. d: layer densities, b: the same blurred by the
-// diffusion (b = d without diffusion). The amount is taken relative to what a uniform grey area receives, so neutral flat
-// tones keep their density; what changes is colour (a layer that develops less than its neighbours is held back more: colour
-// separation, i.e. saturation) and, with diffusion, edges (next to a lighter area less inhibitor arrives: the denser side of
-// an edge gets denser and the lighter side lighter - adjacency effects that raise local contrast and apparent sharpness).
-// For a measured stock the curves already include its couplers' effect at their own strength; this control adds more.
-inline void physicalNegDir(const PhysNeg& n, float* d, const float* b) {
-    if (n.dir <= 0.0f) return;
-    float I[3], Ib[3];
-    for (int c = 0; c < 3; ++c) { I[c] = d[c] - n.dMin[c]; Ib[c] = b[c] - n.dMin[c]; }
-    for (int c = 0; c < 3; ++c) {
-        const float h = 0.5f * Ib[c] + 0.25f * (Ib[(c + 1) % 3] + Ib[(c + 2) % 3]);
-        // D-min is the film base + fog density; DIR inhibition cannot develop the layer below that floor.
-        d[c] = std::max(n.dMin[c], d[c] - n.dir * 0.6f * (h - I[c]));
-    }
-}
+// 1c) adjacency (edge) effect of development, per layer: next to a dense area the developer is exhausted and its by-products
+// restrain development; next to a thin one fresh developer diffuses in. A layer's density gains k times its difference from
+// its own surroundings (b: the density blurred over the diffusion length s): d + k (d - b). Its frequency response,
+// 1 + k (1 - exp(-2 pi^2 s^2 f^2)), is the part of the datasheet MTF above 100 %. Uniform areas are unchanged; never below
+// D-min.
+inline float physicalNegAdjacency(float d, float b, float k, float dMin) { return std::max(dMin, d + k * (d - b)); }
 
 // 3) dyes: the stock's layer-to-dye matrix and saturation in density, then retained silver (bleach bypass: a neutral density
 // that follows the developed density, over less saturated dyes). The silver of a grey area is taken off again: a timed
@@ -279,13 +313,11 @@ inline void physicalNegSetupGrey(PhysNeg& n) {
     n.bleachRef = physicalNegSilver(n, o);
 }
 
-// All three stages for one pixel without DIR diffusion (no neighbours). rgb: scene-linear in, negative transmission out.
+// All stages for one pixel without the interimage diffusion (no neighbours). rgb: scene-linear in, negative transmission out.
 template <class StockT>
 inline void physicalExposeNegative(const Params& P, const StockT& s, float* rgb) {
     PhysNeg n = physicalNegSetup(P, s); physicalNegSetupGrey(n);
     physicalNegLayers(n, rgb);
-    const float b[3] = {rgb[0], rgb[1], rgb[2]};
-    physicalNegDir(n, rgb, b);
     physicalNegFinish(n, rgb);
     for (int c = 0; c < 3; ++c) rgb[c] = physicalDensityToTransmission(rgb[c]);
 }

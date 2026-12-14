@@ -50,6 +50,7 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.physicalPrintStock = c("physicalPrintStock");
     P.physicalExposure = (float)d("physicalExposure"); P.physicalNegContrast = (float)d("physicalNegContrast");
     P.physicalPrintExposure = (float)d("physicalPrintExposure"); P.physicalPrintContrast = (float)d("physicalPrintContrast");
+    P.physicalMtf = c("physicalMtf");
     P.physicalDir = (float)d("physicalDir"); P.physicalDirSize = (float)d("physicalDirSize");
     P.physicalNegBleach = (float)d("physicalNegBleach"); P.physicalPrintBleach = (float)d("physicalPrintBleach");
     P.physicalPreflash = (float)d("physicalPreflash");

@@ -519,41 +519,70 @@ static float physTab(__constant float* P, int o, int n, float x0, float dx, floa
     return h00 * P[o + i] + h10 * physTabSlope(P, o, n, i) +
            h01 * P[o + i + 1] + h11 * physTabSlope(P, o, n, i + 1);
 }
-/* physical density engine, negative (PhysicalFilm.h): 1) layers, 2) DIR couplers, 3) dyes + retained silver.
-   The planes hold scene-linear light before and negative density after. */
-__kernel void k_phys_layers(__global float* R, __global float* G, __global float* B, __constant float* P) {
+/* physical density engine, negative (PhysicalFilm.h): 1a) layer exposure, [film MTF scatter: blurs on the host],
+   1b) development with interimage (k_phys_develop per pixel, or k_phys_log -> the field blurred on the host -> k_phys_curves),
+   [1c) adjacency: k_phys_adj], 3) dyes + retained silver. The planes hold scene-linear light before and negative density after. */
+__kernel void k_phys_expose(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float v[3] = {R[i], G[i], B[i]}, st[3], d[3];
+    float v[3] = {R[i], G[i], B[i]};
     gamutCompress(v, P[PI_NEG_GAMUT]);                  /* as the CPU: Gamut Comp before the layers */
     if (P[PI_PHY_MEAS] > 0.5f) {
         float e[3];
         for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
-        for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(e[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));   /* layer floor (PhysicalFilm.h physicalExposureFloor) */
-        float mavg = (st[0] + st[1] + st[2]) / 3.0f, mxt = P[PI_PHY_NXT];          /* interimage (xt = -strength) */
-        for (int c = 0; c < 3; ++c)
-            d[c] = physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], (st[c] * (1.0f - mxt) + mavg * mxt) * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
-        R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
-        return;
+        for (int c = 0; c < 3; ++c) v[c] = e[c];
     }
-    for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));
-    float avg = (st[0] + st[1] + st[2]) / 3.0f, xt = P[PI_PHY_NXT];
-    for (int c = 0; c < 3; ++c) {
-        float x = clampf(((st[c] * (1.0f - xt) + avg * xt) * P[PI_PHY_NEG_CONTRAST] - P[PI_PHY_NMID + c]) / fmax(0.25f, P[PI_PHY_NSCALE + c]), -18.0f, 18.0f);
-        d[c] = P[PI_PHY_NDMIN + c] + (P[PI_PHY_NDMAX + c] - P[PI_PHY_NDMIN + c]) / (1.0f + exp(-x));
-    }
-    R[i] = d[0]; G[i] = d[1]; B[i] = d[2];
+    R[i] = fmax(v[0], 0.0f); G[i] = fmax(v[1], 0.0f); B[i] = fmax(v[2], 0.0f);   /* no negative light */
 }
-
-__kernel void k_phys_dir(__global float* R, __global float* G, __global float* B,
-                         __global const float* bR, __global const float* bG, __global const float* bB, __constant float* P) {
+/* 1b) PhysicalFilm.h physicalNegLog / physicalNegCurve / physicalNegField / physicalNegCurves (same arithmetic) */
+static void physNegLog(__constant float* P, float* v) {
+    float st[3];
+    for (int c = 0; c < 3; ++c) st[c] = fmax(log2(fmax(v[c], 1.0e-6f) / 0.18f) + P[PI_PHY_EXPOSURE], P[PI_PHY_NTOE + c] / fmax(P[PI_PHY_NEG_CONTRAST], 0.05f));   /* layer floor (physicalExposureFloor) */
+    float avg = (st[0] + st[1] + st[2]) / 3.0f, xt = P[PI_PHY_NXT];
+    for (int c = 0; c < 3; ++c) v[c] = st[c] * (1.0f - xt) + avg * xt;
+}
+static float physNegCurve(__constant float* P, int c, float x) {
+    if (P[PI_PHY_MEAS] > 0.5f)
+        return physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], x * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
+    float z = clampf((x * P[PI_PHY_NEG_CONTRAST] - P[PI_PHY_NMID + c]) / fmax(0.25f, P[PI_PHY_NSCALE + c]), -18.0f, 18.0f);
+    return P[PI_PHY_NDMIN + c] + (P[PI_PHY_NDMAX + c] - P[PI_PHY_NDMIN + c]) / (1.0f + exp(-z));
+}
+static void physNegField(__constant float* P, const float* x, float* F) {
+    float s = (x[0] + x[1] + x[2]) / 3.0f;
+    for (int c = 0; c < 3; ++c) F[c] = physNegCurve(P, c, x[c]) - physNegCurve(P, c, s);
+}
+static void physNegCurves(__constant float* P, float* x, const float* Fb) {
+    float sum = Fb[0] + Fb[1] + Fb[2], ii = P[PI_PHY_II];
+    for (int c = 0; c < 3; ++c) x[c] = physNegCurve(P, c, x[c] - ii * (sum - Fb[c]));
+}
+__kernel void k_phys_develop(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float d[3] = {R[i], G[i], B[i]}, I[3], Ib[3] = {bR[i], bG[i], bB[i]}, o[3];
-    for (int c = 0; c < 3; ++c) { I[c] = d[c] - P[PI_PHY_NDMIN + c]; Ib[c] -= P[PI_PHY_NDMIN + c]; }
-    for (int c = 0; c < 3; ++c) {
-        float h = 0.5f * Ib[c] + 0.25f * (Ib[(c + 1) % 3] + Ib[(c + 2) % 3]);
-        o[c] = fmax(P[PI_PHY_NDMIN + c], d[c] - P[PI_PHY_DIR] * 0.6f * (h - I[c]));
-    }
-    R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
+    float v[3] = {R[i], G[i], B[i]}, F[3] = {0.0f, 0.0f, 0.0f};
+    physNegLog(P, v);
+    if (P[PI_PHY_II] != 0.0f) physNegField(P, v, F);
+    physNegCurves(P, v, F);
+    R[i] = v[0]; G[i] = v[1]; B[i] = v[2];
+}
+__kernel void k_phys_log(__global float* R, __global float* G, __global float* B,
+                         __global float* fR, __global float* fG, __global float* fB, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float v[3] = {R[i], G[i], B[i]}, F[3];
+    physNegLog(P, v);
+    physNegField(P, v, F);
+    R[i] = v[0]; G[i] = v[1]; B[i] = v[2]; fR[i] = F[0]; fG[i] = F[1]; fB[i] = F[2];
+}
+__kernel void k_phys_curves(__global float* R, __global float* G, __global float* B,
+                            __global const float* fR, __global const float* fG, __global const float* fB, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float v[3] = {R[i], G[i], B[i]}, F[3] = {fR[i], fG[i], fB[i]};
+    physNegCurves(P, v, F);
+    R[i] = v[0]; G[i] = v[1]; B[i] = v[2];
+}
+/* adjacency (edge) effect of development on one layer (PhysicalFilm.h physicalNegAdjacency): b = the density blurred over
+   the diffusion length */
+__kernel void k_phys_adj(__global float* D, __global const float* b, float k, float dmin) {
+    uint i = (uint)get_global_id(0);
+    float d = D[i];
+    D[i] = fmax(dmin, d + k * (d - b[i]));
 }
 
 __kernel void k_phys_finish(__global float* R, __global float* G, __global float* B, __constant float* P) {

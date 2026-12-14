@@ -682,22 +682,11 @@ int main(int argc, char** argv) {
         const float chroma0 = c0[0] - c0[2];
         auto grey = [](const std::vector<float>& v) { return v[4 * 6 + 1]; };
         auto slope = [](const std::vector<float>& v) { return v[4 * 7 + 1] - v[4 * 5 + 1]; };
-        // DIR without diffusion: neutral tones unchanged, more saturation
+        // DIR Couplers (more interimage) without diffusion: neutral tones unchanged, more saturation
         film::Params q = b; q.physicalDir = 1.0f; q.physicalDirSize = 0.0f; ramp(q, o); patch(q, c);
         double md = 0; for (size_t i = 0; i < o.size(); ++i) md = std::max(md, (double)std::fabs(o[i] - o0[i]));
         ok &= md < 1e-4 && c[0] - c[2] > chroma0 * 1.15f;
         std::printf("  DIR: grey ramp max change %.1e, chroma %.3f -> %.3f\n", md, chroma0, c[0] - c[2]);
-        // DIR with diffusion: adjacency effect at an edge (dark side darker, bright side brighter next to it)
-        {
-            const int w = 1920, h = 2; std::vector<float> src((size_t)w * h * 4), a(src.size()), e(src.size());
-            for (int i = 0; i < w * h; ++i) { const float v = (i % w) < w / 2 ? 0.06f : 0.6f; src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = v; src[4 * i + 3] = 1.0f; }
-            film::Params d = b; d.physicalDir = 1.0f; d.physicalDirSize = 3.0f; film::renderFrame(d, src.data(), a.data(), w, h);
-            film::Params d0 = d; d0.physicalDirSize = 0.0f; film::renderFrame(d0, src.data(), e.data(), w, h);
-            const int x0 = w / 2;
-            ok &= a[4 * (x0 - 1) + 1] < e[4 * (x0 - 1) + 1] - 0.01f && a[4 * x0 + 1] > e[4 * x0 + 1] + 0.01f;
-            ok &= std::fabs(a[4 * 100 + 1] - e[4 * 100 + 1]) < 1e-4f && std::fabs(a[4 * (w - 100) + 1] - e[4 * (w - 100) + 1]) < 1e-4f;
-            std::printf("  DIR diffusion at an edge: %.3f | %.3f (without %.3f | %.3f)\n", a[4 * (x0 - 1) + 1], a[4 * x0 + 1], e[4 * (x0 - 1) + 1], e[4 * x0 + 1]);
-        }
         // negative bleach bypass: grey kept (timed), more contrast, less colour
         q = b; q.physicalNegBleach = 1.0f; ramp(q, o); patch(q, c);
         ok &= std::fabs(grey(o) - grey(o0)) < 0.005f && slope(o) > slope(o0) * 1.2f && c[0] - c[2] < chroma0 * 0.8f;
@@ -720,7 +709,7 @@ int main(int argc, char** argv) {
             const int w = 96, h = 54;
             std::vector<float> src((size_t)w * h * 4), full(src.size()), neg(src.size()), two(src.size());
             for (int i = 0; i < w * h; ++i) { const int x = i % w, y = i / w; src[4 * i] = 0.004f * std::exp2(x * 0.11f); src[4 * i + 1] = 0.01f * std::exp2(y * 0.15f); src[4 * i + 2] = 0.05f + 0.002f * (x + y); src[4 * i + 3] = 1.0f; }
-            film::Params a = b; a.physicalDir = 0.7f; a.physicalDirSize = 20.0f; a.physicalNegBleach = 0.5f; a.physicalPreflash = 3.0f; a.physicalPrintBleach = 0.5f; a.pushPull = 0.5f;
+            film::Params a = b; a.physicalDir = 0.7f; a.physicalDirSize = 60.0f; a.physicalNegBleach = 0.5f; a.physicalPreflash = 3.0f; a.physicalPrintBleach = 0.5f; a.pushPull = 0.5f;
             film::renderFrame(a, src.data(), full.data(), w, h);
             film::Params n = a; n.mode = film::MODE_NEG_ONLY; film::renderFrame(n, src.data(), neg.data(), w, h);
             film::Params p2 = a; p2.mode = film::MODE_PRINT_ONLY; film::renderFrame(p2, neg.data(), two.data(), w, h);
@@ -744,7 +733,7 @@ int main(int argc, char** argv) {
                 ok &= std::fabs(m.expMat[c * 3] + m.expMat[c * 3 + 1] + m.expMat[c * 3 + 2] - 1.0f) < 1e-3f;
                 for (int k = 1; k < film::kMeasNegN; ++k) ok &= m.reversal ? m.curve[c][k] <= m.curve[c][k - 1] + 1e-4f : m.curve[c][k] >= m.curve[c][k - 1] - 1e-4f;
             }
-            ok &= m.interimage >= 0.0f && m.interimage < 1.5f;
+            ok &= m.interimage >= 0.0f && m.interimage < 6.0f && (m.interimage > 0.0f) == (m.curve[0][40] != m.curve[1][40] || m.curve[0][40] != m.curve[2][40] || m.reversal);
         }
         for (int c = 0; c < 3; ++c) for (int k = 1; k < film::kMeasPrintN; ++k) ok &= film::kPrint2383.curve[c][k] >= film::kPrint2383.curve[c][k - 1] - 1e-4f;
         // per stock: the timed grey is neutral at the display grey; the ramp rises; the scan returns the grey to 18 %;
@@ -902,16 +891,18 @@ int main(int argc, char** argv) {
                 ok &= b <= physicalTable(falling, 5, 0.0f, 1.0f, xp) + 1e-6f;
             }
         }
-        // At strong DIR inhibition and deep underexposure, no developed layer may fall below its base + fog density.
+        // At strong interimage (DIR Couplers 1) and deep underexposure or an extreme colour, no developed layer may fall below
+        // its base + fog density.
         for (int si = 0; si < kNumStocks; ++si) {
             Params p; p.engineMode = 1; p.physicalDir = 1.0f;
             PhysNeg n = physicalNegSetup(p, kStocks[si]); physicalNegSetupGrey(n);
-            float d[3] = {1e-8f, 1e-8f, 1e-8f};
-            physicalNegLayers(n, d);
-            const float b[3] = {d[0] + 1.0f, d[1] + 1.0f, d[2] + 1.0f};
-            physicalNegDir(n, d, b);
-            physicalNegFinish(n, d);
-            for (int c = 0; c < 3; ++c) ok &= d[c] >= n.dMin[c] - 1e-6f;
+            const float in[3][3] = {{1e-8f, 1e-8f, 1e-8f}, {1e-8f, 50.0f, 1e-8f}, {50.0f, 1e-8f, 1e-8f}};
+            for (int t = 0; t < 3; ++t) {
+                float d[3] = {in[t][0], in[t][1], in[t][2]};
+                physicalNegLayers(n, d);
+                physicalNegFinish(n, d);
+                for (int c = 0; c < 3; ++c) ok &= d[c] >= n.dMin[c] - 1e-6f && std::isfinite(d[c]);
+            }
         }
         std::printf("Physical curves: monotone cubic interpolation + D-min floor %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
@@ -1086,7 +1077,7 @@ int main(int argc, char** argv) {
                     if (fr > 0.0f) { const int xl = x - r - 1, xr = x + r + 1; v += (double)fr * ((double)a[xl < 0 ? 0 : xl] + (double)a[xr >= W ? W - 1 : xr]); }
                     o[x] = (float)(v * inv);
                     const int xa = x + r + 1, xb = x - r;
-                    s += a[xa >= W ? W - 1 : xa] - a[xb < 0 ? 0 : xb];
+                    s += (double)a[xa >= W ? W - 1 : xa] - (double)a[xb < 0 ? 0 : xb];   // 1.4.1+: the step in double too
                 }
             }
         };
@@ -1585,6 +1576,163 @@ int main(int argc, char** argv) {
         std::printf("density grain (after 1.4.1): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
                     "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
                     eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Film Sharpness (MTF) (after 1.4.1, physical engine): each layer's datasheet MTF, light scatter on the layer exposure and
+    // the adjacency effect on its density. Measured on low-contrast sine gratings in Negative mode (the scan of the negative):
+    // the response with / without, per frequency, against the fitted model of the stock's own chart (gen.py: the chart within a
+    // few %), with the frame's pixels per micrometre from the gauge; uniform areas unchanged; an edge gets the adjacency
+    // effect's dark / bright borders; a bigger gauge (more pixels per mm of film) softens a pixel-sized detail less.
+    {
+        bool ok = true;
+        auto stockIdx = [](const char* nm) { for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, nm)) return i; return -1; };
+        film::Params b; b.engineMode = 1; b.srcSpace = film::SRC_LINEAR709; b.mode = film::MODE_NEG_ONLY; b.grainEnable = false; b.halEnable = false;
+        b.dustStyle = 0; b.bloomEnable = false; b.weaveStyle = 0; b.fineDetail = 0.0f; b.coarseDetail = 0.0f; b.grainGauge = 0;   // 8mm: 0.33 px / um at 1920
+        b.negStock = stockIdx("Kodak Vision3 500T");
+        const film::MeasuredStock* ms = film::physicalMeasured("Kodak Vision3 500T");
+        ok &= ms != nullptr && film::Params().physicalMtf == 1;
+        const double kPi = 3.14159265358979323846;                        // (M_PI is not standard C++: MinGW -std=c++14 lacks it)
+        const int W = 1920, H = 2;
+        const double pxPerMm = W / film::kGaugeFrameMm[0];
+        auto grating = [&](const film::Params& p, double f, int ch) {          // response amplitude of channel ch at f c/mm
+            std::vector<float> src((size_t)W * H * 4), o(src.size());
+            const double w = 2.0 * kPi * f / pxPerMm;
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                const float v = (float)(0.18 * (1.0 + 0.04 * std::sin(w * x)));
+                float* q = &src[((size_t)y * W + x) * 4]; q[0] = q[1] = q[2] = v; q[3] = 1.0f;
+            }
+            film::renderFrame(p, src.data(), o.data(), W, H);
+            double sc = 0, cc = 0, n = 0, mean = 0;
+            for (int x = 200; x < W - 200; ++x) { mean += o[(size_t)x * 4 + ch]; n += 1; }
+            mean /= n;                                                         // (the window is not a whole number of periods)
+            for (int x = 200; x < W - 200; ++x) { const double v = o[(size_t)x * 4 + ch] - mean; sc += v * std::sin(w * x); cc += v * std::cos(w * x); }
+            return std::sqrt(sc * sc + cc * cc) * 2.0 / n;
+        };
+        auto model = [&](int c, double f) {                                   // gen.py mtf_layers: scatter, interimage, adjacency
+            auto S = [&](int l) { const float* m = ms->mtf[l];
+                return std::exp(-2.0 * kPi * kPi * std::pow(m[1] * 1e-3 * f, 2)) / (1.0 + std::pow(2.0 * kPi * m[0] * 1e-3 * f, 2)); };
+            // interimage, small signals (gen.py interimage_small): x_c - m B(f) sum_{j != c} g_j (S_j - mean S), g_j the layer's
+            // curve slope at the grey (density per stop), B the inhibitor's diffusion
+            const double mean = (S(0) + S(1) + S(2)) / 3.0, B = std::exp(-2.0 * kPi * kPi * std::pow(film::kInterimageDiffusionUm * 1e-3 * f, 2));
+            double X[3], tot = 0;
+            for (int j = 0; j < 3; ++j) { X[j] = (ms->curve[j][41] - ms->curve[j][39]) / 0.5 * (S(j) - mean); tot += X[j]; }
+            const float* m = ms->mtf[c];
+            return (S(c) - ms->interimage * B * (tot - X[c])) * (1.0 + m[2] * (1.0 - std::exp(-2.0 * kPi * kPi * std::pow(m[3] * 1e-3 * f, 2))));
+        };
+        film::Params off = b; off.physicalMtf = 0;
+        std::string rep;
+        double worst = 0;
+        for (double f : {5.0, 10.0, 20.0, 40.0})
+            for (int c = 0; c < 3; ++c) {
+                const double r = grating(b, f, c) / grating(off, f, c), m = model(c, f);
+                worst = std::max(worst, std::fabs(r - m));
+                if (c == 1) { char t[64]; std::snprintf(t, sizeof t, " %g: %.3f (model %.3f)", f, r, m); rep += t; }
+            }
+        ok &= worst < 0.04;
+        // uniform field: unchanged
+        double flat = 0;
+        {
+            std::vector<float> src((size_t)64 * 16 * 4), a(src.size()), e(src.size());
+            for (size_t i = 0; i < src.size(); ++i) src[i] = (i % 4 == 3) ? 1.0f : 0.3f;
+            film::renderFrame(b, src.data(), a.data(), 64, 16); film::renderFrame(off, src.data(), e.data(), 64, 16);
+            for (size_t i = 0; i < a.size(); ++i) flat = std::max(flat, (double)std::fabs(a[i] - e[i]));
+        }
+        ok &= flat < 1e-5;
+        // edge: the scan (Negative mode) is a positive; next to the edge the dark side gets darker and the bright side brighter
+        float ed[4];
+        {
+            std::vector<float> src((size_t)W * H * 4), a(src.size()), e(src.size());
+            for (int i = 0; i < W * H; ++i) { const float v = (i % W) < W / 2 ? 0.06f : 0.6f; src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = v; src[4 * i + 3] = 1.0f; }
+            film::renderFrame(b, src.data(), a.data(), W, H); film::renderFrame(off, src.data(), e.data(), W, H);
+            const int x0 = W / 2, d = 12;                                    // 12 px = 36 um: inside the adjacency length, past the scatter
+            ed[0] = a[4 * (x0 - d) + 1]; ed[1] = e[4 * (x0 - d) + 1]; ed[2] = a[4 * (x0 + d) + 1]; ed[3] = e[4 * (x0 + d) + 1];
+            ok &= ed[0] < ed[1] - 0.002f && ed[2] > ed[3] + 0.002f;
+            ok &= std::fabs(a[4 * 100 + 1] - e[4 * 100 + 1]) < 1e-5f && std::fabs(a[4 * (W - 100) + 1] - e[4 * (W - 100) + 1]) < 1e-5f;
+        }
+        // gauge: a detail of a fixed pixel size (6 px period) is softened less on 65mm than on 8mm
+        double g8, g65;
+        {
+            const double f8 = pxPerMm / 6.0;                                  // c/mm on 8mm for a 6 px period
+            film::Params p65 = b; p65.grainGauge = 4; film::Params o65 = off; o65.grainGauge = 4;
+            g8 = grating(b, f8, 1) / grating(off, f8, 1);
+            g65 = grating(p65, f8, 1) / grating(o65, f8, 1);                 // same pixel frequency (grating() takes c/mm on 8mm)
+            ok &= g8 < g65 - 0.1 && g65 < 1.0 + 0.35;                              // at most the adjacency boost (k <= 0.35 here)
+        }
+        std::printf("film MTF (after 1.4.1): Vision3 500T on 8mm, green layer response%s; all layers within %.3f of the model; flat %.1e; "
+                    "edge %.3f | %.3f (Off %.3f | %.3f); 6 px detail 8mm %.3f, 65mm %.3f %s\n",
+                    rep.c_str(), worst, flat, ed[0], ed[2], ed[1], ed[3], g8, g65, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Interimage (after 1.4.1): DIR inhibition between layers following each layer's developed density (PhysicalFilm.h
+    // physicalNegCurves). Neutral exposures keep the charted curves; colour gains most in the mid-tones, little in the toe;
+    // with diffusion large areas gain more than fine colour detail, and the inhibitor crosses a colour edge.
+    {
+        using namespace film;
+        bool ok = true;
+        auto stockIdx = [](const char* nm) { for (int i = 0; i < kNumStocks; ++i) if (!std::strcmp(kStocks[i].name, nm)) return i; return -1; };
+        // neutral ramps: identical with and without interimage, every datasheet stock
+        double neutral = 0;
+        for (int i = 0; i < kNumMeasuredStocks; ++i) {
+            Params p; p.engineMode = 1;
+            PhysNeg n = physicalNegSetup(p, kStocks[stockIdx(kMeasuredStocks[i].name)]), n0 = n; n0.ii = 0.0f;
+            ok &= (n.ii != 0.0f) == (kMeasuredStocks[i].interimage > 0.0f) && (n.ii < 0.0f) == (kMeasuredStocks[i].reversal && n.ii != 0.0f);
+            for (int k = -40; k <= 40; ++k) {
+                float a[3], e[3];
+                for (int c = 0; c < 3; ++c) a[c] = e[c] = 0.18f * std::exp2(k * 0.25f);
+                physicalNegLayers(n, a); physicalNegLayers(n0, e);
+                for (int c = 0; c < 3; ++c) neutral = std::max(neutral, (double)std::fabs(a[c] - e[c]));
+            }
+        }
+        ok &= neutral < 1e-5;
+        // colour gain by exposure level: density chroma (distance from the neutral of the same mean log exposure) with / without
+        float gain[3]; const int lv[3] = {-6, 0, 4};
+        Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Vision3 500T");
+        const PhysNeg n = physicalNegSetup(p, kStocks[p.negStock]); PhysNeg n0 = n; n0.ii = 0.0f;
+        for (int t = 0; t < 3; ++t) {
+            float ch[2];
+            for (int w = 0; w < 2; ++w) {
+                const PhysNeg& m = w ? n : n0;
+                float v[3] = {0.18f * std::exp2((float)lv[t]) * 1.6f, 0.18f * std::exp2((float)lv[t]) * 0.9f, 0.18f * std::exp2((float)lv[t]) * 0.55f};
+                physicalNegExpose(m, v); physicalNegLog(m, v);
+                const float s = (v[0] + v[1] + v[2]) / 3.0f;
+                float x[3] = {v[0], v[1], v[2]}, F[3]; physicalNegField(m, x, F); physicalNegCurves(m, x, F);
+                double q = 0; for (int c = 0; c < 3; ++c) q += std::pow(x[c] - physicalNegCurve(m, c, s), 2);
+                ch[w] = (float)std::sqrt(q);
+            }
+            gain[t] = ch[1] / std::max(ch[0], 1e-6f);
+        }
+        ok &= gain[1] > 1.2f && gain[0] < gain[1] - 0.1f && gain[0] >= 1.0f && gain[2] >= 1.0f;
+        // diffusion (8mm: 25 um = 8.3 px): red / cyan stripes of 4 px vs the same colours as large areas, film MTF off
+        const int W = 1920, H = 2;
+        Params b; b.engineMode = 1; b.srcSpace = SRC_LINEAR709; b.mode = MODE_NEG_ONLY; b.grainEnable = false; b.halEnable = false;
+        b.dustStyle = 0; b.bloomEnable = false; b.weaveStyle = 0; b.fineDetail = 0.0f; b.coarseDetail = 0.0f; b.grainGauge = 0;
+        b.negStock = p.negStock; b.physicalMtf = 0;
+        Params b0 = b; b0.physicalDirSize = 0.0f;
+        auto render = [&](const Params& q, int kind, std::vector<float>& o) {
+            std::vector<float> src((size_t)W * H * 4); o.assign(src.size(), 0.0f);
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                float* r = &src[((size_t)y * W + x) * 4];
+                const bool red = kind == 0 ? ((x / 2) & 1) : kind == 1 ? x < W / 2 : x < W / 2;
+                if (kind == 2 && !red) { r[0] = r[1] = r[2] = 0.18f; }
+                else if (red) { r[0] = 0.40f; r[1] = 0.12f; r[2] = 0.10f; } else { r[0] = 0.08f; r[1] = 0.22f; r[2] = 0.26f; }
+                r[3] = 1.0f;
+            }
+            renderFrame(q, src.data(), o.data(), W, H);
+        };
+        auto chroma = [&](const std::vector<float>& o, int x) { const float* r = &o[(size_t)x * 4]; return r[0] - 0.5f * (r[1] + r[2]); };
+        std::vector<float> sA, sB, lA, lB, eA, eB;
+        render(b, 0, sA); render(b0, 0, sB); render(b, 1, lA); render(b0, 1, lB); render(b, 2, eA); render(b0, 2, eB);
+        double stripe = 0, stripe0 = 0;                      // red-minus-cyan swing of the stripes
+        for (int x = 400; x < 1500; x += 4) { stripe += chroma(sA, x + 2) - chroma(sA, x); stripe0 += chroma(sB, x + 2) - chroma(sB, x); }
+        const float large = chroma(lA, 300) - chroma(lA, 1600), large0 = chroma(lB, 300) - chroma(lB, 1600);
+        const double fine = stripe / stripe0;
+        ok &= std::fabs(large - large0) < 1e-4f && fine < 0.97;
+        // colour edge red | grey: 8 px into the grey side the inhibitor from the red side shows; without diffusion none
+        const float edge = chroma(eA, W / 2 + 8) - chroma(eA, W - 100), edge0 = chroma(eB, W / 2 + 8) - chroma(eB, W - 100);
+        ok &= std::fabs(edge0) < 1e-5f && std::fabs(edge) > 1e-3f;
+        std::printf("interimage (after 1.4.1): neutral ramps max change %.1e; Vision3 500T colour gain toe %.2f mid %.2f high %.2f; "
+                    "4 px colour stripes keep %.2f of their undiffused colour, large areas %.4f vs %.4f; red | grey edge +8 px %.4f (%.1e) %s\n",
+                    neutral, gain[0], gain[1], gain[2], fine, large, large0, edge, edge0, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // NaN / infinite input pixels (a broken upstream node or file): no crash (a NaN used to index the datasheet curve tables
