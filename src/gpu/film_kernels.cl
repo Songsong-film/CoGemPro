@@ -526,13 +526,22 @@ static float physTab(__constant float* P, int o, int n, float x0, float dx, floa
 /* physical density engine, negative (PhysicalFilm.h): 1a) layer exposure, [film MTF scatter: blurs on the host],
    1b) development with interimage (k_phys_develop per pixel, or k_phys_log -> the field blurred on the host -> k_phys_curves),
    [1c) adjacency: k_phys_adj], 3) dyes + retained silver. The planes hold scene-linear light before and negative density after. */
+/* 1a) scene -> layer exposure: PhysicalFilm.h physicalRootPolyExposure */
+static void physRootPoly(__constant float* P, const float* v, float* e) {
+    float r = fmax(v[0], 0.0f), g = fmax(v[1], 0.0f), b = fmax(v[2], 0.0f);
+    float f[6] = {v[0], v[1], v[2], sqrt(r * g), sqrt(g * b), sqrt(r * b)};
+    for (int c = 0; c < 3; ++c) {
+        int o = PI_PHY_RPOLY + 6 * c;
+        e[c] = P[o] * f[0] + P[o + 1] * f[1] + P[o + 2] * f[2] + P[o + 3] * f[3] + P[o + 4] * f[4] + P[o + 5] * f[5];
+    }
+}
 __kernel void k_phys_expose(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
     float v[3] = {R[i], G[i], B[i]};
     gamutCompress(v, P[PI_NEG_GAMUT]);                  /* as the CPU: Gamut Comp before the layers */
     if (P[PI_PHY_MEAS] > 0.5f) {
         float e[3];
-        for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
+        physRootPoly(P, v, e);
         for (int c = 0; c < 3; ++c) v[c] = e[c];
     }
     R[i] = fmax(v[0], 0.0f); G[i] = fmax(v[1], 0.0f); B[i] = fmax(v[2], 0.0f);   /* no negative light */

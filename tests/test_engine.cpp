@@ -730,7 +730,7 @@ int main(int argc, char** argv) {
             int si = -1; for (int s = 0; s < film::kNumStocks; ++s) if (!std::strcmp(film::kStocks[s].name, m.name)) si = s;
             ok &= si >= 0 && film::kMeasuredOf[si] == i;
             for (int c = 0; c < 3; ++c) {
-                ok &= std::fabs(m.expMat[c * 3] + m.expMat[c * 3 + 1] + m.expMat[c * 3 + 2] - 1.0f) < 1e-3f;
+                { float rs = 0.0f; for (int k = 0; k < 6; ++k) rs += m.rootPoly[c][k]; ok &= std::fabs(rs - 1.0f) < 1e-4f; }
                 for (int k = 1; k < film::kMeasNegN; ++k) ok &= m.reversal ? m.curve[c][k] <= m.curve[c][k - 1] + 1e-4f : m.curve[c][k] >= m.curve[c][k - 1] - 1e-4f;
             }
             ok &= m.interimage >= 0.0f && m.interimage < 6.0f && (m.interimage > 0.0f) == (m.curve[0][40] != m.curve[1][40] || m.curve[0][40] != m.curve[2][40] || m.reversal);
@@ -1815,6 +1815,36 @@ int main(int argc, char** argv) {
             if (!std::strcmp(d.name, "lookPreset")) v = film::kDefaultLook;
             return true; });
         std::printf("default Look: new instance on Vision3 500T, saved defaults unchanged %s\n", ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // exposure (root-polynomial): neutrals stay neutral, exposure proportional to light, out-of-gamut / black / huge inputs
+    // finite and never negative light
+    {
+        bool ok = true;
+        float worstNeutral = 0.0f, worstScale = 0.0f;
+        for (int i = 0; i < film::kNumMeasuredStocks; ++i) {
+            const film::MeasuredStock& m = film::kMeasuredStocks[i];
+            int si = -1; for (int s = 0; s < film::kNumStocks; ++s) if (!std::strcmp(film::kStocks[s].name, m.name)) si = s;
+            film::Params p; p.engineMode = 1; p.negStock = si;
+            const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[si]);
+            for (float g : {0.0005f, 0.18f, 1.0f, 40.0f}) {
+                float v[3] = {g, g, g}; film::physicalNegExpose(n, v);
+                for (int c = 0; c < 3; ++c) worstNeutral = std::max(worstNeutral, std::fabs(v[c] / g - 1.0f));
+            }
+            const float cols[5][3] = {{0.8f, 0.1f, 0.05f}, {0.05f, 0.5f, 0.1f}, {0.02f, 0.05f, 0.6f}, {0.9f, 0.7f, 0.02f}, {0.3f, 0.02f, 0.4f}};
+            for (const auto& col : cols) {
+                float a[3] = {col[0], col[1], col[2]}, b[3] = {col[0] * 8.0f, col[1] * 8.0f, col[2] * 8.0f};
+                film::physicalNegExpose(n, a); film::physicalNegExpose(n, b);
+                for (int c = 0; c < 3; ++c) worstScale = std::max(worstScale, std::fabs(b[c] - 8.0f * a[c]) / std::max(8.0f * a[c], 1e-3f));
+            }
+            const float odd[5][3] = {{1.0f, -0.3f, 0.0f}, {-0.2f, -0.1f, 2.0f}, {0.0f, 0.0f, 0.0f}, {-1.0f, -1.0f, -1.0f}, {65504.0f, 0.0f, 1.0f}};
+            for (const auto& col : odd) {
+                float v[3] = {col[0], col[1], col[2]}; film::physicalNegExpose(n, v);
+                for (int c = 0; c < 3; ++c) ok &= std::isfinite(v[c]) && v[c] >= 0.0f;
+            }
+        }
+        ok &= worstNeutral < 1e-5f && worstScale < 1e-5f;
+        std::printf("exposure (root-polynomial): neutrals max %.1e, x8 light max %.1e, odd inputs finite %s\n", worstNeutral, worstScale, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);

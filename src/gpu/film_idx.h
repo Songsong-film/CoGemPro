@@ -43,8 +43,8 @@ enum {
     PI_PHY_PBLEACH = PI_PHY_FLASH + 3,
     /* 1.4.0: datasheet stocks (FilmProfiles.h): exposure matrix, curve tables, print correction, timing, scan pivot */
     PI_PHY_MEAS, PI_PHY_FOG, PI_PHY_NX0, PI_PHY_NDX,
-    PI_PHY_EXPMAT,                               /* 9 floats */
-    PI_PHY_NMIX = PI_PHY_EXPMAT + 9,             /* 9 floats: layer -> dye density (identity for datasheet stocks) */
+    PI_PHY_RPOLY,                                /* 18 floats: scene -> layer exposure root-polynomial (PhysNeg::rootPoly) */
+    PI_PHY_NMIX = PI_PHY_RPOLY + 18,             /* 9 floats: layer -> dye density (identity for datasheet stocks) */
     PI_PHY_NCURVE = PI_PHY_NMIX + 9,             /* 3 x PHY_NEG_N floats: density R, G, B */
     PI_PHY_REV = PI_PHY_NCURVE + 3 * PHY_NEG_N, PI_PHY_PMONO, PI_PHY_PX0, PI_PHY_PDX,
     PI_PHY_TMAT,                                 /* 9 floats: negative density -> printing density */
