@@ -666,6 +666,34 @@ int main(int argc, char** argv) {
         std::printf("Physical density (1.3.2): 2383 anchors, scan polarity, Negative -> Print, printer lights, dust, grain %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // after 1.5.0: low-light tone and colour on Kodak 2383. The print's dyes are scaled to END (equal END 1.0 = a visual neutral of
+    // 1.0), colour negatives' red / blue printing densities keep their grey scale neutral, and the Look-based reference
+    // negative has a toe (it was clipped 2.9 stops under the grey: one flat black).
+    {
+        bool ok = true;
+        const int W = 41;                                            // -10 .. +0 stops in quarter stops, then +1 .. +4
+        auto ramp = [&](film::Params p, std::vector<float>& o) {
+            std::vector<float> src((size_t)W * 4); o.assign((size_t)W * 4, 0.0f);
+            for (int x = 0; x < W; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2(-10.0f + 0.25f * (float)x); src[4 * x + 3] = 1.0f; }
+            film::renderFrame(p, src.data(), o.data(), W, 1);
+        };
+        film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0;
+        p.physicalMtf = 0;
+        static const int stocks[] = {14, 15, 16, 45, 8, 26};         // Vision3 50D / 250D / 500T / 200T, Portra 400, Eterna 500T
+        float worst = 0.0f, black = 0.0f;
+        for (int s : stocks) {
+            p.negStock = s; std::vector<float> o; ramp(p, o);
+            for (int x = 12; x < W; ++x)                               // -7 stops .. grey: R / G and B / G in display light within 25 %
+                for (int k = 0; k < 3; k += 2) worst = std::max(worst, std::fabs(std::pow(o[4 * x + k] / o[4 * x + 1], 2.4f) - 1.0f));
+            if (s == 16) black = o[1];
+        }
+        ok &= worst < 0.25f && black < 0.045f;
+        film::Params lp = p; lp.engineMode = 0; lp.negStock = 0; lp.printSystem = 4; std::vector<float> l; ramp(lp, l);
+        for (int x = 1; x < W; ++x) ok &= l[4 * x + 1] > l[4 * (x - 1) + 1];   // Look-based on 2383: rises all the way, no clip
+        std::printf("Low-light 2383: neutral grey scale (worst channel ratio %.0f %%), 500T black %.3f, Look-based 2383 toe %.3f .. %.3f %s\n",
+                    worst * 100.0f, black, l[1], l[4 * 28 + 1], ok ? "OK" : "FAIL");
+        fails += ok ? 0 : 1;
+    }
     // Physical Film Engine (1.4.0): push / pull, DIR couplers, bleach bypass, preflash
     {
         bool ok = true;

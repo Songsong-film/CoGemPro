@@ -848,7 +848,11 @@ static float lookCineonCode(float lin) {
     float b = 0.010797752f;
     return (685.0f + 300.0f * log10(fmax(lin * (1.0f - b) + b, 1.0e-6f))) * (1.0f / 1023.0f);
 }
-static float lookRefDensity(float lin) { return clampf(0.7575f + 0.261775f * log2(fmax(lin, 1.0e-6f) / 0.18f), 0.0f, 4.5f); }
+static float lookRefDensity(float lin) {
+    float x = log2(fmax(lin, 1.0e-6f) / 0.18f);
+    if (x < 0.0f) return 0.035f + 1.445f / (1.0f + exp(-fmax(x, -18.0f) / 1.38f));   /* toe down to D-min (PhysicalFilm.h) */
+    return clampf(0.7575f + 0.261775f * x, 0.0f, 4.5f);
+}
 /* FilmEngine.h writeOutput: display code -> the Output; scene-linear -> the Output's primaries only; Cineon as it is */
 static void outEncode(int kind, float y0, float y1, float y2, __constant float* P, float* e) {
     if (kind == 3) { e[0] = y0; e[1] = y1; e[2] = y2; return; }
