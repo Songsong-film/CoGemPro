@@ -529,23 +529,30 @@ inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
 }
 
 // Look-based engine, Print > System = a print film: its scene-linear image is taken as the reference negative (density
-// kPhysRefD + kPhysRefSlope per stop, no dye crosstalk) and printed on the measured film, timed on its grey. The printer
-// lights and the rest of the Lab already acted on the image.
+// kPhysRefD + kPhysRefSlope per stop, a toe under the grey, no dye crosstalk: lookRefDensity) and printed on the measured
+// film, timed on its grey. The printer lights and the rest of the Lab already acted on the image.
 inline PhysPrint lookPrintSetup(const Params& P) {
     PhysPrint p;
     p.kind = PHYS_OUT_PRINT;
     p.pr = &kMeasuredPrints[lookPrintIndex(P.printSystem)];
     p.prSlope = physicalCurveSlopes().print[lookPrintIndex(P.printSystem)];
     p.reversal = false; p.mono = false; p.contrast = 1.0f; p.bleach = 0.0f;
-    for (int k = 0; k < 9; ++k) { p.T[k] = (k % 4 == 0) ? 1.0f : 0.0f; p.Q[k] = p.pr->viewMat[k]; p.M[k] = p.pr->viewRgb[k]; }
+    // the reference negative's printing density per print layer: scaled so its grey scale prints neutral on this film
+    for (int k = 0; k < 9; ++k) { p.T[k] = (k % 4 == 0) ? p.pr->refScale[k / 4] : 0.0f; p.Q[k] = p.pr->viewMat[k]; p.M[k] = p.pr->viewRgb[k]; }
     const float grey[3] = {kPhysRefD, kPhysRefD, kPhysRefD}, user[3] = {0.0f, 0.0f, 0.0f};
     for (int c = 0; c < 3; ++c) { p.sref[c] = kPhysRefD; p.sslope[c] = kPhysRefSlope; p.flash[c] = 0.0f; p.cinGrey[c] = kPhysRefD; }
     physicalPrintTime(p, grey, user, 0.0f);
     return p;
 }
-// scene-linear (0.18 grey) -> the reference negative's density (lookPrintSetup)
+// scene-linear (0.18 grey) -> the reference negative's density (lookPrintSetup). Under the grey: the reference layer's
+// own curve (the "Neutral" layer of physicalNegLayers: D-min 0.035, D-max 1.48, scale 1.38 stops; same density and slope at
+// the grey), whose toe runs down to D-min. Up to 1.5.0 the straight line went on below the grey and was clipped at density 0,
+// 2.9 stops under it: every darker tone printed as one flat black. Over the grey: the straight line, as before. Same in
+// film_kernels.cl.
 inline float lookRefDensity(float lin) {
-    return physicalSafeDensity(kPhysRefD + kPhysRefSlope * std::log2(std::max(lin, 1.0e-6f) / 0.18f));
+    const float x = std::log2(std::max(lin, 1.0e-6f) / 0.18f);
+    if (x < 0.0f) return 0.035f + 1.445f / (1.0f + std::exp(-std::max(x, -18.0f) / 1.38f));
+    return physicalSafeDensity(kPhysRefD + kPhysRefSlope * x);
 }
 
 // Negative density -> output values. PRINT: the display density through viewRgb, white = the clear base; SCAN: the positive

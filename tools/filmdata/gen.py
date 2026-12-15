@@ -273,6 +273,23 @@ def view_fit(dyes, illum, amax=3.0, seed=1):
     return Q, M, float(dE.mean()), float(np.percentile(dE, 95))
 
 
+def end_normalize(dyes, illum):
+    """END (equivalent neutral density) curves: a print whose three dyes are each at END 1.0 is a neutral of visual density
+    1.0 - the definition of END. The single-dye spectra as digitized from the datasheet do not quite add up to that (2383: the
+    three charted dyes at 1.0 view as density 0.867 under D65, the sheet's own neutral curve as 0.995: the dye charts lose
+    density where the dyes overlap), and taken as they were they made every print density about 13 % too low (lifted blacks,
+    less contrast). Each dye is scaled so that equal amounts of 1.0 project as the viewing white's chromaticity at visual
+    density 1.0 (three conditions, three scales). Returns the scaled dyes and the scales (C, M, Y)."""
+    eps = np.stack([dyes["C"], dyes["M"], dyes["Y"]])
+    white = illum @ CMF
+
+    def res(ls):
+        xyz = (illum * 10.0 ** (-(np.exp(ls) @ eps))) @ CMF
+        return np.log10(np.maximum(xyz, 1e-12) / (0.1 * white))
+    sc = np.exp(least_squares(res, np.zeros(3)).x)
+    return {"C": dyes["C"] * sc[0], "M": dyes["M"] * sc[1], "Y": dyes["Y"] * sc[2]}, sc
+
+
 DIR_DIFFUSION_UM = 25.0       # how far the inhibitor spreads (gaussian sigma, um on the film): ParamTable physicalDirSize default
 
 
@@ -356,6 +373,65 @@ def reversal_speed(curves, V, VM):
         else:
             hi = m
     return hi
+
+
+PRINT_REF = 2.20                                  # kPhysPrintRef (PhysicalFilm.h): printer exposure through a clear negative
+
+
+def print_neutral(curves, speed, T, pr, xs_scene):
+    """The engine's print of a neutral scene ramp (xs_scene, stops from the grey) from a colour negative (its curves,
+    exposure offset speed) through printing-density matrix T on print film pr, timed so the grey prints neutral at the
+    display grey (PhysicalFilm.h physicalPrintTime, no lights): Rec.709 linear, one row per exposure."""
+    from scipy.interpolate import PchipInterpolator
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    xp = PR_X0 + PR_DX * np.arange(PR_N)
+    neg = np.stack([PchipInterpolator(xs, c)(np.maximum(xs_scene + speed, xs[0])) for c in curves], 1)
+    grey = np.array([PchipInterpolator(xs, c)(speed) for c in curves])
+    Q, M = pr["Q"], pr["M"]
+    dmin = np.array([c[0] for c in pr["curves"]])
+    g = -np.log10(GREY_CODE ** 2.4)
+    end_aim = dmin + np.linalg.inv(Q).sum(1) * g
+    pe_aim = np.array([np.interp(end_aim[c], pr["curves"][c], xp) for c in range(3)])
+    pd, pdg = neg @ T.T, T @ grey
+    pe = pe_aim - (pd - pdg) * LOG2_10
+    end = np.stack([PchipInterpolator(xp, pr["curves"][c])(np.clip(pe[:, c], xp[0], xp[-1])) for c in range(3)], 1)
+    return (10.0 ** (-((end - dmin) @ Q.T))) @ M.T
+
+
+NEUTRAL_RANGE = (-7.0, 4.0)                       # scene stops over which a colour negative's grey scale is kept neutral
+
+
+def fit_print_neutral(curves, speed, T, pr):
+    """Status M (the density the negative curves are charted in) is not the print film's printing density: the print's red
+    layer, for one, sees the cyan dye near 690 nm, where Status M reads it at about 645 nm. Taken as equal (T's diagonal 1),
+    each record printed with its Status M contrast, and the records' contrasts do not match the print's: on 2383 the neutral
+    scale of every colour negative crossed over - shadows red (Vision3 500T: R +50 % of G in display light 3 to 10 stops under
+    the grey), highlights cyan-green. Camera negatives and print films are made as a system that prints a grey scale
+    neutral (the lab only times the grey), so the red and blue printing densities are scaled (rows of T; green, which carries
+    the tone scale, stays as charted) to keep the printed grey scale neutral: least squares of log2(R / G) and log2(B / G) in
+    display light of the timed print of a neutral ramp over NEUTRAL_RANGE (every stop weighs the same, so the shadows count as
+    much as the mid-tones). An estimate standing in for the unpublished printing-density curves. Only for print films charted
+    in END (2383): on a Status A chart (3513DI, Endura) equal densities are not a neutral and the black's colour is set by
+    the print's own D-max per layer, which a scale cannot move - there the fit traded it for mid-tone crossovers, so those keep
+    T as it was. Returns the scaled T, the
+    scales (R, B) and the rms channel ratio (stops) before and after."""
+    xs = np.arange(NEUTRAL_RANGE[0], NEUTRAL_RANGE[1] + 1e-6, 0.25)
+
+    def ratios(k):
+        Tk = T.copy(); Tk[0] *= k[0]; Tk[2] *= k[1]
+        rgb = np.maximum(print_neutral(curves, speed, Tk, pr, xs), 1e-9)
+        return np.log2(rgb[:, [0, 2]] / rgb[:, [1]]).ravel()
+    r = least_squares(ratios, np.ones(2), bounds=([0.6, 0.6], [1.6, 1.6]))
+    Tk = T.copy(); Tk[0] *= r.x[0]; Tk[2] *= r.x[1]
+    rms = lambda k: float(np.sqrt(np.mean(ratios(k) ** 2)))
+    return Tk, r.x, rms(np.ones(2)), rms(r.x)
+
+
+def look_ref_curve():
+    """The Look-based engine's reference negative (PhysicalFilm.h lookRefDensity) on the negative grid, the same for R, G, B."""
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    toe = 0.035 + 1.445 / (1.0 + np.exp(-np.maximum(xs, -18.0) / 1.38))
+    return np.where(xs < 0.0, toe, np.clip(0.7575 + 0.261775 * xs, 0.0, 4.5))
 
 
 # --------------------------------------------------------------------------------------------------- stocks
@@ -481,14 +557,26 @@ def main():
         p_dyes = {k: np.maximum(smooth(on_grid(d_src["dyes"][k])), 0.0) for k in ("Y", "M", "C")}
         if pr.get("status_a"):                   # Status A curves read each dye near its peak: peak-normalized dye amounts
             p_dyes = {k: v / max(v.max(), 1e-6) for k, v in p_dyes.items()}
+        else:                                    # END curves: equal amounts of 1.0 must view as a neutral of visual density 1.0
+            p_dyes, s_end = end_normalize(p_dyes, illuminant(pr.get("view", "D65")))
+            report.append("%s END scale of the charted dyes C, M, Y: %s" % (pid, np.round(s_end, 4).tolist()))
         Qp, Mp, de_m, de_p = view_fit(p_dyes, illuminant(pr.get("view", "D65")))
         p_curves = []
         for k in "RGB":
             c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
             p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
         prints.append(dict(id=pid, name=p_src["name"], sens=layer_sens(s_src), lamp=illuminant(pr.get("lamp", "BB3200")),
-                           curves=p_curves, Q=Qp, M=Mp))
+                           curves=p_curves, Q=Qp, M=Mp, end=not pr.get("status_a")))
         report.append("%s view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (pid, np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
+    for p in prints:                             # Look-based engine: its reference negative printed neutral too
+        if not p["end"]:
+            p["ref"] = np.ones(3)
+            continue
+        ref = look_ref_curve()
+        _, kk, c0, c1 = fit_print_neutral([ref, ref, ref], 0.0, np.eye(3), p)
+        p["ref"] = np.array([kk[0], 1.0, kk[1]])
+        report.append("%s: Look-based reference negative printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
+            p["id"], kk[0], kk[1], c0, c1))
     generic = {}
     entries, emap = [], {}
     model_err = []
@@ -513,6 +601,14 @@ def main():
         k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, RP, sign)
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
         T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
+        speed0 = st.get("speed", 0.0)
+        if not (mono or rev):                    # each colour negative's grey scale printed neutral on each END print film
+            for i, p in enumerate(prints):
+                if not p["end"]:
+                    continue
+                T[i], kk, c0, c1 = fit_print_neutral(curves, speed0, T[i], p)
+                report.append("%-24s on %-12s printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
+                    st["name"], p["id"], kk[0], kk[1], c0, c1))
         if rev:
             pk = {k: v / max(v.max(), 1e-6) for k, v in dyes.items()}     # Status A reads each dye near its peak
             V, VM, vm, vp = view_fit(pk, D65, amax=3.5)
@@ -582,11 +678,14 @@ def main():
     out.append("\nstruct MeasuredPrint {\n    const char* name;\n    const char* source;           // tools/filmdata/data/<source>.json\n"
                "    float curve[3][kMeasPrintN];   // END R, G, B\n"
                "    float viewMat[9];             // END above D-min -> display density (Q)\n"
-               "    float viewRgb[9];             // 10^-(Q d) -> Rec.709 linear (M)\n};")
+               "    float viewRgb[9];             // 10^-(Q d) -> Rec.709 linear (M)\n"
+               "    float refScale[3];            // Look-based reference negative: its printing density per print layer R, G, B\n"
+               "                                  // (scaled so its grey scale prints neutral; see gen.py fit_print_neutral)\n};")
     out.append("static const MeasuredPrint kMeasuredPrints[] = {")
     for p in prints:
-        out.append('    // %s\n    {"%s", "%s",\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s},' % (
-            p["name"], p["name"], p["id"], fmt(p["curves"][0]), fmt(p["curves"][1]), fmt(p["curves"][2]), fmt(p["Q"]), fmt(p["M"])))
+        out.append('    // %s\n    {"%s", "%s",\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s},' % (
+            p["name"], p["name"], p["id"], fmt(p["curves"][0]), fmt(p["curves"][1]), fmt(p["curves"][2]), fmt(p["Q"]), fmt(p["M"]),
+            fmt(p["ref"])))
     out.append("};")
     out.append("static const int kNumMeasuredPrints = (int)(sizeof(kMeasuredPrints) / sizeof(kMeasuredPrints[0]));")
     out.append("static const MeasuredPrint& kPrint2383 = kMeasuredPrints[0];")
