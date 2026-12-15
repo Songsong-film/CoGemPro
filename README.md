@@ -518,7 +518,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전
-- **노출 모델 비교 프로토타입(Physical Film Engine > Exposure Model)**: 화면의 색이 필름 각 층의 노광으로 바뀌는 방식을 세 가지 중에서 고릅니다. 기본값은 지금과 같은 Matrix라 그림이 바뀌지 않습니다(기존 벤치 9가지 해시가 main과 같음). 자세한 내용은 Physical Film Engine의 "노출 모델" 절.
+- **노출 모델(Physical Film Engine > Exposure Model)**: 화면의 색이 필름 각 층의 노광으로 바뀌는 방식을 세 가지 중에서 고릅니다. 기본값은 실제 반사율 기준으로 가장 정확한 **Root-polynomial**이라 데이터시트 스톡의 색이 조금 바뀝니다(Matrix를 고르면 이전과 비트 단위로 같음). 자세한 내용은 Physical Film Engine의 "노출 모델" 절.
   - **Spectral (sigmoid)**: 픽셀마다 그 색을 정확히 내는 매끈한 스펙트럼(파장의 2차식에 시그모이드)을 뉴턴법으로 풀고, 데이터시트 분광 감도와 파장별로 적분합니다(360~730nm, 10nm). LUT 없이 순수 계산입니다.
   - **Root-polynomial**: 3×3 행렬에 √(RG), √(GB), √(RB) 항을 더한 식입니다. 실제 반사율 68개(ColorChecker, CIE 13.3 / CIE 224 시험색, NIST CQS)에 맞췄습니다.
   - 실제 반사율로 잰 정확도(데이터시트 35개 스톡 평균, 맞출 때 뺀 세트로 검증, 층 노광 평균 오차): Matrix 0.093스톱, Spectral 0.167스톱, Root-polynomial 0.059스톱. 매끈한 스펙트럼 가정은 사람 눈이 덜 보는 짧은 파장과 긴 파장(필름 청색·적색층이 보는 곳)을 실제 물체와 다르게 채워서, 현재 행렬보다 오히려 오차가 큽니다.
@@ -707,9 +707,9 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 - **Lab > Light Red / Green / Blue, Invert Lights:** 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 방향은 Look-based 엔진과 같습니다(Invert Lights 포함).
 - **Use GPU:** 활성화하면 호스트 GPU 또는 플러그인 GPU 렌더러를 사용합니다. CUDA, OpenCL, Metal이 지원되며 실패 시 CPU 경로로 폴백합니다.
 
-### 노출 모델 Exposure Model (다음 버전, 비교용 프로토타입)
+### 노출 모델 Exposure Model (다음 버전)
 
-**Exposure Model**: Matrix / Spectral (sigmoid) / Root-polynomial, 기본 Matrix. 장면의 색(Rec.709 선형)이 네거티브 각 감광층의 노광으로 바뀌는 방식입니다. 데이터시트 스톡에만 작동하고(프리셋 스톡은 채널을 그대로 읽음) Full·Negative 모드에서 켜집니다. 세 방식 모두 무채색은 세 층에 똑같이 노광되고, 빛이 두 배면 노광도 정확히 두 배입니다.
+**Exposure Model**: Matrix / Spectral (sigmoid) / Root-polynomial, 기본 Root-polynomial. 장면의 색(Rec.709 선형)이 네거티브 각 감광층의 노광으로 바뀌는 방식입니다. 데이터시트 스톡에만 작동하고(프리셋 스톡은 채널을 그대로 읽음) Full·Negative 모드에서 켜집니다. 세 방식 모두 무채색은 세 층에 똑같이 노광되고, 빛이 두 배면 노광도 정확히 두 배입니다.
 
 - **Matrix**: ColorChecker 24색에 맞춘 3×3 행렬(지금까지의 방식).
 - **Spectral (sigmoid)**: 픽셀마다 스펙트럼 S(λ) = ½ + x / (2√(1 + x²)), x = c₀t² + c₁t + c₂ (t는 360~730nm를 0~1로)을 정하고, 이 스펙트럼이 픽셀 색과 정확히 같아지도록 c₀~c₂를 뉴턴법으로 풉니다(첫 단계는 상수, 이후 최대 8번, 오차 10⁻⁴에서 멈춤). 그 스펙트럼을 스톡의 분광 감도와 38개 파장에서 적분해 층 노광을 얻습니다. Rec.709 안의 모든 색을 정확히 맞추고(테스트로 확인), 맞추지 못한 나머지(Rec.709 밖의 색)는 행렬로 넘겨 끊김이 없습니다. 함수 형태는 Jakob & Hanika(2019)의 논문 식이며 코드는 직접 구현했습니다.
