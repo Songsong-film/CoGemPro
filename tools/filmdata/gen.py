@@ -5,10 +5,11 @@ Usage: python3 -I gen.py            (writes ../../src/FilmProfiles.h and prints 
 Per measured negative / reversal stock:
   curve[3][N]  density per channel (R, G, B) at log2 exposure relative to the 18 % grey, from the characteristic curves.
                Beyond the measured range: flat toe; the shoulder continues with its end slope fading over one stop.
-  expMat[9]    working Rec.709 scene-linear -> per-layer exposure (rows sum to 1, so neutrals stay neutral). Fitted from the
-               spectral sensitivities: ColorChecker 24 reflectances under the stock's balance illuminant, scene colour as a
-               camera white-balanced to that light would record it (Bradford to D65), layer exposure = integral of
-               illuminant x reflectance x sensitivity; least squares in log exposure.
+  rootPoly[3][6]  working Rec.709 scene-linear -> per-layer exposure: e = R . (r, g, b, sqrt rg, sqrt gb, sqrt rb), rows
+               sum to 1 (neutrals stay neutral). Fitted (least squares in log exposure) to the true layer exposures of real
+               reflectances (ColorChecker 24, CIE 13.3 / CIE 224 test colour samples, NIST CQS) under the stock's balance
+               illuminant, scene colour as a camera white-balanced to that light would record it (Bradford to D65), layer
+               exposure = integral of illuminant x reflectance x sensitivity. See "exposure" below.
   printMat[P][9]  per print film P: negative density (Status M, as charted) -> printing density of the print film (rows: print layers B, G, R
                read by the print's blue / green / red sensitive layers). Diagonal 1 (Status M is taken as the printing-density
                scale on the neutral); off-diagonal: the unwanted absorptions of the negative dyes that the coloured-coupler mask
@@ -23,8 +24,6 @@ Per measured negative / reversal stock:
                gaussian g), acting on the layer's exposure; 1 + k (1 - A), A = exp(-2 pi^2 s^2 f^2): the adjacency (edge)
                effect of development, acting on the developed density: d + k (d - blur_s(d)) - responses above 100 % at low
                frequencies. Bounds: k <= 1, 10 <= s <= 150 um. A chart with one (visual) curve gives all three layers.
-  specRgb[kSpecN][3], specSens[kSpecN][3], rootPoly[3][6]   the Exposure Model menu's Spectral and Root-polynomial
-               models (see "exposure models" below; the report compares them with expMat on real reflectances).
 Print films (stocks.py PRINTS, in the engine's order; 2383 first, its sensitivities also give printMat):
   curve[3][NP] END per channel at log2 printer exposure (lux-seconds, absolute; the engine times it per stock).
   viewMat[9], viewRgb[9]   END above D-min -> Rec.709 linear: rgb = viewRgb . 10^-(viewMat . END), fitted (CIELAB least
@@ -153,83 +152,16 @@ def fit_expmat(sens, illum):
     return M, float(err.mean()), float(err.max())
 
 
-# --------------------------------------------------------------------------------------------------- exposure models
-# Three ways from the working Rec.709 scene-linear pixel to the layer exposures (Physical Film Engine > Exposure Model):
-#   Matrix           expMat (fit_expmat), linear.
-#   Spectral         each pixel's colour is given a smooth reflectance spectrum, the sigmoid of a quadratic in wavelength,
-#                    S(l) = 1/2 + x / (2 sqrt(1 + x^2)), x = c0 t^2 + c1 t + c2, t = (l - 360 nm) / 370 nm (the form of
-#                    Jakob and Hanika, "A Low-Dimensional Function Space for Efficient Spectral Upsampling", 2019; own
-#                    implementation). c0..c2 are solved per pixel (Newton, PhysicalFilm.h physicalSpectralExposure) so that
-#                    the spectrum reproduces the pixel's colour exactly (specRgb . S = rgb, the colour as a camera
-#                    white-balanced to the stock's light sees it: scene_rgb), then integrated against the layers'
-#                    sensitivities (specSens . S). Flat spectra (neutrals) expose every layer equally.
-#   Root-polynomial  e = R . (r, g, b, sqrt(rg), sqrt(gb), sqrt(rb)) (Finlayson et al.'s root-polynomial colour correction:
-#                    exposure-invariant, rows sum to 1 so neutrals stay neutral), fitted in log exposure to real reflectances
-#                    (ColorChecker 24, CIE 13.3 and CIE 224 test colour samples, NIST CQS samples).
-# The report compares them per stock against the true layer exposures of reflectances left out of the fit (leave one set
-# out).
-SPEC_L0, SPEC_DL, SPEC_N = 360.0, 10.0, 38           # 360 .. 730 nm (sensitivities and the observer beyond: on the end samples)
-SPEC_LAM = SPEC_L0 + SPEC_DL * np.arange(SPEC_N)
-
-
-def spec_bins():
-    """Integration weights of the 1 nm grid (WL) onto SPEC_LAM: the exact integral of a spectrum linearly interpolated
-    between the samples (triangle weights); everything beyond the ends goes to the end samples."""
-    W = np.zeros((SPEC_N, len(WL)))
-    for i, l in enumerate(SPEC_LAM):
-        w = np.maximum(0.0, 1.0 - np.abs(WL - l) / SPEC_DL)
-        if i == 0:
-            w[WL < l] = 1.0
-        if i == SPEC_N - 1:
-            w[WL > l] = 1.0
-        W[i] = w
-    return W
-
-
-def bradford_to_d65(illum):
-    W = illum @ CMF
-    Wn = W / W[1]
-    wD65 = (D65 @ CMF) / (D65 @ CMF)[1]
-    return colour.adaptation.matrix_chromatic_adaptation_VonKries(Wn, wD65, transform="Bradford")
-
-
-def spec_weights(sens, illum):
-    """specRgb (SPEC_N x 3): spectrum samples -> the Rec.709 colour scene_rgb gives it; specSens (SPEC_N x 3): -> relative
-    layer exposure. Each column sums to 1: a flat spectrum is white, and exposes every layer to 1."""
-    Wb = spec_bins()
-    M = bradford_to_d65(illum)
-    A = Wb @ (((illum[:, None] * CMF) @ M.T) @ XYZ_TO_709.T)
-    B = Wb @ (illum[:, None] * np.column_stack([sens[k] for k in "RGB"]))
-    return A / A.sum(0), B / B.sum(0)
-
-
-def spec_sigmoid(x):
-    return 0.5 + 0.5 * x / np.sqrt(1.0 + x * x)
-
-
-def spec_solve(A, tgt, iters=40):
-    """Coefficients c (n x 3) of the sigmoid-quadratic spectra with A . S = tgt (rows: colours, max channel 0.5), damped
-    Newton from the flat spectrum (the engine's solver, in double precision and without its iteration limit)."""
-    t = (SPEC_LAM - SPEC_L0) / (SPEC_LAM[-1] - SPEC_L0)
-    T = np.stack([t * t, t, np.ones_like(t)], 1)
-    c = np.zeros((len(tgt), 3))
-    for _ in range(iters):
-        x = c @ T.T
-        q = 1.0 / np.sqrt(1.0 + x * x)
-        r = spec_sigmoid(x) @ A - tgt
-        J = np.einsum('nk,kj,ki->nji', 0.5 * q ** 3, A, T)
-        d = np.linalg.solve(J, r[..., None])[..., 0]
-        d *= np.minimum(1.0, 10.0 / np.maximum(np.abs(d).max(1, keepdims=True), 1e-12))
-        c -= d
-    return spec_sigmoid(c @ T.T)
-
-
-def spec_exposure(A, B, E, rgb):
-    """The engine's Spectral exposure (physicalSpectralExposure) of Rec.709 colours, in double precision."""
-    m = np.maximum(rgb.max(1, keepdims=True), 1e-12)
-    tgt = rgb * (0.5 / m)
-    S = spec_solve(A, tgt)
-    return 2.0 * m * (S @ B - (S @ A - tgt) @ E.T)
+# --------------------------------------------------------------------------------------------------- exposure
+# The working Rec.709 scene-linear pixel -> the layer exposures: a root-polynomial,
+#   e = R . (r, g, b, sqrt(rg), sqrt(gb), sqrt(rb))
+# (Finlayson et al.'s root-polynomial colour correction: exposure-invariant, rows sum to 1 so neutrals stay neutral), fitted
+# in log exposure to the true layer exposures (illuminant x reflectance x sensitivity) of real reflectances (ColorChecker 24,
+# CIE 13.3 and CIE 224 test colour samples, NIST CQS samples). The report compares it, per stock, with the 3x3 matrix
+# (fit_expmat, ColorChecker only; the engine's model before) on each set left out of the fit. (2026-12-15: smooth
+# sigmoid-quadratic spectra solved per pixel - spectral upsampling - were tried too and were less accurate than either,
+# 0.167 vs matrix 0.093 and root-polynomial 0.059 stops mean over the datasheet stocks: a smooth spectrum fills the short
+# and long wavelengths, which the eye hardly sees but the film's blue and red layers do, unlike real objects.)
 
 
 def reflectance_sets():
@@ -259,23 +191,22 @@ def fit_rootpoly(rgb, e):
     return full(least_squares(resid, p0).x)
 
 
-def exposure_models(sens, illum, E):
-    """specRgb, specSens, root-polynomial (fitted on all reflectance sets) and a report line: mean |log2| error of each
-    model against the true layer exposures, each set predicted by a root-polynomial fitted without it."""
-    A, B = spec_weights(sens, illum)
+def fit_exposure(sens, illum, E):
+    """Root-polynomial (fitted on all reflectance sets) and a report line: mean |log2| error against the true layer
+    exposures of each set, predicted by a root-polynomial fitted without it, and by the matrix E."""
     S = np.column_stack([sens[k] for k in "RGB"])
     data = {}
     for k, R in reflectance_sets().items():
         data[k] = (scene_rgb(R, illum), (R * illum) @ S / (illum @ S))
     err = lambda p, t: float(np.abs(np.log2(np.maximum(p, 1e-4) / np.maximum(t, 1e-4))).mean())
-    tot = np.zeros(3)
+    tot = np.zeros(2)
     for k, (rgb, e) in data.items():
         others = [kk for kk in data if kk != k]
         Rk = fit_rootpoly(np.vstack([data[kk][0] for kk in others]), np.vstack([data[kk][1] for kk in others]))
-        tot += (err(rgb @ E.T, e), err(spec_exposure(A, B, E, rgb), e), err(root_feats(rgb) @ Rk.T, e))
+        tot += (err(rgb @ E.T, e), err(root_feats(rgb) @ Rk.T, e))
     Rall = fit_rootpoly(np.vstack([d[0] for d in data.values()]), np.vstack([d[1] for d in data.values()]))
-    rep = "exposure models, mean log2 error on held-out reflectances: matrix %.3f spectral %.3f root-polynomial %.3f" % tuple(tot / len(data))
-    return A, B, Rall, tot / len(data), rep
+    rep = "exposure, mean log2 error on held-out reflectances: root-polynomial %.3f (matrix %.3f)" % (tot[1] / len(data), tot[0] / len(data))
+    return Rall, tot / len(data), rep
 
 
 def neg_dyes(src):
@@ -357,9 +288,10 @@ def interimage(curves, st, m, sign):
     return st - sign * m * (F.sum(1, keepdims=True) - F)
 
 
-def fit_interimage(curves, E, sign):
+def fit_interimage(curves, RP, sign):
     """Interimage strength m (see interimage()), so that the negative keeps, on average over the ColorChecker's 18 colour
-    patches, the chroma it would have without the layers' spectral overlap (density chroma with E vs with the identity).
+    patches, the chroma it would have without the layers' spectral overlap (density chroma with the exposure model RP vs
+    with the camera's channels as they are).
     Datasheets chart neutral exposures only; interimage (DIR) effects, which films use to offset the overlap, are not
     published - the strength is the model's estimate, the inhibition matrix uniform (no published layer-to-layer split)."""
     R = checker()
@@ -376,7 +308,7 @@ def fit_interimage(curves, E, sign):
 
     st0 = np.log2(rgb / 0.18)
     target = chroma(neg(st0))
-    stE = np.log2(np.maximum(rgb @ E.T, 1e-6) / 0.18)
+    stE = np.log2(np.maximum(root_feats(rgb) @ RP.T, 1e-6) / 0.18)
 
     def ratio(m):
         return float((chroma(neg(interimage(curves, stE, m, sign))) / np.maximum(target, 1e-6)).mean())
@@ -575,10 +507,10 @@ def main():
         else:
             s = layer_sens(sbase)
         E, emean, emax = fit_expmat(s, illum)
-        sA, sB, RP, merr, mrep = exposure_models(s, illum, E)
+        RP, merr, mrep = fit_exposure(s, illum, E)
         model_err.append(merr)
         sign = -1.0 if rev else 1.0
-        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, E, sign)
+        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, RP, sign)
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
         T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
         if rev:
@@ -591,7 +523,7 @@ def main():
             speed = max(speed, reversal_speed(curves, V, VM))
         mtf = stock_mtf(st, mono, None if mono else interimage_small(curves, k_ii, sign), report)
         entries.append(dict(name=st["name"], index=idx[st["name"]], rev=rev, curves=curves, E=E, T=T, V=V, VM=VM, ii=k_ii,
-                            speed=speed, src=st["data"], mtf=mtf, sA=sA, sB=sB, RP=RP))
+                            speed=speed, src=st["data"], mtf=mtf, RP=RP))
         report.append("%-24s %s" % (st["name"], mrep))
         report.append("%-24s speed %+.3f | exp fit log2 err mean %.3f max %.3f | interimage %.3f (chroma without %.2f) | grey D %s | E rows %s | T %s" % (
             st["name"], entries[-1]["speed"], emean, emax, k_ii, r0, np.round([np.interp(0.0, NEG_X0 + NEG_DX * np.arange(NEG_N), c) for c in curves], 3),
@@ -606,31 +538,25 @@ def main():
     out.append("static const int kMeasPrintN = %d;        // print curve samples" % PR_N)
     out.append("static const int kMeasPrintCount = %d;    // print films (kMeasuredPrints)" % len(prints))
     out.append("static const float kMeasPrintX0 = %.1ff, kMeasPrintDX = %.2ff;   // log2 printer exposure (lux-seconds)\n" % (PR_X0, PR_DX))
-    out.append("static const int kSpecN = %d;             // Exposure Model Spectral: spectrum samples, %.0f nm + %.0f nm steps" % (SPEC_N, SPEC_L0, SPEC_DL))
     out.append("struct MeasuredStock {\n    const char* name;     // the kStocks entry it replaces\n    const char* source;   // tools/filmdata/data/<source>.json\n    bool reversal;\n"
                "    float speed;          // exposure offset in stops (Cinestill: the base stock at its box speed)\n"
                "    float interimage;     // inhibition between layers, stops per unit of excess density (estimate; see gen.py interimage)\n"
                "    float curve[3][kMeasNegN];   // density R, G, B (Status M for negatives, Status A / diffuse for reversal)\n"
-               "    float expMat[9];      // Rec.709 scene-linear -> layer exposure\n"
+               "    float rootPoly[3][6];  // Rec.709 scene-linear (r, g, b, sqrt rg, sqrt gb, sqrt rb) -> layer exposure R, G, B\n"
                "    float printMat[kMeasPrintCount][9];   // negative density -> printing density of each print film (layers R, G, B)\n"
                "    float viewMat[9];     // reversal: density above D-min -> display density (Q)\n"
                "    float viewRgb[9];     // reversal: 10^-(Q d) -> Rec.709 linear (M)\n"
-               "    float mtf[3][4];      // per layer R, G, B: scatter a, g / adjacency k, s (um on the film; see gen.py)\n"
-               "    float specRgb[kSpecN][3];    // Exposure Model Spectral: spectrum sample -> Rec.709 (each column sums to 1)\n"
-               "    float specSens[kSpecN][3];   // spectrum sample -> layer exposure R, G, B (each column sums to 1)\n"
-               "    float rootPoly[3][6];        // Exposure Model Root-polynomial: (r, g, b, sqrt rg, sqrt gb, sqrt rb) -> layer exposure\n};")
+               "    float mtf[3][4];      // per layer R, G, B: scatter a, g / adjacency k, s (um on the film; see gen.py)\n};")
     out.append("static const MeasuredStock kMeasuredStocks[] = {")
     for e in entries:
         out.append("    // %s" % e["name"])
-        out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s,\n     %s,\n     %s,\n     %s,\n     %s},' % (
+        out.append('    {"%s", "%s", %s, %.4ff, %.4ff,\n     {%s,\n      %s,\n      %s},\n     %s,\n     %s,\n     %s,\n     %s,\n     %s},' % (
             e["name"], e["src"], "true" if e["rev"] else "false", e["speed"], e["ii"], fmt(e["curves"][0]), fmt(e["curves"][1]), fmt(e["curves"][2]),
-            fmt(e["E"]), "{" + ", ".join(fmt(t) for t in e["T"]) + "}", fmt(e["V"]), fmt(e["VM"]),
-            "{" + ", ".join(fmt(np.round(v, 3)) for v in e["mtf"]) + "}",
-            "{" + ", ".join(fmt(v) for v in e["sA"]) + "}", "{" + ", ".join(fmt(v) for v in e["sB"]) + "}",
-            "{" + ", ".join(fmt(v) for v in e["RP"]) + "}"))
+            "{" + ", ".join(fmt(v) for v in e["RP"]) + "}", "{" + ", ".join(fmt(t) for t in e["T"]) + "}", fmt(e["V"]), fmt(e["VM"]),
+            "{" + ", ".join(fmt(np.round(v, 3)) for v in e["mtf"]) + "}"))
     out.append("};")
     out.append("static const int kNumMeasuredStocks = (int)(sizeof(kMeasuredStocks) / sizeof(kMeasuredStocks[0]));")
-    report.append("exposure models, all datasheet stocks, mean log2 error on held-out reflectances: matrix %.3f spectral %.3f root-polynomial %.3f" % tuple(np.mean(model_err, 0)))
+    report.append("exposure, all datasheet stocks, mean log2 error on held-out reflectances: root-polynomial %.3f (matrix %.3f)" % tuple(np.mean(model_err, 0)[::-1]))
     lm, lerr = lorentz_mix()
     report.append("MTF scatter as two gaussians: w %.4f c1 %.4f c2 %.4f (max error %.4f)" % (lm[0], lm[1], lm[2], lerr))
     out.append("// the exponential line spread of the scatter, 1 / (1 + (2 pi a f)^2), blurred as w G(c1 a) + (1 - w) G(c2 a)")

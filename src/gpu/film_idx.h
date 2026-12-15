@@ -2,7 +2,7 @@
    The host fills one float array; the kernels read it as P[PI_xxx]. Integers are stored as floats. */
 #ifndef FILM_GPU_IDX_H
 #define FILM_GPU_IDX_H
-enum { PHY_NEG_N = 89, PHY_PRINT_N = 73, PHY_SPEC_N = 38 };   /* curve table lengths: kMeasNegN / kMeasPrintN, spectrum samples kSpecN (FilmProfiles.h) */
+enum { PHY_NEG_N = 89, PHY_PRINT_N = 73 };       /* curve table lengths: kMeasNegN / kMeasPrintN (FilmProfiles.h) */
 enum {
     PI_MODE, PI_SRC, PI_DISPLAY, PI_W, PI_H,
     PI_GAIN_R, PI_GAIN_G, PI_GAIN_B,
@@ -43,8 +43,8 @@ enum {
     PI_PHY_PBLEACH = PI_PHY_FLASH + 3,
     /* 1.4.0: datasheet stocks (FilmProfiles.h): exposure matrix, curve tables, print correction, timing, scan pivot */
     PI_PHY_MEAS, PI_PHY_FOG, PI_PHY_NX0, PI_PHY_NDX,
-    PI_PHY_EXPMAT,                               /* 9 floats */
-    PI_PHY_NMIX = PI_PHY_EXPMAT + 9,             /* 9 floats: layer -> dye density (identity for datasheet stocks) */
+    PI_PHY_RPOLY,                                /* 18 floats: scene -> layer exposure root-polynomial (PhysNeg::rootPoly) */
+    PI_PHY_NMIX = PI_PHY_RPOLY + 18,             /* 9 floats: layer -> dye density (identity for datasheet stocks) */
     PI_PHY_NCURVE = PI_PHY_NMIX + 9,             /* 3 x PHY_NEG_N floats: density R, G, B */
     PI_PHY_REV = PI_PHY_NCURVE + 3 * PHY_NEG_N, PI_PHY_PMONO, PI_PHY_PX0, PI_PHY_PDX,
     PI_PHY_TMAT,                                 /* 9 floats: negative density -> printing density */
@@ -62,10 +62,6 @@ enum {
     /* 1.5.0: Grain Model = Density (FilmEngine.h DensityGrain): 3 floats each, then the grey's green density and two flags */
     PI_GRD_F = PI_PHY_NTOE + 3, PI_GRD_FM = PI_GRD_F + 3, PI_GRD_VGREY = PI_GRD_FM + 3, PI_GRD_DMIN = PI_GRD_VGREY + 3,
     PI_GRD_SLOPE = PI_GRD_DMIN + 3, PI_GRD_GREY1 = PI_GRD_SLOPE + 3, PI_GRD_DYE, PI_GRD_MONO,
-    /* Exposure Model (PhysicalFilm.h PhysExpModel), Spectral: first-step inverse Jacobian, the solver's table (20 per sample,
-       physicalSpectralTable); Root-polynomial: 3 x 6 */
-    PI_PHY_EXPMODEL, PI_PHY_SPEC_J0I,
-    PI_PHY_SPEC_W = PI_PHY_SPEC_J0I + 9, PI_PHY_RPOLY = PI_PHY_SPEC_W + 20 * PHY_SPEC_N,
-    PI_COUNT = PI_PHY_RPOLY + 18
+    PI_COUNT
 };
 #endif

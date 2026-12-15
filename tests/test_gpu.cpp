@@ -152,11 +152,6 @@ int main() {
     { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Vision3 50D"); p.physicalDirSize = 0.0f; p.physicalDir = 0.4f; p.instanceSeed = 132; add("interimage per pixel + MTF, Vision3 50D", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.physicalDir = 1.0f; p.physicalDirSize = 80.0f; p.instanceSeed = 133; add("interimage (DIR Couplers), preset stock, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Ektachrome E100"); p.physicalMtf = 0; p.mode = film::MODE_NEG_ONLY; p.instanceSeed = 134; add("interimage, reversal E100, 8mm", p); }
-    // Exposure Model: Spectral (per-pixel Newton solve) and Root-polynomial
-    { Params p; p.engineMode = 1; p.physicalExpModel = 1; p.negStock = stockIdx("Kodak Vision3 500T"); p.instanceSeed = 135; add("Exposure Model Spectral, Vision3 500T", p); }
-    { Params p; p.engineMode = 1; p.physicalExpModel = 1; p.negStock = stockIdx("Fuji Velvia 50"); p.mode = film::MODE_NEG_ONLY; p.gamutComp = 0.0f; p.instanceSeed = 136; add("Exposure Model Spectral, Velvia 50, Negative mode", p); }
-    { Params p; p.engineMode = 1; p.physicalExpModel = 1; p.negStock = stockIdx("Ilford Ortho Plus 80"); p.instanceSeed = 137; add("Exposure Model Spectral, Ortho Plus (b&w)", p); }
-    { Params p; p.engineMode = 1; p.physicalExpModel = 2; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.instanceSeed = 138; add("Exposure Model Root-polynomial, Portra 400, scan", p); }
 
     int fails = 0;
     emu::EmuDevice dev;

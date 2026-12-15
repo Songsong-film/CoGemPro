@@ -14,7 +14,7 @@
 
 namespace film { namespace gpu {
 
-static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN && PHY_SPEC_N == kSpecN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
+static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
 
 // ------------------------------------------------------------------ parameter block (see gpu/film_idx.h)
 inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
@@ -101,12 +101,9 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_NBREF] = n.bleachRef;
         for (int c = 0; c < 3; ++c) B[PI_PHY_NTOE + c] = n.toe[c];
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
-        for (int k = 0; k < 9; ++k) { B[PI_PHY_EXPMAT + k] = n.expMat[k]; B[PI_PHY_NMIX + k] = n.mix[k]; }
+        for (int k = 0; k < 18; ++k) B[PI_PHY_RPOLY + k] = n.rootPoly[k];
+        for (int k = 0; k < 9; ++k) B[PI_PHY_NMIX + k] = n.mix[k];
         if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) B[PI_PHY_NCURVE + c * kMeasNegN + i] = n.meas->curve[c][i];
-        B[PI_PHY_EXPMODEL] = (float)n.expModel;                       // Exposure Model (datasheet stocks)
-        for (int k = 0; k < 9; ++k) B[PI_PHY_SPEC_J0I + k] = n.specJ0i[k];
-        for (int k = 0; k < kSpecN * 20; ++k) B[PI_PHY_SPEC_W + k] = n.specW[k];
-        if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < 6; ++i) B[PI_PHY_RPOLY + c * 6 + i] = n.meas->rootPoly[c][i];
         // print: correction, timing, lights, preflash, silver (Look-based engine: its print-film output on the reference negative)
         const PhysPrint pp = usesPhysicalFilm(P) ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
         B[PI_OUT_KIND] = (float)pp.kind; B[PI_LOOK_OUT] = (float)lookOutKind(P.printSystem);
