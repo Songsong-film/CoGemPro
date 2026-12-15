@@ -688,10 +688,18 @@ int main(int argc, char** argv) {
             if (s == 16) black = o[1];
         }
         ok &= worst < 0.25f && black < 0.045f;
+        // Fujifilm 3513DI and Kodak Endura (Status A charts): the black a clear negative prints to is neutral (each was
+        // strongly coloured: 3513DI red, R 6.8x G in display light; Endura purple)
+        float worstBlack = 0.0f;
+        for (int pr : {4, 5}) {
+            film::Params q = p; q.negStock = 16; q.physicalPrintStock = pr; std::vector<float> o; ramp(q, o);
+            for (int k = 0; k < 3; k += 2) worstBlack = std::max(worstBlack, std::fabs(std::pow(o[k] / o[1], 2.4f) - 1.0f));
+        }
+        ok &= worstBlack < 0.2f;
         film::Params lp = p; lp.engineMode = 0; lp.negStock = 0; lp.printSystem = 4; std::vector<float> l; ramp(lp, l);
         for (int x = 1; x < W; ++x) ok &= l[4 * x + 1] > l[4 * (x - 1) + 1];   // Look-based on 2383: rises all the way, no clip
-        std::printf("Low-light 2383: neutral grey scale (worst channel ratio %.0f %%), 500T black %.3f, Look-based 2383 toe %.3f .. %.3f %s\n",
-                    worst * 100.0f, black, l[1], l[4 * 28 + 1], ok ? "OK" : "FAIL");
+        std::printf("Low-light 2383: neutral grey scale (worst channel ratio %.0f %%), 500T black %.3f, Look-based 2383 toe %.3f .. %.3f, "
+                    "3513DI / Endura black channel ratio %.0f %% %s\n", worst * 100.0f, black, l[1], l[4 * 28 + 1], worstBlack * 100.0f, ok ? "OK" : "FAIL");
         fails += ok ? 0 : 1;
     }
     // Physical Film Engine (1.4.0): push / pull, DIR couplers, bleach bypass, preflash
