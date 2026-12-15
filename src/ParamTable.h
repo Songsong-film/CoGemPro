@@ -129,7 +129,7 @@ static const ParamDef kDefs[] = {
     {PT_D, "grainDesq", "Desqueeze", "grpGrain", 1.0, 1, 2, nullptr},
     {PT_B, "grainAutoTime", "Automatic Time Offset", "grpGrain", 1, 0, 0, nullptr},
     {PT_D, "grainTimeOffset", "Time Offset", "grpGrain", 0, 0, 10000, nullptr},   // only shown when the automatic offset is off
-    // after 1.4.1, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
+    // 1.5.0, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
     // Density = on the developed negative's density (the default)
     {PT_C, "grainModel", "Grain Model", "grpGrain", 1, 0, 0, "Exposure|Density"},
     // ---- dust (sub-group of Grain), with hair and scratches

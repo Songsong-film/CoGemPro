@@ -92,8 +92,9 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_STK_SAT] = stockRef.sat; B[PI_STK_SATCOMP] = stockRef.satComp; B[PI_STK_XT] = stockRef.crosstalk; B[PI_STK_BLEACH] = stockRef.bleach; B[PI_STK_MONO] = stockRef.mono ? 1.0f : 0.0f;
         for (int i = 0; i < 9; ++i) B[PI_STK_MIX + i] = stockRef.mix[i];
     }
+    PhysNeg neg = physicalNegSetup(P, stockRef); physicalNegSetupGrey(neg);   // physical negative (also the density grain's)
     {                                                                // physical density engine (the CPU's physicalNegSetup)
-        PhysNeg n = physicalNegSetup(P, stockRef); physicalNegSetupGrey(n);
+        const PhysNeg& n = neg;
         for (int c = 0; c < 3; ++c) { B[PI_PHY_NDMIN + c] = n.dMin[c]; B[PI_PHY_NDMAX + c] = n.dMax[c]; B[PI_PHY_NMID + c] = n.mid[c]; B[PI_PHY_NSCALE + c] = n.scale[c]; }
         B[PI_PHY_EXPOSURE] = n.exposure; B[PI_PHY_NEG_CONTRAST] = n.contrast;       // with push / pull
         B[PI_PHY_NXT] = n.xt; B[PI_PHY_NSAT] = n.sat; B[PI_PHY_II] = n.ii; B[PI_PHY_NBLEACH] = n.bleach;
@@ -131,8 +132,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP] * (1.0f + B[PI_GR_SILVER])); }
         B[PI_DUST_STR] = P.dustStrength;
         {                                                            // Grain Model = Density (FilmEngine.h makeDensityGrain)
-            PhysNeg n = physicalNegSetup(P, stockRef);
-            const DensityGrain dg = makeDensityGrain(P, n, stockRef, stockGrainMul);
+            const DensityGrain dg = makeDensityGrain(P, neg, stockRef, stockGrainMul);
             for (int c = 0; c < 3; ++c) { B[PI_GRD_F + c] = dg.F[c]; B[PI_GRD_FM + c] = dg.Fm[c]; B[PI_GRD_VGREY + c] = dg.vGrey[c]; B[PI_GRD_DMIN + c] = dg.dMin[c]; B[PI_GRD_SLOPE + c] = dg.slope[c]; }
             B[PI_GRD_GREY1] = dg.greyD1; B[PI_GRD_DYE] = dg.dye ? 1.0f : 0.0f; B[PI_GRD_MONO] = dg.mono ? 1.0f : 0.0f;
         }
@@ -204,6 +204,7 @@ public:
         const size_t N = (size_t)W * H;
         if (N == 0 || N > 0x7fffffffu) return false;
         const float scale = (float)W / 1920.0f;
+        const Stock& stockRef = kStocks[clampi(P.negStock, 0, kNumStocks - 1)];
         std::vector<float> pb; buildBlock(P, W, H, pb);
         pb[PI_SRC_ROW] = (float)srcRow; pb[PI_DST_ROW] = (float)dstRow;
         const size_t pbBytes = pb.size() * sizeof(float), plane = N * sizeof(float);
@@ -227,8 +228,7 @@ public:
             if (cc.detail > 0.0f) {
                 Lease Bd(this, plane);
                 blurR(R.b, Bd.b, cc.detailR, cc.detailR);
-                K("k_scale", N, {R.b, 1.0f + cc.detail});
-                K("k_madd", N, {R.b, Bd.b, -cc.detail});
+                K("k_mix", N, {R.b, Bd.b, 1.0f + cc.detail, -cc.detail, 1.0f});
             }
             blurR(G.b, G.b, cc.cx, cc.cy);
             blurR(B.b, B.b, cc.cx, cc.cy);
@@ -270,7 +270,7 @@ public:
                 if (P.halStrength > 0.0f) {
                     float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
                     const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
-                    const float stkHal = P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].halMul;
+                    const float stkHal = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.halMul;
                     const float k = kHalK * P.halStrength * gg.halStrength * (1.0f + 0.25f * P.pushPull) * stkHal * halStrMul;
                     const float sat = clampf(P.halSat, 0.0f, 2.0f), bal[3] = {P.halR, P.halG, P.halB};
                     Lease layer(this, plane);
@@ -294,8 +294,9 @@ public:
                 Lease H0(this, plane), add(this, plane), layer(this, plane);
                 K("k_hal_src", N, {R.b, G.b, B.b, H0.b, kBloomLo, kBloomHi});
                 const float Rb = bg.radiusFrac * W * P.bloomRadius;
-                blurFrom(H0.b, add.b, Rb, Rb, W, H, true); K("k_scale", N, {add.b, 0.6f});
-                blurFrom(H0.b, layer.b, 2.2f * Rb, 2.2f * Rb, W, H, true); K("k_madd", N, {add.b, layer.b, 0.4f});
+                blurFrom(H0.b, add.b, Rb, Rb, W, H, true);
+                blurFrom(H0.b, layer.b, 2.2f * Rb, 2.2f * Rb, W, H, true);
+                K("k_mix", N, {add.b, layer.b, 0.6f, 0.4f, 1.0f});
                 K("k_aura_apply", N, {R.b, G.b, B.b, add.b, mP.b, (int)PI_BLOOM_K});
             }
 
@@ -337,12 +338,11 @@ public:
                 if (density) { K("k_grain_density", N, {R.b, G.b, B.b, nL.b, nF.b, bR, bG, bB, bSL, bSC, mP.b}); return; }
                 // exposure-preserving shift table (same as the CPU engine), uploaded with its position in the parameter block
                 const float lutAmp = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)].grainAmp * grainIsoAmp(P) * P.grainStrength *
-                                     (P.mode == MODE_HG_ONLY ? 1.0f : kStocks[clampi(P.negStock, 0, kNumStocks - 1)].grainMul) *
+                                     (P.mode == MODE_HG_ONLY ? 1.0f : stockRef.grainMul) *
                                      (1.0f + grainSilverGain(P));                  // the table covers the Bleach Bypass silver gain
-                const std::vector<float> key = grainLutKey(P, lutAmp, P.grainStreaks * 0.25f);
-                if (key != lutKey_) { makeGrainLut(P, lutAmp, P.grainStreaks * 0.25f, lut_); lutKey_ = key; }   // ~10 ms: only on a change
-                Lease lut(this, lut_.mu.size() * sizeof(float));
-                if (!fail_ && !dev_.write(lut.b, lut_.mu.data(), lut_.mu.size() * sizeof(float))) fail_ = true;
+                const std::shared_ptr<const GrainLut> gl = grainLutCached(P, lutAmp, P.grainStreaks * 0.25f);   // built only on a change
+                Lease lut(this, gl->mu.size() * sizeof(float));
+                if (!fail_ && !dev_.write(lut.b, gl->mu.data(), gl->mu.size() * sizeof(float))) fail_ = true;
                 K("k_grain_apply", N, {R.b, G.b, B.b, nL.b, nF.b, bR, bG, bB, bSL, bSC, lut.b, mP.b});
             };
             if (grainOn && !densGrain) grainStage(false);
@@ -357,7 +357,7 @@ public:
             }
 
             if (usesPhysicalFilm(P)) {                         // develop the negative: the planes hold density from here
-                const PhysNeg pn = physicalNegSetup(P, kStocks[clampi(P.negStock, 0, kNumStocks - 1)]);
+                const PhysNeg pn = physicalNegSetup(P, stockRef);
                 const PhysMtf mt = physicalMtfSetup(P, pn, W, H);
                 K("k_phys_expose", N, {R.b, G.b, B.b, mP.b});
                 if (mt.on) {                                   // film MTF: scatter on the layer exposures (as the CPU)
@@ -367,8 +367,7 @@ public:
                         const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
                         blurCoreR(L[k], t1.b, tmp.b, b1.rx, b1.fx, b1.ry, b1.fy, W, H);
                         blurCoreR(L[k], L[k], tmp.b, b2.rx, b2.fx, b2.ry, b2.fy, W, H);
-                        K("k_scale", N, {L[k], 1.0f - mt.w});
-                        K("k_madd", N, {L[k], t1.b, mt.w});
+                        K("k_mix", N, {L[k], t1.b, 1.0f - mt.w, mt.w, 1.0f});
                     }
                 }
                 if (mt.dirOn) {                                // interimage with diffusion (as the CPU): field, blur, curves
@@ -541,15 +540,12 @@ private:
             Lease bl(this, N * sizeof(float)), t2(this, N * sizeof(float));
             blurCoreR(out.b, bl.b, t2.b, sx, gx, sy, gy, W, H);
             const float g2 = edgeBoostGain(rx, fx, ry, fy, sx, gx, sy, gy, shape);
-            K("k_scale", N, {out.b, 1.0f + shape});
-            K("k_madd", N, {out.b, bl.b, -shape});
-            K("k_scale", N, {out.b, g2});
+            K("k_mix", N, {out.b, bl.b, 1.0f + shape, -shape, g2});
         }
     }
 
     Device& dev_;
     std::vector<Buf> free_;
-    GrainLut lut_; std::vector<float> lutKey_;   // grain mean-shift table, rebuilt only when its settings change
     std::vector<unsigned> used_;   // frame_ at which each free buffer was last returned
     unsigned frame_ = 0;
     bool fail_ = false;
@@ -568,8 +564,6 @@ inline GpuState& gpuState() { static GpuState s; return s; }
 inline const char*& kernelSourceRef() { static const char* s = nullptr; return s; }
 inline void setKernelSource(const char* src) { kernelSourceRef() = src; }
 
-// kernel source embedded by the build (set once by the plugin)
-inline void setKernelSourceIfNeeded() {}
 
 inline void gpuLog(const std::string& text) {
     const char* dir = std::getenv("TMPDIR");

@@ -1,6 +1,6 @@
 ; Inno Setup script  (https://jrsoftware.org/isinfo.php)
 ; Compile:  iscc installer\windows\CoGemPro.iss
-#define AppVersion "1.4.1"
+#define AppVersion "1.5.0"
 #define BundleDir "..\..\build\CoGemPro.ofx.bundle"
 
 [Setup]

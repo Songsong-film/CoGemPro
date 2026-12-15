@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds dist/cogem-pro_1.4.1_amd64.deb (run on Linux)
+# Builds dist/cogem-pro_1.5.0_amd64.deb (run on Linux)
 set -e
 cd "$(dirname "$0")/../.."
-V=1.4.1
+V=1.5.0
 S=$(mktemp -d)
 mkdir -p "$S/usr/OFX/Plugins" "$S/DEBIAN" dist
 cp -R build/CoGemPro.ofx.bundle "$S/usr/OFX/Plugins/"

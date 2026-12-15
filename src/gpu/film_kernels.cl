@@ -381,9 +381,13 @@ __kernel void k_fill(__global float* dst, float v) {
     uint i = (uint)get_global_id(0);
     dst[i] = v;
 }
-__kernel void k_madd(__global float* dst, __global const float* src, float w) {
+/* dst = (dst * a + b * src) * c in one pass (before 1.5.0: k_scale, k_madd and k_scale, up to three passes over the plane;
+   same operations in the same order) */
+__kernel void k_mix(__global float* dst, __global const float* src, float a, float b, float c) {
     uint i = (uint)get_global_id(0);
-    dst[i] += w * src[i];
+    float v = dst[i] * a;
+    v += b * src[i];
+    dst[i] = v * c;
 }
 
 /* ------------------------------------------------------------------ acutance */
@@ -660,7 +664,7 @@ __kernel void k_grain_apply(__global float* R, __global float* G, __global float
     R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
 }
 
-/* grain, Grain Model = Density (after 1.4.1, physical engine): on the developed negative's density (FilmEngine.h grainDensity) */
+/* grain, Grain Model = Density (1.5.0, physical engine): on the developed negative's density (FilmEngine.h grainDensity) */
 static float grainShiftLin(float sp, float sm) {          /* FilmEngine.h grainMeanShiftLinear */
     if (!(sp > 1e-5f || sm > 1e-5f)) return 0.0f;
     const float n1 = 0.269484f, n2 = 1.199609f, n3 = 2.545268f, w1 = 0.2516455f, w2 = 0.2236835f, w3 = 0.0246715f;
@@ -688,24 +692,25 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
     float amp = P[PI_GR_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);
     float w = w0 + P[PI_GR_SFINE] * (1.0f - w0);
     float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
-    for (int k = 0; k < 3; ++k) {
-        int kk = mono ? 1 : k;                               /* black-and-white: the green record's grain for all */
-        float nc = hasColor ? (kk == 0 ? nR[i] : (kk == 1 ? nG[i] : nB[i])) : 0.0f;
+    /* black-and-white: the green record's grain for all three (worked out once and copied: every input is the same) */
+    for (int k = mono ? 1 : 0; k < (mono ? 2 : 3); ++k) {
+        float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
         float n = (nl * (1.0f - sat) + nc * sat) * norm;
         if (gb != 0.0f) n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f - gb);
-        float sg = amp * P[PI_GR_CH0 + kk];
+        float sg = amp * P[PI_GR_CH0 + k];
         float st = sg * n, ss = 0.0f;
         if (hasStreak) {
-            st += sa * sL[i] + sa * 0.5f * sC[i] * (kk == 0 ? 1.0f : (kk == 2 ? -1.0f : 0.0f));
-            ss = sa * (kk == 1 ? 1.0f : 1.118034f);
+            st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
+            ss = sa * (k == 1 ? 1.0f : 1.118034f);
         }
-        float I = fmax(d[kk] - P[PI_GRD_DMIN + kk], 0.0f);
-        float kd = P[PI_GRD_SLOPE + kk] * sqrt(grainDensVar(I, dye, P[PI_GRD_F + kk], P[PI_GRD_FM + kk]) / P[PI_GRD_VGREY + kk]);
+        float I = fmax(d[k] - P[PI_GRD_DMIN + k], 0.0f);
+        float kd = P[PI_GRD_SLOPE + k] * sqrt(grainDensVar(I, dye, P[PI_GRD_F + k], P[PI_GRD_FM + k]) / P[PI_GRD_VGREY + k]);
         float sp = sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
         float a = fabs(kd) * 3.321928095f;
         float shift = -grainShiftLin(a * (kd > 0.0f ? sm : sp), a * (kd > 0.0f ? sp : sm)) / 3.321928095f;
-        o[k] = clampf(d[kk] + kd * st + shift, 0.0f, 4.5f);
+        o[k] = clampf(d[k] + kd * st + shift, 0.0f, 4.5f);
     }
+    if (mono) { o[0] = o[1]; o[2] = o[1]; }
     R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
 }
 

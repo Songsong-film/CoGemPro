@@ -1,4 +1,4 @@
-# CoGem Pro 1.4.1 사용자 설명서
+# CoGem Pro 1.5.0 사용자 설명서
 
 CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입니다. 카메라 영상에 필름의 색과 톤, 프린트, 할레이션, 그레인, 블룸, 먼지와 흠집, 필름의 흔들림을 입힙니다. 23개의 룩 프리셋과 67종의 필름 스톡이 들어 있습니다. 제조사 데이터시트의 실측 곡선을 쓰는 **Physical density** 엔진도 있습니다. 색 처리를 `.cube` LUT로 내보낼 수 있고, 영상을 가정용 캠코더 느낌으로 바꾸는 **Camcorder** 모드도 있습니다.
 
@@ -27,9 +27,9 @@ CoGem Pro는 DaVinci Resolve용 필름 에뮬레이션 플러그인(OpenFX)입�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.4.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.4.1.pkg` 실행 | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.4.1_amd64.deb` | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.5.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.5.0.pkg` 실행 | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.5.0_amd64.deb` | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - 설치한 뒤에는 **Resolve를 다시 시작**합니다.
 - **제거**: Windows는 설정 > 앱에서 제거합니다. macOS와 Linux는 위 위치의 `CoGemPro.ofx.bundle` 폴더를 지웁니다.

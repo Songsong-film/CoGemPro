@@ -85,7 +85,6 @@ inline std::unique_ptr<Device> createOwnDevice(const char* source, std::string& 
 }
 
 inline bool renderOwn(const Params& P, const float* src, float* dst, int W, int H) {
-    setKernelSourceIfNeeded();
     return tryRender(createOwnDevice, P, src, dst, W, H);
 }
 

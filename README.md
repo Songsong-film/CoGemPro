@@ -1,4 +1,4 @@
-# CoGem Pro 1.4.1 사용 설명서
+# CoGem Pro 1.5.0 사용 설명서
 
 > 이 플러그인은 Anthropic의 Claude를 이용해 제작했습니다.
 
@@ -35,9 +35,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.4.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.4.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.4.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.5.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.5.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.5.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -508,7 +508,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 ```
 엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, Physical Film Engine의 농도 단조성과 전체 렌더 경로, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
 
-**속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 4가지의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
+**속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 9가지(두 엔진, 데이터시트 스톡, 흑백, 그레인 모델, 프린트 출력)의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
 
 **작업 규칙**: CPU 엔진과 GPU 커널은 항상 같은 수식으로 유지하고, 바꾼 뒤에는 위 세 테스트를 모두 실행합니다. 버전은 `src/Version.h`가 기준이고 `CMakeLists.txt`, `resources/Info.plist`, 설치 프로그램 스크립트와 일치해야 합니다(테스트가 확인).
 
@@ -517,7 +517,14 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
-### 다음 버전 (1.4.1 이후)
+### 1.5.0
+- **렌더 최적화(결과 동일)**: 그림은 바꾸지 않고 계산만 줄였습니다. CPU 벤치(`tests/bench_engine.cpp`, 9가지 설정)의 출력 해시가 최적화 전 main과 비트 단위로 같고(1920×1080, 1001×577, 64×37, 스레드 1개와 4개), GPU 에뮬레이션 비교 결과도 그대로입니다. 한 스레드 960×540 기준으로 프레임 시간이 3~11 % 줄었고 흑백 스톡(Physical density)은 약 26 % 줄었습니다.
+  - 세로 박스 블러의 소수 반지름 경로(그레인, 필름 MTF, 층간 확산)를 컴파일러가 벡터화할 수 있는 형태로 바꿨습니다.
+  - Look-based 엔진에서 Print가 Cinema / Telecine일 때 그레인 평균 보정 표(약 10 ms)를 프레임마다 한 스레드로 다시 만들던 것을, 설정이 바뀔 때만 여러 스레드로 만들고 CPU와 GPU가 같이 씁니다.
+  - 데이터시트 감광곡선(네거티브, 프린트)의 보간 기울기를 픽셀마다 나눗셈으로 구하던 것을 한 번만 계산해 둡니다.
+  - 흑백 스톡의 Density 그레인은 세 채널이 같은 값이라 한 번만 계산합니다(CPU, GPU).
+  - GPU: 연달아 실행되던 배율·더하기 커널(필름 MTF 산란 합성, 그레인 가장자리 강조, 블룸, 캠코더 디테일)을 한 커널 `k_mix`로 합쳐 평면 전체를 읽고 쓰는 횟수를 줄였습니다.
+  - 정리: 쓰이지 않던 함수와 중복 계산(빈 `setKernelSourceIfNeeded`, `gaussBlurF` 래퍼, 같은 네거티브 설정 두 번 계산 등)을 없앴습니다.
 - **농도 의존 층간 효과(인터이미지)**: Physical density 엔진의 층간 효과가 노출 위치와 상관없는 한 값(로그 노광을 평균에서 벌림) 대신, 실제 DIR 커플러처럼 **각 층이 현상된 만큼 다른 두 층을 억제**합니다. 그래서 채도 보정이 중간톤에서 가장 크고 암부(토)와 하이라이트(숄더)에서는 약하며, 억제제가 필름 위에서 퍼지므로(기본 25µm) 넓은 색 면은 보정을 다 받고 아주 가는 색 디테일은 덜 받습니다. 무채색은 그대로라 회색 계단은 데이터시트 곡선과 같습니다(테스트로 확인). 세기는 스톡마다 이전과 같은 기준(ColorChecker 평균 채도를 분광 겹침이 없을 때만큼)으로 다시 맞췄고, 데이터시트에 층간 값이 없어 추정이며 층 사이 억제 비율은 같다고 두었습니다. **DIR Couplers**는 이제 스톡 고유 값에 더하는 양(1에서 두 배)이고, **DIR Diffusion**은 필름 위 µm 단위(기본 25, 0~150, 화면 크기는 Grain Gauge를 따름)입니다. 이전 DIR의 같은 층 억제(무채색 경계의 국부 대비)는 Film Sharpness의 인접 효과가 데이터시트 값으로 맡으므로 뺐습니다. MTF 맞춤도 새 층간 효과를 거쳐 다시 했습니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
 - **필름 선예도(Physical Film Engine > Film Sharpness (MTF))**: 각 스톡 데이터시트의 MTF 차트(16장)를 읽어 층별 광산란과 현상 인접 효과로 재현합니다. 기본값 Datasheet, 크기는 Grain Gauge를 따릅니다(Physical Film Engine의 "필름 선예도" 절). 엔진 렌더의 응답이 차트 맞춤 모델과 0.035 이내로 일치함을 테스트로 확인했습니다. CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
 - **CPU 블러 정밀도**: 박스 블러의 누적 합이 아주 밝은 픽셀(예: 65504)을 지난 뒤 같은 줄의 어두운 값의 자릿수를 잃던 문제를 고쳤습니다(GPU는 이미 보정 합산을 씀).
