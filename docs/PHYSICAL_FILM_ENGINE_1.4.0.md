@@ -31,7 +31,7 @@ LUTs) is used; the digitizer, the fits and the runtime model are this project's 
    bands, the magenta dye in the red band - each as the band average of the dye's spectral density relative to the band's
    own dye (band = 3200 K printer lamp x 2383 layer sensitivity). The mask is assumed to cancel the magenta dye's blue and
    the cyan dye's blue / green absorptions. Typical values: yellow -> green 0.20, magenta -> red 0.06.
-   After 1.5.0, on print films charted in END (2383) the red and blue rows are then scaled so that each colour negative's
+   After 1.5.0, on every print film the red and blue rows are then scaled so that each colour negative's
    grey scale prints neutral (Status M is not the print's printing density; taken as equal, the neutral scale crossed over:
    red shadows, cyan-green highlights). Least squares of log2(R/G), log2(B/G) in display light of the timed print of a
    neutral ramp from -7 to +4 stops (gen.py fit_print_neutral); green, which carries the tone scale, stays as charted. Vision3
@@ -45,7 +45,12 @@ LUTs) is used; the digitizer, the fits and the runtime model are this project's 
    (CIELAB least squares) to the exact projection of the 2383 dye spectra (normalized to a visual neutral of 1.0) under D65
    through the CIE 1931 observer, over END 0 - 3: mean CIEDE2000 0.83, 95th percentile 1.63. After 1.5.0 the digitized dyes
    are first scaled so that equal END 1.0 projects as a neutral of visual density 1.0 (gen.py end_normalize: as charted they
-   viewed as 0.867, the sheet's own neutral curve as 0.995), which had made every print density about 13 % too low. A per-dye linearization alone
+   viewed as 0.867, the sheet's own neutral curve as 0.995), which had made every print density about 13 % too low.
+   Status A charts (Fujifilm 3513DI, Kodak Endura, the reversal stocks' own dye models) used to take the peak-normalized dyes
+   as the charted densities, which left their blacks strongly coloured (500T on 3513DI: R 6.8x G; Velvia 50 projected:
+   R 9.8x G). They are now scaled the same way at density 1.0, then the red and blue dye amounts per unit of charted density
+   are scaled so that every layer at its charted D-max gives a neutral black (gen.py status_a_dmax), and the printMat
+   neutral fit above applies to every print film. A per-dye linearization alone
    is far off (the dyes' density varies across each band). Black-and-white stocks are shown neutral (the print's green record
    for all channels), as on a black-and-white print.
 8. **Reversal** (Velvia 100): not printed; shown through its own dye model (`viewMat`, `viewRgb`, same fit on its peak-

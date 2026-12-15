@@ -16,7 +16,7 @@ Per measured negative / reversal stock:
                does not cancel (yellow dye in the green / red printing bands, magenta dye in the red band), each as the
                printing-band average of the dye's spectral density relative to its own band's. Printing band = printer lamp
                (3200 K) x print layer sensitivity.
-  viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (peak-normalized).
+  viewMat[9], viewRgb[9]   reversal stocks only: as the print's, from the stock's own dye spectra (END-scaled, D-max neutral).
   mtf[3][4]    per layer R, G, B: {a, g, k, s} in micrometres on the film, fitted (log response, least squares) to the sheet's
                MTF chart (data/mtf.json, mtf.py): M(f) = S(f) (1 + k (1 - A(f))); per-layer charts jointly, through the
                stock's interimage (layers inhibiting each other, after the scatter; see interimage, mtf_layers). S = 1 / (1 + (2 pi a f)^2) exp(-2 pi^2 g^2 f^2):
@@ -275,7 +275,8 @@ def view_fit(dyes, illum, amax=3.0, seed=1):
 
 def end_normalize(dyes, illum):
     """END (equivalent neutral density) curves: a print whose three dyes are each at END 1.0 is a neutral of visual density
-    1.0 - the definition of END. The single-dye spectra as digitized from the datasheet do not quite add up to that (2383: the
+    1.0 - the definition of END (Status A charts, 3513DI and Endura, are taken the same way at density 1.0, where a visual
+    neutral's Status A densities are close to equal, then given a neutral D-max: status_a_dmax). The single-dye spectra as digitized from the datasheet do not quite add up to that (2383: the
     three charted dyes at 1.0 view as density 0.867 under D65, the sheet's own neutral curve as 0.995: the dye charts lose
     density where the dyes overlap), and taken as they were they made every print density about 13 % too low (lifted blacks,
     less contrast). Each dye is scaled so that equal amounts of 1.0 project as the viewing white's chromaticity at visual
@@ -288,6 +289,23 @@ def end_normalize(dyes, illum):
         return np.log10(np.maximum(xyz, 1e-12) / (0.1 * white))
     sc = np.exp(least_squares(res, np.zeros(3)).x)
     return {"C": dyes["C"] * sc[0], "M": dyes["M"] * sc[1], "Y": dyes["Y"] * sc[2]}, sc
+
+
+def status_a_dmax(Q, M, curves):
+    """Status A curves (print films 3513DI and Endura, reversal stocks): Status A reads each dye through a narrow band, so a visual neutral does not
+    have equal Status A densities everywhere; END curves (2383) do by definition. The dyes are scaled to END at density 1.0
+    (end_normalize); for a Status A chart the red and blue densities are then scaled (columns of Q) so that the print's
+    maximum black - every layer at its charted D-max - is a neutral, as print films, papers and reversal films are made to give. Returns Q
+    and the scales (R, G = 1, B)."""
+    a = np.array([c.max() - c.min() for c in curves])
+
+    def res(lk):
+        k = np.array([np.exp(lk[0]), 1.0, np.exp(lk[1])])
+        rgb = (10.0 ** (-(Q * k[None, :]) @ a)) @ M.T
+        return np.log(np.maximum(rgb[[0, 2]], 1e-12) / max(rgb[1], 1e-12))
+    lk = least_squares(res, np.zeros(2)).x
+    k = np.array([np.exp(lk[0]), 1.0, np.exp(lk[1])])
+    return Q * k[None, :], k
 
 
 DIR_DIFFUSION_UM = 25.0       # how far the inhibitor spreads (gaussian sigma, um on the film): ParamTable physicalDirSize default
@@ -410,10 +428,9 @@ def fit_print_neutral(curves, speed, T, pr):
     neutral (the lab only times the grey), so the red and blue printing densities are scaled (rows of T; green, which carries
     the tone scale, stays as charted) to keep the printed grey scale neutral: least squares of log2(R / G) and log2(B / G) in
     display light of the timed print of a neutral ramp over NEUTRAL_RANGE (every stop weighs the same, so the shadows count as
-    much as the mid-tones). An estimate standing in for the unpublished printing-density curves. Only for print films charted
-    in END (2383): on a Status A chart (3513DI, Endura) equal densities are not a neutral and the black's colour is set by
-    the print's own D-max per layer, which a scale cannot move - there the fit traded it for mid-tone crossovers, so those keep
-    T as it was. Returns the scaled T, the
+    much as the mid-tones). An estimate standing in for the unpublished printing-density curves. Status A print films
+    (3513DI, Endura) are first given a neutral D-max (status_a_dmax): the black's colour is set by the print's own D-max per
+    layer, which these scales cannot move. Returns the scaled T, the
     scales (R, B) and the rms channel ratio (stops) before and after."""
     xs = np.arange(NEUTRAL_RANGE[0], NEUTRAL_RANGE[1] + 1e-6, 0.25)
 
@@ -555,23 +572,20 @@ def main():
         d_src = load(pr["dyes_from"]) if "dyes_from" in pr else p_src
         s_src = load(pr["sens_from"]) if "sens_from" in pr else p_src
         p_dyes = {k: np.maximum(smooth(on_grid(d_src["dyes"][k])), 0.0) for k in ("Y", "M", "C")}
-        if pr.get("status_a"):                   # Status A curves read each dye near its peak: peak-normalized dye amounts
-            p_dyes = {k: v / max(v.max(), 1e-6) for k, v in p_dyes.items()}
-        else:                                    # END curves: equal amounts of 1.0 must view as a neutral of visual density 1.0
-            p_dyes, s_end = end_normalize(p_dyes, illuminant(pr.get("view", "D65")))
-            report.append("%s END scale of the charted dyes C, M, Y: %s" % (pid, np.round(s_end, 4).tolist()))
+        p_dyes, s_end = end_normalize(p_dyes, illuminant(pr.get("view", "D65")))
+        report.append("%s END scale of the charted dyes C, M, Y: %s" % (pid, np.round(s_end, 4).tolist()))
         Qp, Mp, de_m, de_p = view_fit(p_dyes, illuminant(pr.get("view", "D65")))
         p_curves = []
         for k in "RGB":
             c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
             p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
+        if pr.get("status_a"):                   # Status A: the dye amounts per unit of charted density, set by a neutral D-max
+            Qp, k_a = status_a_dmax(Qp, Mp, p_curves)
+            report.append("%s Status A -> dye amount R x%.4f B x%.4f (D-max neutral)" % (pid, k_a[0], k_a[2]))
         prints.append(dict(id=pid, name=p_src["name"], sens=layer_sens(s_src), lamp=illuminant(pr.get("lamp", "BB3200")),
-                           curves=p_curves, Q=Qp, M=Mp, end=not pr.get("status_a")))
+                           curves=p_curves, Q=Qp, M=Mp))
         report.append("%s view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (pid, np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
     for p in prints:                             # Look-based engine: its reference negative printed neutral too
-        if not p["end"]:
-            p["ref"] = np.ones(3)
-            continue
         ref = look_ref_curve()
         _, kk, c0, c1 = fit_print_neutral([ref, ref, ref], 0.0, np.eye(3), p)
         p["ref"] = np.array([kk[0], 1.0, kk[1]])
@@ -602,16 +616,16 @@ def main():
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
         T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
         speed0 = st.get("speed", 0.0)
-        if not (mono or rev):                    # each colour negative's grey scale printed neutral on each END print film
+        if not (mono or rev):                    # each colour negative's grey scale printed neutral on each print film
             for i, p in enumerate(prints):
-                if not p["end"]:
-                    continue
                 T[i], kk, c0, c1 = fit_print_neutral(curves, speed0, T[i], p)
                 report.append("%-24s on %-12s printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
                     st["name"], p["id"], kk[0], kk[1], c0, c1))
-        if rev:
-            pk = {k: v / max(v.max(), 1e-6) for k, v in dyes.items()}     # Status A reads each dye near its peak
+        if rev:                                  # Status A charts, projected: as the Status A print films
+            pk, _ = end_normalize(dyes, D65)
             V, VM, vm, vp = view_fit(pk, D65, amax=3.5)
+            V, k_a = status_a_dmax(V, VM, curves)
+            report.append("%-24s reversal: Status A -> dye amount R x%.4f B x%.4f (D-max neutral)" % (st["name"], k_a[0], k_a[2]))
         else:
             V, VM = np.eye(3), np.eye(3)
         speed = st.get("speed", 0.0)
