@@ -508,7 +508,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 ```
 엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, Physical Film Engine의 농도 단조성과 전체 렌더 경로, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
 
-**속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 9가지(두 엔진, 데이터시트 스톡, 흑백, 그레인 모델, 프린트 출력)의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
+**속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 11가지(두 엔진, 데이터시트 스톡, 흑백, 그레인 모델, 프린트 출력, 노출 모델)의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
 
 **작업 규칙**: CPU 엔진과 GPU 커널은 항상 같은 수식으로 유지하고, 바꾼 뒤에는 위 세 테스트를 모두 실행합니다. 버전은 `src/Version.h`가 기준이고 `CMakeLists.txt`, `resources/Info.plist`, 설치 프로그램 스크립트와 일치해야 합니다(테스트가 확인).
 
@@ -517,6 +517,13 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 다음 버전
+- **노출 모델 비교 프로토타입(Physical Film Engine > Exposure Model)**: 화면의 색이 필름 각 층의 노광으로 바뀌는 방식을 세 가지 중에서 고릅니다. 기본값은 지금과 같은 Matrix라 그림이 바뀌지 않습니다(기존 벤치 9가지 해시가 main과 같음). 자세한 내용은 Physical Film Engine의 "노출 모델" 절.
+  - **Spectral (sigmoid)**: 픽셀마다 그 색을 정확히 내는 매끈한 스펙트럼(파장의 2차식에 시그모이드)을 뉴턴법으로 풀고, 데이터시트 분광 감도와 파장별로 적분합니다(360~730nm, 10nm). LUT 없이 순수 계산입니다.
+  - **Root-polynomial**: 3×3 행렬에 √(RG), √(GB), √(RB) 항을 더한 식입니다. 실제 반사율 68개(ColorChecker, CIE 13.3 / CIE 224 시험색, NIST CQS)에 맞췄습니다.
+  - 실제 반사율로 잰 정확도(데이터시트 35개 스톡 평균, 맞출 때 뺀 세트로 검증, 층 노광 평균 오차): Matrix 0.093스톱, Spectral 0.167스톱, Root-polynomial 0.059스톱. 매끈한 스펙트럼 가정은 사람 눈이 덜 보는 짧은 파장과 긴 파장(필름 청색·적색층이 보는 곳)을 실제 물체와 다르게 채워서, 현재 행렬보다 오히려 오차가 큽니다.
+  - 속도(CPU 한 스레드, 960×540, Vision3 500T): Matrix 약 280ms, Spectral 약 510ms(약 1.8배), Root-polynomial 약 285ms(차이 없음). 노출 단계만 보면 무채색 픽셀 약 0.14µs, 보통 색 약 0.29µs, 고채도 약 0.7µs가 늘어납니다.
+
 ### 1.5.0
 - **렌더 최적화(결과 동일)**: 그림은 바꾸지 않고 계산만 줄였습니다. CPU 벤치(`tests/bench_engine.cpp`, 9가지 설정)의 출력 해시가 최적화 전 main과 비트 단위로 같고(1920×1080, 1001×577, 64×37, 스레드 1개와 4개), GPU 에뮬레이션 비교 결과도 그대로입니다. 한 스레드 960×540 기준으로 프레임 시간이 3~11 % 줄었고 흑백 스톡(Physical density)은 약 26 % 줄었습니다.
   - 세로 박스 블러의 소수 반지름 경로(그레인, 필름 MTF, 층간 확산)를 컴파일러가 벡터화할 수 있는 형태로 바꿨습니다.
@@ -699,6 +706,16 @@ DIR Diffusion(기본 25µm) 외에는 모두 0이 기본입니다.
 Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출을 자동으로 맞춰 회색이 원래 밝기로 프린트되게 하고, 2383 프린트에서만 씁니다(스캔에는 프린트가 없음). 네거티브 쪽 항목(DIR, Negative Bleach Bypass, Push/Pull)은 Full·Negative 모드에서, 프린트 쪽 항목은 Full·Print 모드에서 켜집니다. 처리 순서는 노출 → 층별 광산란(Film Sharpness) → 층별 현상(Push/Pull, 층간 억제와 그 확산) → 인접 효과(Film Sharpness) → 염료·채도 → 은 잔류 → 프린트(프리플래시 → 프린트 곡선 → 은 잔류) → 디스플레이입니다. CPU와 GPU(CUDA·OpenCL·Metal)가 같은 식을 쓰며 패리티 테스트로 확인합니다.
 - **Lab > Light Red / Green / Blue, Invert Lights:** 프린트(또는 스캔) 단계의 채널별 프린터 라이트입니다. 방향은 Look-based 엔진과 같습니다(Invert Lights 포함).
 - **Use GPU:** 활성화하면 호스트 GPU 또는 플러그인 GPU 렌더러를 사용합니다. CUDA, OpenCL, Metal이 지원되며 실패 시 CPU 경로로 폴백합니다.
+
+### 노출 모델 Exposure Model (다음 버전, 비교용 프로토타입)
+
+**Exposure Model**: Matrix / Spectral (sigmoid) / Root-polynomial, 기본 Matrix. 장면의 색(Rec.709 선형)이 네거티브 각 감광층의 노광으로 바뀌는 방식입니다. 데이터시트 스톡에만 작동하고(프리셋 스톡은 채널을 그대로 읽음) Full·Negative 모드에서 켜집니다. 세 방식 모두 무채색은 세 층에 똑같이 노광되고, 빛이 두 배면 노광도 정확히 두 배입니다.
+
+- **Matrix**: ColorChecker 24색에 맞춘 3×3 행렬(지금까지의 방식).
+- **Spectral (sigmoid)**: 픽셀마다 스펙트럼 S(λ) = ½ + x / (2√(1 + x²)), x = c₀t² + c₁t + c₂ (t는 360~730nm를 0~1로)을 정하고, 이 스펙트럼이 픽셀 색과 정확히 같아지도록 c₀~c₂를 뉴턴법으로 풉니다(첫 단계는 상수, 이후 최대 8번, 오차 10⁻⁴에서 멈춤). 그 스펙트럼을 스톡의 분광 감도와 38개 파장에서 적분해 층 노광을 얻습니다. Rec.709 안의 모든 색을 정확히 맞추고(테스트로 확인), 맞추지 못한 나머지(Rec.709 밖의 색)는 행렬로 넘겨 끊김이 없습니다. 함수 형태는 Jakob & Hanika(2019)의 논문 식이며 코드는 직접 구현했습니다.
+- **Root-polynomial**: e = R · (r, g, b, √rg, √gb, √rb). 행의 합이 1이라 무채색이 유지되고, 빛의 세기와 무관하게 같은 색이면 같은 비율입니다. 실제 반사율 68개에 로그 노광 최소제곱으로 맞췄습니다(`tools/filmdata/gen.py`).
+
+차이는 고채도에서 큽니다. ColorChecker 같은 보통 색에서 Matrix 대비 ΔE2000 평균이 Spectral 약 2~3, Root-polynomial 약 1입니다. Spectral은 전체적으로 채도가 더 오르고, 특히 녹색·청록·보라가 진해집니다. 다만 실제 반사율 기준 정확도는 Root-polynomial이 가장 좋고 Spectral이 가장 나쁩니다(변경 내역의 수치). CPU와 GPU는 같은 식이며 GPU 에뮬레이션, CUDA / Metal 변환 테스트로 확인했습니다. 실제 GPU와 Resolve에서는 아직 확인하지 않았습니다.
 
 ### 필름 선예도 Film Sharpness (MTF) (다음 버전)
 

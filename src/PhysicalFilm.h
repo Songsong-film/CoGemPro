@@ -141,7 +141,15 @@ struct PhysNeg {
     float sref[3], sslope[3];    // positive scan pivot: grey density and its slope (density per stop)
     float toe[3];     // where each layer's curve leaves D-min (curve input: stops x contrast); exposure below it is floored
     float mtf[3][4];  // per layer: scatter a, g and adjacency k, s (micrometres on the film; FilmProfiles.h MeasuredStock::mtf)
+    int expModel;     // Exposure Model (datasheet stocks; the others read the channels as they are): PHYS_EXP_*
+    float specJ0i[9]; // Spectral: inverse Jacobian of the flat spectrum (the solver's first step; physicalSpectralSetup)
+    float specW[kSpecN * 20];   // Spectral: per-sample weights of the solver's sums (physicalSpectralTable)
 };
+// Physical Film Engine > Exposure Model: how the working Rec.709 pixel becomes the layer exposures (datasheet stocks)
+enum PhysExpModel { PHYS_EXP_MATRIX = 0, PHYS_EXP_SPECTRAL = 1, PHYS_EXP_ROOTPOLY = 2 };
+static const int kSpecMaxIter = 8;          // Newton steps after the first (fixed) one
+static const float kSpecTol = 1.0e-4f;      // colour match of the spectrum, on the 0.5 scale of the solve
+static const float kSpecMaxStep = 10.0f;    // damping: largest change of a coefficient per step
 
 // Exposure floor of the layers: 3 stops under the toe, where a layer develops no density (so deep-shadow ramps stay strictly rising), so it can neither take up nor give off any more
 // interimage / crosstalk effect. Without the floor a channel at (or, after the source -> Rec.709 matrix, below) zero light
@@ -158,6 +166,102 @@ inline void physicalNegSetupToe(PhysNeg& n) {
         } else {                      // logistic within 1 % of its range above D-min
             n.toe[c] = n.mid[c] - 4.6f * std::max(0.25f, n.scale[c]) - 3.0f;
         }
+    }
+}
+
+// ---- Exposure Model ---------------------------------------------------------------------------------------------------
+// Spectral (tools/filmdata/gen.py "exposure models"): the pixel's colour is given a smooth spectrum, the sigmoid of a quadratic
+// in wavelength, S(t) = 1/2 + x / (2 sqrt(1 + x^2)), x = (c0 t + c1) t + c2, t = 0..1 over the kSpecN samples (form of Jakob and
+// Hanika 2019; own implementation). The colour is scaled so its largest channel is 0.5 (the spectrum's shape depends on its
+// chromaticity only: exposure stays proportional to light), c is solved with Newton's method so that specRgb . S matches it,
+// and S is integrated against the layers' sensitivities (specSens . S). Neutrals are the flat spectrum (c = 0): every layer
+// equally exposed. Whatever colour the spectrum misses (a colour no such spectrum reaches, e.g. outside Rec.709, or the
+// iteration limit) goes through the matrix: e = 2m (specSens . S - expMat . r), r = specRgb . S - target. Same in
+// film_kernels.cl physSpectral.
+// The solver's sums per spectrum sample k, 20 lanes: 0-2 specRgb (the colour of S), 3-5 specSens (the layer exposures), 6-7
+// unused, all multiplied by S(t_k); 8-16 the Jacobian d(colour j)/d(c_i): specRgb[k][j] (t^2, t, 1), multiplied by S'(t_k);
+// 17-19 unused. Sums run in sample order in every lane (the CPU vectorizes across lanes; the GPU reads the same table).
+inline void physicalSpectralTable(const float* A, const float* B, float* W) {
+    const float dt = 1.0f / (float)(kSpecN - 1);
+    for (int k = 0; k < kSpecN; ++k) {
+        const float t = (float)k * dt;
+        float* w = W + 20 * k;
+        for (int l = 0; l < 20; ++l) w[l] = 0.0f;
+        for (int j = 0; j < 3; ++j) {
+            const float a = A[3 * k + j];
+            w[j] = a; w[3 + j] = B[3 * k + j];
+            w[8 + j * 3] = a * (t * t); w[8 + j * 3 + 1] = a * t; w[8 + j * 3 + 2] = a;
+        }
+    }
+}
+inline void physicalSpectralSetup(PhysNeg& n) {
+    physicalSpectralTable(&n.meas->specRgb[0][0], &n.meas->specSens[0][0], n.specW);
+    // first Newton step from the flat spectrum S = 1/2 (x = 0, dS/dx = 1/2): J0 = 1/2 sum_k specRgb[k] (t^2, t, 1), constant
+    double J[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < kSpecN; ++k) {
+        const double t = (double)k / (double)(kSpecN - 1), T[3] = {t * t, t, 1.0};
+        for (int j = 0; j < 3; ++j) for (int i = 0; i < 3; ++i) J[j * 3 + i] += 0.5 * n.meas->specRgb[k][j] * T[i];
+    }
+    const double det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * J[7] - J[4] * J[6]);
+    const double inv[9] = {(J[4] * J[8] - J[5] * J[7]) / det, (J[2] * J[7] - J[1] * J[8]) / det, (J[1] * J[5] - J[2] * J[4]) / det,
+                           (J[5] * J[6] - J[3] * J[8]) / det, (J[0] * J[8] - J[2] * J[6]) / det, (J[2] * J[3] - J[0] * J[5]) / det,
+                           (J[3] * J[7] - J[4] * J[6]) / det, (J[1] * J[6] - J[0] * J[7]) / det, (J[0] * J[4] - J[1] * J[3]) / det};
+    for (int k = 0; k < 9; ++k) n.specJ0i[k] = (float)inv[k];
+}
+// W: physicalSpectralTable, E: expMat, J0i: physicalSpectralSetup. v: Rec.709 in, e: layer exposure out.
+inline void physicalSpectralExposure(const float* W, const float* E, const float* J0i, const float* v, float* e) {
+    const float m = std::max(v[0], std::max(v[1], v[2]));
+    if (!(m > 1.0e-12f)) {                      // no light in any channel: the matrix (clamped to none by the caller)
+        for (int c = 0; c < 3; ++c) e[c] = E[c * 3] * v[0] + E[c * 3 + 1] * v[1] + E[c * 3 + 2] * v[2];
+        return;
+    }
+    const float sc = 0.5f / m;
+    const float g[3] = {v[0] * sc, v[1] * sc, v[2] * sc};
+    float c[3];
+    for (int j = 0; j < 3; ++j) c[j] = J0i[j * 3] * (g[0] - 0.5f) + J0i[j * 3 + 1] * (g[1] - 0.5f) + J0i[j * 3 + 2] * (g[2] - 0.5f);
+    const float dt = 1.0f / (float)(kSpecN - 1);
+    float sv[kSpecN], dv[kSpecN];
+    for (int it = 0; ; ++it) {
+        // the spectrum S and its slope S' at every sample, then the sums (fixed-length lane loops: vectorized)
+        for (int k = 0; k < kSpecN; ++k) {
+            const float t = (float)k * dt;
+            const float x = (c[0] * t + c[1]) * t + c[2];
+            const float q = 1.0f / std::sqrt(1.0f + x * x);
+            sv[k] = 0.5f + 0.5f * x * q; dv[k] = 0.5f * q * q * q;
+        }
+        float a1[8] = {-g[0], -g[1], -g[2], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        float a2[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        for (int k = 0; k < kSpecN; ++k) {
+            const float* w = W + 20 * k;
+            const float s = sv[k], d = dv[k];
+            for (int l = 0; l < 8; ++l) a1[l] += w[l] * s;
+            for (int l = 0; l < 12; ++l) a2[l] += w[8 + l] * d;
+        }
+        const float* r = a1;                    // colour of S minus the target
+        const float* J = a2;
+        const float res = std::max(std::fabs(r[0]), std::max(std::fabs(r[1]), std::fabs(r[2])));
+        const float det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * J[7] - J[4] * J[6]);
+        if (it >= kSpecMaxIter || res < kSpecTol || !(std::fabs(det) > 1.0e-30f)) {
+            const float m2 = 2.0f * m;
+            for (int ch = 0; ch < 3; ++ch) e[ch] = m2 * (a1[3 + ch] - (E[ch * 3] * r[0] + E[ch * 3 + 1] * r[1] + E[ch * 3 + 2] * r[2]));
+            return;
+        }
+        const float d[3] = {(r[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (r[1] * J[8] - J[5] * r[2]) + J[2] * (r[1] * J[7] - J[4] * r[2])) / det,
+                            (J[0] * (r[1] * J[8] - J[5] * r[2]) - r[0] * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * r[2] - r[1] * J[6])) / det,
+                            (J[0] * (J[4] * r[2] - r[1] * J[7]) - J[1] * (J[3] * r[2] - r[1] * J[6]) + r[0] * (J[3] * J[7] - J[4] * J[6])) / det};
+        const float big = std::max(std::fabs(d[0]), std::max(std::fabs(d[1]), std::fabs(d[2])));
+        const float f = big > kSpecMaxStep ? kSpecMaxStep / big : 1.0f;
+        for (int j = 0; j < 3; ++j) c[j] -= d[j] * f;
+    }
+}
+// Root-polynomial: e = R . (r, g, b, sqrt(rg), sqrt(gb), sqrt(rb)) (rows sum to 1: neutrals unchanged; exposure-invariant).
+// Same in film_kernels.cl.
+inline void physicalRootPolyExposure(const float* R, const float* v, float* e) {
+    const float r = std::max(v[0], 0.0f), g = std::max(v[1], 0.0f), b = std::max(v[2], 0.0f);
+    const float f[6] = {v[0], v[1], v[2], std::sqrt(r * g), std::sqrt(g * b), std::sqrt(r * b)};
+    for (int c = 0; c < 3; ++c) {
+        const float* w = R + 6 * c;
+        e[c] = w[0] * f[0] + w[1] * f[1] + w[2] * f[2] + w[3] * f[3] + w[4] * f[4] + w[5] * f[5];
     }
 }
 
@@ -209,6 +313,10 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
             n.dMin[c] = lo + fog; n.dMax[c] = hi + fog;
         }
     }
+    n.expModel = n.meas ? std::max(0, std::min(2, P.physicalExpModel)) : PHYS_EXP_MATRIX;
+    for (int k = 0; k < 9; ++k) n.specJ0i[k] = 0.0f;
+    for (int k = 0; k < kSpecN * 20; ++k) n.specW[k] = 0.0f;
+    if (n.expModel == PHYS_EXP_SPECTRAL) physicalSpectralSetup(n);
     physicalNegSetupToe(n);
     // interimage: a datasheet colour stock's own estimate (FilmProfiles.h interimage); DIR Couplers adds up to as much again
     // (stocks without a datasheet: up to the median of the datasheet stocks; they keep their preset crosstalk as well).
@@ -245,7 +353,11 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
 // negative camera value into its neighbours). Light scatter in the layers (film MTF) blurs these planes before 1b.
 inline void physicalNegExpose(const PhysNeg& n, float* rgb) {
     float e[3] = {rgb[0], rgb[1], rgb[2]};
-    if (n.meas)
+    if (n.meas && n.expModel == PHYS_EXP_SPECTRAL)
+        physicalSpectralExposure(n.specW, n.expMat, n.specJ0i, rgb, e);
+    else if (n.meas && n.expModel == PHYS_EXP_ROOTPOLY)
+        physicalRootPolyExposure(&n.meas->rootPoly[0][0], rgb, e);
+    else if (n.meas)
         for (int c = 0; c < 3; ++c) e[c] = n.expMat[c * 3] * rgb[0] + n.expMat[c * 3 + 1] * rgb[1] + n.expMat[c * 3 + 2] * rgb[2];
     for (int c = 0; c < 3; ++c) rgb[c] = std::max(e[c], 0.0f);
 }

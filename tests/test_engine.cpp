@@ -1817,6 +1817,59 @@ int main(int argc, char** argv) {
         std::printf("default Look: new instance on Vision3 500T, saved defaults unchanged %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Exposure Model (spectral upsampling / root-polynomial): neutrals stay neutral, exposure proportional to light, the spectra
+    // reproduce every Rec.709 colour, results finite and never negative light
+    {
+        bool ok = true;
+        float worstNeutral = 0.0f, worstScale = 0.0f, worstMatch = 0.0f, worstOut = 0.0f;
+        int unmatched = 0, tried = 0;
+        for (int i = 0; i < film::kNumMeasuredStocks; ++i) {
+            const film::MeasuredStock& m = film::kMeasuredStocks[i];
+            int si = -1; for (int s = 0; s < film::kNumStocks; ++s) if (!std::strcmp(film::kStocks[s].name, m.name)) si = s;
+            for (int c = 0; c < 3; ++c) {
+                float sa = 0.0f, sb = 0.0f, sr = 0.0f;
+                for (int k = 0; k < film::kSpecN; ++k) { sa += m.specRgb[k][c]; sb += m.specSens[k][c]; }
+                for (int k = 0; k < 6; ++k) sr += m.rootPoly[c][k];
+                ok &= std::fabs(sa - 1.0f) < 1e-4f && std::fabs(sb - 1.0f) < 1e-4f && std::fabs(sr - 1.0f) < 1e-4f;
+            }
+            for (int model = 1; model <= 2; ++model) {
+                film::Params p; p.engineMode = 1; p.negStock = si; p.physicalExpModel = model;
+                const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[si]);
+                ok &= n.expModel == model;
+                for (float g : {0.0005f, 0.18f, 1.0f, 40.0f}) {          // neutrals
+                    float v[3] = {g, g, g}; film::physicalNegExpose(n, v);
+                    for (int c = 0; c < 3; ++c) worstNeutral = std::max(worstNeutral, std::fabs(v[c] / g - 1.0f));
+                }
+                const float cols[5][3] = {{0.8f, 0.1f, 0.05f}, {0.05f, 0.5f, 0.1f}, {0.02f, 0.05f, 0.6f}, {0.9f, 0.7f, 0.02f}, {0.3f, 0.02f, 0.4f}};
+                for (const auto& col : cols) {                            // exposure proportional to light
+                    float a[3] = {col[0], col[1], col[2]}, b[3] = {col[0] * 8.0f, col[1] * 8.0f, col[2] * 8.0f};
+                    film::physicalNegExpose(n, a); film::physicalNegExpose(n, b);
+                    for (int c = 0; c < 3; ++c) worstScale = std::max(worstScale, std::fabs(b[c] - 8.0f * a[c]) / std::max(8.0f * a[c], 1e-3f));
+                }
+                const float odd[6][3] = {{1.0f, -0.3f, 0.0f}, {-0.2f, -0.1f, 2.0f}, {0.0f, 0.0f, 0.0f}, {-1.0f, -1.0f, -1.0f}, {65504.0f, 0.0f, 1.0f}, {1e-30f, 0.0f, 0.0f}};
+                for (const auto& col : odd) {                             // out of gamut, black, huge, tiny
+                    float v[3] = {col[0], col[1], col[2]}; film::physicalNegExpose(n, v);
+                    for (int c = 0; c < 3; ++c) { ok &= std::isfinite(v[c]) && v[c] >= 0.0f; worstOut = std::max(worstOut, v[c] / std::max(1.0f, std::max(col[0], std::max(col[1], col[2])))); }
+                }
+            }
+            // Spectral: specSens = specRgb and no matrix make the result the spectrum's own colour (residual x 2 max): every colour
+            // on the faces of the Rec.709 cube is reproduced
+            film::Params p; p.engineMode = 1; p.negStock = si; p.physicalExpModel = 1;
+            const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[si]);
+            const float zero[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+            std::vector<float> W((size_t)film::kSpecN * 20); film::physicalSpectralTable(&m.specRgb[0][0], &m.specRgb[0][0], W.data());
+            for (int a = 0; a <= 10; ++a) for (int b = 0; b <= 10; ++b) for (int f = 0; f < 3; ++f) {
+                float v[3]; v[f] = 1.0f; v[(f + 1) % 3] = a * 0.1f; v[(f + 2) % 3] = b * 0.1f;
+                float e[3]; film::physicalSpectralExposure(W.data(), zero, n.specJ0i, v, e);
+                float d = 0.0f; for (int c = 0; c < 3; ++c) d = std::max(d, std::fabs(e[c] - v[c]));
+                worstMatch = std::max(worstMatch, d); ++tried; if (d > 2.5e-4f) ++unmatched;
+            }
+        }
+        ok &= worstNeutral < 2e-4f && worstScale < 1e-3f && worstOut < 4.0f && unmatched == 0;
+        std::printf("Exposure Model: neutrals max %.1e, x8 light max %.1e, Rec.709 colours matched %d/%d (max %.1e), out-of-gamut finite %s\n",
+                    worstNeutral, worstScale, tried - unmatched, tried, worstMatch, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     std::printf(fails ? "FAILED (%d)\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

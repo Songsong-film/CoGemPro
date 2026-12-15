@@ -84,6 +84,9 @@ static const ParamDef kDefs[] = {
     {PT_D, "physicalPrintExposure", "Printer Exposure (stops)", "grpPhysical", 0.0, -3, 3, nullptr},
     {PT_D, "physicalPrintContrast", "Print Contrast", "grpPhysical", 1.0, 0.5, 1.5, nullptr},
     // 1.4.0: development and printing effects (0 = off; with all of them off the picture is the 1.3.2 one)
+    // how the picture's colours expose the layers (datasheet stocks): the fitted 3x3 matrix, smooth spectra solved per pixel and
+    // integrated against the layers' spectral sensitivities, or a root-polynomial fitted to real reflectances (tools/filmdata/gen.py)
+    {PT_C, "physicalExpModel", "Exposure Model", "grpPhysical", 0, 0, 0, "Matrix|Spectral (sigmoid)|Root-polynomial"},
     // film sharpness from the datasheet MTF charts: light scatter in each layer + the adjacency (edge) effect of development
     {PT_C, "physicalMtf", "Film Sharpness (MTF)", "grpPhysical", 1, 0, 0, "Off|Datasheet"},
     {PT_D, "physicalDir", "DIR Couplers", "grpPhysical", 0.0, 0, 1, nullptr},

@@ -526,13 +526,65 @@ static float physTab(__constant float* P, int o, int n, float x0, float dx, floa
 /* physical density engine, negative (PhysicalFilm.h): 1a) layer exposure, [film MTF scatter: blurs on the host],
    1b) development with interimage (k_phys_develop per pixel, or k_phys_log -> the field blurred on the host -> k_phys_curves),
    [1c) adjacency: k_phys_adj], 3) dyes + retained silver. The planes hold scene-linear light before and negative density after. */
+/* Exposure Model Spectral: PhysicalFilm.h physicalSpectralExposure (same arithmetic; every sum in sample order) */
+static void physSpectral(__constant float* P, const float* v, float* e) {
+    float m = fmax(v[0], fmax(v[1], v[2]));
+    if (!(m > 1.0e-12f)) {
+        for (int ch = 0; ch < 3; ++ch) e[ch] = P[PI_PHY_EXPMAT + ch * 3] * v[0] + P[PI_PHY_EXPMAT + ch * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + ch * 3 + 2] * v[2];
+        return;
+    }
+    float sc = 0.5f / m;
+    float g[3] = {v[0] * sc, v[1] * sc, v[2] * sc};
+    float c[3];
+    for (int j = 0; j < 3; ++j) c[j] = P[PI_PHY_SPEC_J0I + j * 3] * (g[0] - 0.5f) + P[PI_PHY_SPEC_J0I + j * 3 + 1] * (g[1] - 0.5f) + P[PI_PHY_SPEC_J0I + j * 3 + 2] * (g[2] - 0.5f);
+    float dt = 1.0f / (float)(PHY_SPEC_N - 1);
+    for (int it = 0; ; ++it) {
+        float a1[6] = {-g[0], -g[1], -g[2], 0.0f, 0.0f, 0.0f};          /* colour of S minus the target, layer exposures */
+        float J[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        for (int k = 0; k < PHY_SPEC_N; ++k) {
+            float t = (float)k * dt;
+            float x = (c[0] * t + c[1]) * t + c[2];
+            float q = 1.0f / sqrt(1.0f + x * x);
+            float s = 0.5f + 0.5f * x * q, d = 0.5f * q * q * q;
+            int o = PI_PHY_SPEC_W + 20 * k;
+            for (int l = 0; l < 6; ++l) a1[l] += P[o + l] * s;
+            for (int l = 0; l < 9; ++l) J[l] += P[o + 8 + l] * d;
+        }
+        float r0 = a1[0], r1 = a1[1], r2 = a1[2];
+        float res = fmax(fabs(r0), fmax(fabs(r1), fabs(r2)));
+        float det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * J[7] - J[4] * J[6]);
+        if (it >= 8 || res < 1.0e-4f || !(fabs(det) > 1.0e-30f)) {     /* kSpecMaxIter, kSpecTol */
+            float m2 = 2.0f * m;
+            for (int ch = 0; ch < 3; ++ch) e[ch] = m2 * (a1[3 + ch] - (P[PI_PHY_EXPMAT + ch * 3] * r0 + P[PI_PHY_EXPMAT + ch * 3 + 1] * r1 + P[PI_PHY_EXPMAT + ch * 3 + 2] * r2));
+            return;
+        }
+        float d0 = (r0 * (J[4] * J[8] - J[5] * J[7]) - J[1] * (r1 * J[8] - J[5] * r2) + J[2] * (r1 * J[7] - J[4] * r2)) / det;
+        float d1 = (J[0] * (r1 * J[8] - J[5] * r2) - r0 * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * r2 - r1 * J[6])) / det;
+        float d2 = (J[0] * (J[4] * r2 - r1 * J[7]) - J[1] * (J[3] * r2 - r1 * J[6]) + r0 * (J[3] * J[7] - J[4] * J[6])) / det;
+        float big = fmax(fabs(d0), fmax(fabs(d1), fabs(d2)));
+        float f = big > 10.0f ? 10.0f / big : 1.0f;                    /* kSpecMaxStep */
+        c[0] -= d0 * f; c[1] -= d1 * f; c[2] -= d2 * f;
+    }
+}
+/* Exposure Model Root-polynomial: PhysicalFilm.h physicalRootPolyExposure */
+static void physRootPoly(__constant float* P, const float* v, float* e) {
+    float r = fmax(v[0], 0.0f), g = fmax(v[1], 0.0f), b = fmax(v[2], 0.0f);
+    float f[6] = {v[0], v[1], v[2], sqrt(r * g), sqrt(g * b), sqrt(r * b)};
+    for (int c = 0; c < 3; ++c) {
+        int o = PI_PHY_RPOLY + 6 * c;
+        e[c] = P[o] * f[0] + P[o + 1] * f[1] + P[o + 2] * f[2] + P[o + 3] * f[3] + P[o + 4] * f[4] + P[o + 5] * f[5];
+    }
+}
 __kernel void k_phys_expose(__global float* R, __global float* G, __global float* B, __constant float* P) {
     uint i = (uint)get_global_id(0);
     float v[3] = {R[i], G[i], B[i]};
     gamutCompress(v, P[PI_NEG_GAMUT]);                  /* as the CPU: Gamut Comp before the layers */
     if (P[PI_PHY_MEAS] > 0.5f) {
         float e[3];
-        for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
+        int model = (int)P[PI_PHY_EXPMODEL];
+        if (model == 1) physSpectral(P, v, e);
+        else if (model == 2) physRootPoly(P, v, e);
+        else for (int c = 0; c < 3; ++c) e[c] = P[PI_PHY_EXPMAT + c * 3] * v[0] + P[PI_PHY_EXPMAT + c * 3 + 1] * v[1] + P[PI_PHY_EXPMAT + c * 3 + 2] * v[2];
         for (int c = 0; c < 3; ++c) v[c] = e[c];
     }
     R[i] = fmax(v[0], 0.0f); G[i] = fmax(v[1], 0.0f); B[i] = fmax(v[2], 0.0f);   /* no negative light */

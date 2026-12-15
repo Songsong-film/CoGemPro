@@ -34,6 +34,7 @@ struct Params {
     float physicalNegContrast = 1.0f;
     float physicalPrintExposure = 0.0f;
     float physicalPrintContrast = 1.0f;
+    int   physicalExpModel = 0;         // exposure model (datasheet stocks): 0 matrix, 1 spectral (sigmoid spectra), 2 root-polynomial
     int   physicalMtf = 1;              // film sharpness: 0 off, 1 the stock's datasheet MTF (scatter + adjacency effect)
     float physicalDir = 0.0f;           // DIR couplers: interimage added to the stock's own (0..1; 1 = twice the stock's)
     float physicalDirSize = 25.0f;      // the interimage inhibitor's diffusion, um on the film (0 = none; = kInterimageDiffusionUm)

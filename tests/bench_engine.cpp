@@ -75,6 +75,9 @@ int main(int argc, char** argv) {
         {"physical Exposure grain", {{"negStock", 16}, {"grainModel", 0}, {"grainStreaks", 0.4}}},
         {"physical Velvia, Endura", {{"negStock", 20}, {"physicalPrintStock", 5}, {"physicalPreflash", 2.0}}},
         {"look Cinema print", {{"engineMode", 0}, {"negStock", 16}, {"printSystem", 0}}},
+        // Exposure Model: spectral upsampling (per-pixel Newton solve) and root-polynomial, on the default physical case
+        {"physical 500T Spectral", {{"negStock", 16}, {"physicalExpModel", 1}}},
+        {"physical 500T Root-poly", {{"negStock", 16}, {"physicalExpModel", 2}}},
     };
     double total = 0.0;
     const char* only = std::getenv("BENCH_CASE");                 // run a single case (profiling)
