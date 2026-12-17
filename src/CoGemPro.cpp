@@ -115,7 +115,7 @@ public:
         // Camcorder has no film stages (halation, bloom, grain, dust, weave, breath, acutance)
         {
             static const char* const kHgUnused[] = {"grpCamera", "grpDisplay"};
-            static const char* const kCamcUnused[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpDust", "grpGrainMore", "grpWeave", "grpAcutance"};
+            static const char* const kCamcUnused[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpGrainSpatial", "grpGrainTone", "grpGrainChan", "grpGrainGranule", "grpDust", "grpGrainDamage", "grpGrainAdv", "grpWeave", "grpAcutance"};
             auto inList = [](const char* g, const char* const* list, size_t n) { for (size_t k = 0; k < n; ++k) if (!std::strcmp(g, list[k])) return true; return false; };
             for (size_t i = 0; i < film::kNumDefs; ++i) {
                 const char* g = film::kDefs[i].group;
@@ -152,7 +152,12 @@ public:
         fetchBooleanParam("grainAutoTime")->getValue(autoTime);
         fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
         fetchBooleanParam("dustEnable")->getValue(dustOn);
-        fetchChoiceParam("dustLevel")->setEnabled(dustOn && mode != film::MODE_CAMCORDER);
+        {   // Dust: Style, Strength and Dark Dust Mix are greyed out while Enabled is off
+            const bool on = dustOn && mode != film::MODE_CAMCORDER;
+            fetchChoiceParam("dustLevel")->setEnabled(on);
+            fetchDoubleParam("dustStrength")->setEnabled(on);
+            fetchDoubleParam("dustDarkMix")->setEnabled(on);
+        }
     }
     void setDefEnabled(size_t i, bool on) {
         const film::ParamDef& d = film::kDefs[i];

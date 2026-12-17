@@ -144,7 +144,7 @@ Remjet 종류와 아우라.
 | Radius | 0.25 ~ 4 | 1 | 블룸 반경 배율. |
 
 ### Grain
-필름 입자. 하위 그룹 Dust(먼지와 흠집), More Grain(접힘).
+필름 입자. 위쪽에 Enabled, Style, Gauge, Strength, Saturation이 있고, 하위 그룹 Spatial Characteristics, Tonal Distribution, Channel Mix, Granule Brightness, Dust, Film Damage, Advanced로 나뉩니다. 하위 그룹은 모두 닫힌 채로 시작합니다.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
@@ -153,16 +153,53 @@ Remjet 종류와 아우라.
 | Style (Bleach Bypass) | 메뉴 10개 | Bleach Bypass 30% | Film Stock이 Bleach Bypass일 때만 보입니다(Halation & Grain Only 제외). Bleach Bypass 10% ~ Full(10% 단위). 이때는 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스 은 입자 그레인만 나옵니다(아래 설명). |
 | Gauge | 메뉴 5개 | 35mm | 필름 포맷(8mm / 16mm / 35mm / ff35mm / 65mm). 포맷이 작을수록 입자가 크고 셉니다. Style과 따로 고르며 모든 Style에 적용됩니다. |
 | Strength | 0 ~ 3 | 1 | 그레인 세기. |
-| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. 1.0보다 크면 입자가 또렷하게 커집니다. 1.0은 기본 크기입니다. |
+| Saturation | 0 ~ 2 | 1 | 그레인의 색 양. 1이 기본(약간의 색 입자), 0은 흑백 입자, 2는 색 입자. |
+
+#### Grain > Spatial Characteristics
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Softness | -1 ~ 1 | 0 | 입자의 부드러움. +는 부드럽고 크게, -는 또렷하고 거칠게(0이 기본). |
+| Roughness | -1 ~ 1 | 0 | 입자 덩어리의 거친 정도. +는 큰 덩어리(거친 장)를 더 섞고, -는 고운 장을 더 섞습니다. 거친 장과 고운 장은 분산이 같아 그레인 양은 바뀌지 않고 질감만 바뀝니다. |
+| Streaks | 0 ~ 1 | 0 | 넓게 번진 얼룩 같은 입자 무늬를 섞습니다. |
+| Desqueeze | 1 ~ 2 | 1 | 입자를 세로 방향으로 늘립니다(1 = 그대로). 아나모픽 영상에서 입자 모양을 맞출 때 사용합니다. |
+
+#### Grain > Tonal Distribution
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Style | Simple / Smooth | Simple | 세 구간의 그레인 양을 잇는 방식. **Simple**은 그림자 - 중간톤 - 하이라이트를 직선으로 잇고, **Smooth**는 2차식 블렌딩((1-v)² 그림자 + 2v(1-v) 중간톤 + v² 하이라이트)으로 부드럽게 잇습니다. |
 | Shadows | -1 ~ 1 | 0 | 어두운 부분의 그레인 양(입자량 x (1 + 값)). |
 | Midtones | -1 ~ 1 | 0 | 중간 밝기의 그레인 양(입자량 x (1 + 값)). |
-| Highlights | -1 ~ 1 | 0.8 | 밝은 부분의 그레인 양(입자량 x 값). 기본 0.8. |
-| Softness | -1 ~ 1 | 0 | 입자의 부드러움. +는 부드럽고 크게, -는 또렷하고 거칠게(0이 기본). |
-| Saturation | -1 ~ 1 | 0 | 그레인의 색 양. 0이 기본(약간의 색 입자), -는 흑백 입자, +는 색 입자. |
-| Desqueeze | 1 ~ 2 | 1 | 입자를 세로 방향으로 늘립니다(1 = 그대로). 아나모픽 영상에서 입자 모양을 맞출 때 사용합니다. |
+| Highlights | -1 ~ 1 | 0 | 밝은 부분의 그레인 양(입자량 x 0.8 x (1 + 값)). 0이 기본이며 엔진의 기본 하이라이트 양 0.8에 해당합니다. |
+
+#### Grain > Channel Mix
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Red / Green / Blue | 0 ~ 3 | 1 | 채널별 그레인 양. |
+
+#### Grain > Granule Brightness
+노출에 더해지는 그레인 잡음은 양쪽(화면을 밝히는 쪽과 어둡히는 쪽)으로 나뉩니다. 두 슬라이더는 각각 한쪽의 크기를 (1 + 값)배 합니다. 평균 밝기 보정은 양쪽 크기를 그대로 반영합니다.
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Bright Granules | -1 ~ 1 | 0 | 밝은 쪽 알갱이의 크기. +는 밝은 알갱이가 더 튀고, -는 줄어듭니다. |
+| Dark Granules | -1 ~ 1 | 0 | 어두운 쪽 알갱이의 크기. +는 어두운 알갱이가 더 튀고, -는 줄어듭니다. |
+
+#### Grain > Film Damage
+Dust가 먼지만 맡게 되어 머리카락과 스크래치는 이 그룹에 있습니다(Strength와 Dark Dust Mix는 먼지에만 적용되고 머리카락과 스크래치는 항상 진하기 1).
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Hair | 메뉴 4개 | Off | 머리카락 흠집(Off / Light / Normal / Heavy). |
+| Scratches | 메뉴 4개 | Off | 세로 스크래치(Off / Light / Normal / Heavy). |
+| Damage Gauge | 메뉴 5개 | 35mm | 흠집의 포맷. 작은 포맷일수록 흠집(먼지 포함)이 크고 자주 생깁니다. |
+
+#### Grain > Advanced
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. 1.0보다 크면 입자가 또렷하게 커집니다. 1.0은 기본 크기입니다. |
+| Grain Model | Exposure / Density | Density | Physical density 엔진에서 그레인이 생기는 자리. **Exposure**는 이전처럼 노출에 그레인을 넣고, **Density**는 현상된 네거티브의 농도에 넣습니다(아래 설명). Look-based 엔진, Halation & Grain Only, Camcorder, Print 모드에서는 쓰이지 않아 비활성화됩니다. |
 | Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 켜면 클립마다 그레인 패턴이 달라지도록 시작 위치를 자동으로 정합니다. 끄면 Time Offset으로 직접 정합니다. |
 | Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치. 자동 오프셋이 꺼져 있을 때만 보입니다. |
-| Grain Model | Exposure / Density | Density | Physical density 엔진에서 그레인이 생기는 자리. **Exposure**는 이전처럼 노출에 그레인을 넣고, **Density**는 현상된 네거티브의 농도에 넣습니다(아래 설명). Look-based 엔진, Halation & Grain Only, Camcorder, Print 모드에서는 쓰이지 않아 비활성화됩니다. |
 
 **Bleach Bypass 그레인(1.4.0)**: Film Stock을 Bleach Bypass로 고르면 그레인도 블리치 바이패스 그레인으로 바뀝니다. 블리치 바이패스는 현상에서 표백을 건너뛰어 은이 염료와 함께 필름에 남습니다. 남은 은 입자는 염료 구름보다 작고 가장자리가 날카로우며 색이 없고, 농도가 높은 곳일수록 많습니다. 퍼센트는 남긴 은의 비율이며, 높을수록 다음처럼 바뀝니다.
 
@@ -188,27 +225,14 @@ Remjet 종류와 아우라.
 - **해상도와 상관없이 같은 크기입니다.** 이전에는 그레인 크기가 정수 픽셀로 반올림되어, 같은 설정이라도 1080p에서는 1픽셀 잡음, 4K에서는 설계보다 1.3배 굵게 나왔습니다. 이제 화면 대비 크기가 해상도와 상관없이 같습니다. 그래서 1080p 이하에서는 이전보다 그레인이 조금 부드럽고, 8mm처럼 큰 그레인은 저해상도에서 이전보다 굵게 보일 수 있습니다(원래 설계한 크기).
 
 ### Grain > Dust
-먼지, 머리카락, 스크래치.
+먼지. 켜기 전에는 Style, Strength, Dark Dust Mix가 회색으로 비활성화됩니다. 머리카락과 스크래치는 Grain > Film Damage에 있습니다.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Enabled | 켜짐/꺼짐 | 꺼짐 | 먼지 켜기/끄기. 기본은 꺼짐. |
-| Style | 메뉴 6개 | Normal | 먼지의 양(Minimum ~ Very Heavy). Minimum은 Very Light의 절반 정도이며 크기는 Very Light와 같습니다. 먼지는 프레임마다 위치가 바뀝니다. |
-| Strength | 0 ~ 1 | 1 | 먼지, 머리카락, 스크래치의 진하기. 1.4.0부터 먼지와 머리카락, 스크래치가 나오는 **양은 모든 단계에서 이전의 절반**입니다(Strength는 그대로). |
-| Hair | 메뉴 4개 | Off | 머리카락 흠집(Off / Light / Normal / Heavy). |
-| Scratches | 메뉴 4개 | Off | 세로 스크래치(Off / Light / Normal / Heavy). |
-| Damage Gauge | 메뉴 5개 | 35mm | 흠집의 포맷. 작은 포맷일수록 흠집이 크고 자주 생깁니다. |
-
-### Grain > More Grain
-그 밖의 그레인 조절.
-
-| 이름 | 범위 | 기본값 | 설명 |
-|---|---|---|---|
-| Streaks | 0 ~ 1 | 0 | 넓게 번진 얼룩 같은 입자 무늬를 섞습니다. |
-| Mix Red | 0 ~ 2 | 1 | 빨강 채널의 그레인 양. |
-| Mix Green | 0 ~ 2 | 1 | 초록 채널의 그레인 양. |
-| Mix Blue | 0 ~ 2 | 1 | 파랑 채널의 그레인 양. |
-| Granule Bright | -1 ~ 1 | 0 | 알갱이의 밝기 편향(-는 어두운 알갱이, +는 밝은 알갱이). |
+| Style | 메뉴 6개 | Normal | 먼지의 양(Minimum ~ Very Heavy). Minimum은 Very Light의 절반 정도이며 크기는 Very Light와 같습니다. 먼지는 프레임마다 위치가 바뀝니다. 먼지의 양은 1.4.0부터 모든 단계에서 이전의 절반입니다. |
+| Strength | 0 ~ 2 | 1 | 먼지의 진하기. 1을 넘기면 알갱이 중심이 더 진하고 가장자리가 넓어집니다(진하기는 100%까지). 먼지에만 적용됩니다. |
+| Dark Dust Mix | 0 ~ 1 | 0 | 어두운 먼지의 비율. 0은 기본(알갱이의 25%가 어두운 것, 나머지는 밝은 것), 1은 모든 먼지가 어두운 알갱이입니다. 밝은 먼지는 노출에 빛을 더하고, 어두운 먼지는 빛을 가립니다. |
 
 ### Weave & Breath
 필름이 미세하게 흔들리는 움직임과 노출 변화.
@@ -518,6 +542,9 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전
+- **Grain 메뉴 재구성**: Grain 그룹을 Enabled, Style, Gauge, Strength, Saturation으로 줄이고, 나머지를 하위 그룹으로 나눴습니다. 하위 그룹은 Spatial Characteristics(Softness, Roughness, Streaks, Desqueeze), Tonal Distribution(Style, Shadows, Midtones, Highlights), Channel Mix(Red, Green, Blue), Granule Brightness(Bright Granules, Dark Granules), Dust(Enabled, Style, Strength, Dark Dust Mix), Film Damage(Hair, Scratches, Damage Gauge), Advanced(Size, Grain Model, Automatic Time Offset, Time Offset)입니다. More Grain 그룹은 없어졌습니다. 저장 프로젝트 호환성은 고려하지 않았습니다(이전 프로젝트는 새 기본값으로 열립니다).
+  - 새 항목: **Roughness**(거친 장과 고운 장의 섞임을 옮겨 질감만 바꿈), **Dark Granules**(Granule Bright를 밝은 쪽과 어두운 쪽 둘로 나눔), Tonal Distribution **Style**(Simple / Smooth), **Dark Dust Mix**(어두운 먼지 비율). 새 항목은 모두 CPU와 GPU에서 같은 식입니다.
+  - 값의 의미가 바뀐 항목: Saturation 0 ~ 2(기본 1), Highlights 기본 0(= 엔진의 0.8배), Channel Mix 0 ~ 3, Dust Strength 0 ~ 2(먼지에만 적용, 머리카락·스크래치는 Film Damage에서 항상 진하기 1), Bright / Dark Granules는 각각 한쪽만 (1 + 값)배.
 - **저조도 톤과 색 수정(Kodak 2383 프린트)**: 어두운 영상에서 Physical density 결과가 들뜨고 붉던 문제를 고쳤습니다.
   - 2383 표시 모델: 디지타이즈한 염료 곡선을 END 정의(세 염료 1.0 = 시각 농도 1.0의 무채색)에 맞게 정규화했습니다. 전에는 프린트 농도가 전체적으로 약 13% 낮게 계산되어 검정이 떠 있었습니다(Vision3 500T 검정 코드 0.055 → 0.037, 중간톤 대비 상승).
   - 무채색 그레이 스케일: Status M 곡선을 프린팅 농도로 그대로 쓰면서 생기던 채널 크로스오버(그림자가 붉고 하이라이트가 시안·그린)를 없앴습니다. 2383에서 컬러 네거티브의 빨강·파랑 프린팅 농도를 그레이 스케일이 무채색으로 인화되도록 스톡마다 맞췄습니다(추정값, 초록은 차트 그대로). 500T 그림자의 R/G 차이 +50% → ±10% 이내. Fujifilm 3513DI, Endura는 아래 항목에서 고쳤습니다.
@@ -548,7 +575,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
   - **색 행렬 초기화**: 여러 렌더 스레드가 처음에 동시에 색공간 행렬을 만들 때 다른 스레드가 덜 만들어진 행렬을 읽을 수 있던 경쟁 상태를 없앴습니다.
   - **Dust Enabled(이전 프로젝트)**: 체크박스가 생기기 전에 저장한 프로젝트를 열면 먼지는 나오는데 체크박스가 꺼져 있고 Style이 비활성으로 보였습니다. 이제 열 때 저장된 먼지 값에 맞춰집니다.
   - **Source / Stock 메뉴**: 한 메뉴를 바꾸면 그 메뉴의 숨김 값만 씁니다(이전에는 둘 다 다시 써서 다른 쪽에 오래된 값이 들어갈 수 있었음). 호스트가 숨김 값을 바꾸면(실행 취소 등) 화면 메뉴가 따라갑니다.
-- **쓰이지 않는 컨트롤 비활성화**: Halation & Grain Only와 Camcorder 모드에서는 Negative의 Stock과 Gamut Comp, Lab, Print 컨트롤이 회색으로 비활성화됩니다(값은 그대로 저장). Halation & Grain Only에서는 Push/Pull이 할레이션 세기에 계속 쓰이므로 활성으로 남습니다. 그 밖에 Halation & Grain Only에서는 Camera와 Display 그룹, Camcorder에서는 Halation(Color, Aura & Remjet 포함), Bloom, Grain(Dust, More Grain 포함), Weave & Breath, Acutance 그룹도 비활성화됩니다.
+- **쓰이지 않는 컨트롤 비활성화**: Halation & Grain Only와 Camcorder 모드에서는 Negative의 Stock과 Gamut Comp, Lab, Print 컨트롤이 회색으로 비활성화됩니다(값은 그대로 저장). Halation & Grain Only에서는 Push/Pull이 할레이션 세기에 계속 쓰이므로 활성으로 남습니다. 그 밖에 Halation & Grain Only에서는 Camera와 Display 그룹, Camcorder에서는 Halation(Color, Aura & Remjet 포함), Bloom, Grain(하위 그룹 포함), Weave & Breath, Acutance 그룹도 비활성화됩니다.
 - **Ilford·Harman 흑백 8종 데이터시트 반영**: HP5 Plus 400, FP4 Plus 125, Pan F Plus 50, Delta 100, Delta 400, Delta 3200, XP2 Super 400, Ortho Plus 80이 Physical density 엔진에서 ILFORD / HARMAN 기술 자료(사용자가 받은 PDF)의 감광곡선과 분광 감도를 씁니다(데이터시트 스톡 18 → 26종). Ortho Plus는 약 565nm 위로 반응하지 않아 빨강이 거의 검게 나옵니다. XP2 Super와 Delta 400 시트의 분광 감도 그림은 각각 HP5 Plus, Delta 3200 시트와 같은 이미지라 그대로 썼습니다. Kentmere Pan 400 시트에는 곡선이 없고 Harman Phoenix 200은 시트가 없어 프리셋 값을 유지합니다. 메뉴와 번호는 그대로입니다. 차트가 이미지뿐이고 노광 축이 상대값이라, 18% 회색 위치는 곡선의 ISO 감도점(D-min + 0.1)에서 Kodak 시트와 같은 규칙(14.5 / ISO)으로 정했습니다(추정). 분광 감도는 텅스텐(2850K) 웨지 스펙트로그램이라 광원을 나눠 등에너지 감도로 바꿨고, 그 결과 빨강에 덜, 파랑에 더 반응합니다(HP5 Plus R/G/B 가중치 약 0.10 / 0.31 / 0.59). Delta 3200은 DD-X 9분 곡선을 EI 3200으로 씁니다. HP5 Plus 400 룩도 이 곡선을 따릅니다. 그레인과 할레이션은 그대로입니다.
 - **Fujifilm·Kodak 9종 데이터시트 반영**: Fuji Velvia 50, Provia 100F, Pro 400H, Acros 100(Acros II 시트), Eterna 500T, Eterna Vivid, Eterna 250D와 Kodak Ektachrome E100, Double-X 5222가 Physical density 엔진에서 제조사 시트(사용자가 받은 PDF)의 감광곡선을 씁니다(데이터시트 스톡 26 → 35종). 메뉴와 번호는 그대로이고, 이 스톡을 쓰는 Velvia 50, Eterna 500T, Double-X 5222 룩도 새 곡선을 따릅니다. 추정이 들어간 부분: Fujifilm 영화 필름 매뉴얼에는 Eterna의 감광곡선만 있어, Eterna 500T의 분광 감도는 ETERNA 500 브로슈어(KB-501E, 사용자가 받은 PDF)에서 읽고, Vivid와 250D는 같은 색온도의 Vision3(5219, 5207)에서 빌렸습니다. 염료 모양은 셋 다 Kodak 5219에서 빌렸습니다. Eterna Vivid는 매뉴얼에 있는 Vivid 160(8543) 곡선입니다. 리버설 3종(Velvia 50, Provia 100F, E100)은 회색을 ISO 감도 노광(10 / ISO)에 두면 영사한 베이스가 화면 흰색보다 밝아져, 베이스가 흰색에 닿도록 회색을 0.39 / 0.58 / 0.54스톱 늦게 둡니다(Velvia 100은 이미 맞아 그대로). Velvia 50과 Provia 100F 시트는 B(와 G) 곡선을 세 곡선이 겹치는 곳에서 그리지 않아 나머지의 평균으로 이었습니다. Pro 400H의 네 번째(시안 감광) 층은 따로 모델링하지 않습니다(층간 효과 추정에 포함). Acros II는 D-76 20°C 7분, Double-X는 D-96 6½분(γ 0.66, 권장 감마) 곡선이고, Acros II 분광 감도는 5400K 주광 스펙트로그램에서 광원을 5400K 흑체로 나눴습니다. 그레인과 할레이션은 그대로입니다.
 - **Film Engine 기본값을 Physical density로**: 새로 넣은 플러그인과 Look이 Custom인 상태가 모든 룩과 같은 Physical density 엔진으로 시작합니다. 메뉴 번호(0 = Look-based, 1 = Physical density)와 파라미터 이름은 그대로이므로 저장된 프로젝트는 저장된 값을 씁니다. Look-based는 메뉴에서 계속 고를 수 있습니다.

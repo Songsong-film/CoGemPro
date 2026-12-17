@@ -136,6 +136,11 @@ int main() {
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStrength = 1.6f; p.instanceSeed = 120; p.time = 3; add("density grain, Vision3 500T, 2383", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Fuji Provia 100F"); p.grainStreaks = 0.5f; p.granuleBright = 0.4f; p.gSh = 1.6f; p.gHi = 0.3f;
       p.chan[0] = 1.5f; p.instanceSeed = 121; p.time = 4; add("density grain, Provia (reversal), streaks + bright + tones", p); }
+    // 1.6.0 Grain menu: Dark Granules, Roughness, Smooth tone style, Dust Strength > 1 and Dark Dust Mix (hair and scratches stay at full strength)
+    { Params p; p.negStock = 19; p.granuleBright = -0.3f; p.granuleDark = 0.5f; p.grainRough = 0.6f; p.grainToneStyle = 1; p.gSh = 1.5f; p.gHi = 0.4f;
+      p.dustStyle = 4; p.dustStrength = 1.7f; p.dustDark = 0.6f; p.hairStyle = 2; p.instanceSeed = 130; p.time = 5; add("1.6.0 grain: dark granules + roughness + smooth tones + dust (exposure grain)", p); }
+    { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.granuleBright = 0.4f; p.granuleDark = -0.5f; p.grainRough = -0.7f; p.grainToneStyle = 1; p.grainStreaks = 0.4f;
+      p.dustStyle = 3; p.dustStrength = 0.5f; p.dustDark = 1.0f; p.scratchStyle = 2; p.instanceSeed = 131; p.time = 6; add("1.6.0 grain: same, density grain", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainSat = 0.9f; p.instanceSeed = 122; add("density grain, silver B&W", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Ilford XP2 Super 400"); p.instanceSeed = 123; p.mode = film::MODE_NEG_ONLY; add("density grain, XP2 (dye B&W), Negative mode", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.grainGauge = 0; p.instanceSeed = 124; add("density grain, Portra 400, scan, 8mm", p); }

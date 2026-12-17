@@ -641,6 +641,13 @@ static float grainLutAt(__global const float* lut, int k, float x, float sg, __c
     return a + (b - a) * fs;
 }
 
+/* FilmEngine.h toneGain3 (style 0 linear, 1 quadratic) and grainRoughShare */
+static float grainToneGain(float v, __constant float* P) {
+    float sh = P[PI_GR_TONE0], mid = P[PI_GR_TONE1], hi = P[PI_GR_TONE2];
+    if (P[PI_GR_TONESTYLE] > 0.5f) { float u = 1.0f - v; return u * u * sh + 2.0f * u * v * mid + v * v * hi; }
+    return v < 0.5f ? lerpf(sh, mid, v / 0.5f) : lerpf(mid, hi, (v - 0.5f) / 0.5f);
+}
+static float grainRough(float w, float r) { return r >= 0.0f ? w * (1.0f - r) : w + (1.0f - w) * (-r); }
 __kernel void k_grain_apply(__global float* R, __global float* G, __global float* B,
                             __global const float* nL, __global const float* nF, __global const float* nR, __global const float* nG,
                             __global const float* nB, __global const float* sL, __global const float* sC,
@@ -650,14 +657,14 @@ __kernel void k_grain_apply(__global float* R, __global float* G, __global float
     c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
     float lx = stopsOf(luma3(c[0], c[1], c[2]));
     float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
-    float zg = v < 0.5f ? lerpf(P[PI_GR_TONE0], P[PI_GR_TONE1], v / 0.5f) : lerpf(P[PI_GR_TONE1], P[PI_GR_TONE2], (v - 0.5f) / 0.5f);
-    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB];
+    float zg = grainToneGain(v, P);
+    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], gd = P[PI_GR_GD];
     int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f;
     float dl = 0.67f + 0.18f * lx;
     float D = 0.03f + 0.1f * log(1.0f + exp(dl / 0.1f));
     float w0 = tanh(0.5756463f * D);
     float amp = P[PI_GR_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);   /* Bleach Bypass: silver granularity follows the density */
-    float w = w0 + P[PI_GR_SFINE] * (1.0f - w0);
+    float w = grainRough(w0 + P[PI_GR_SFINE] * (1.0f - w0), P[PI_GR_ROUGH]);
     float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
     float sa = P[PI_GR_STREAK];
     float sh[3];
@@ -665,7 +672,7 @@ __kernel void k_grain_apply(__global float* R, __global float* G, __global float
     for (int k = 0; k < 3; ++k) {
         float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
         float n = (nl * (1.0f - sat) + nc * sat) * norm;
-        if (gb != 0.0f) n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f - gb);
+        n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f + gd);
         float st = amp * P[PI_GR_CH0 + k] * n + sh[k];
         if (hasStreak) st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
         c[k] *= exp2(st);
@@ -694,18 +701,18 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
     d[0] = R[i]; d[1] = G[i]; d[2] = B[i];
     float lx = (d[1] - P[PI_GRD_GREY1]) / P[PI_GRD_SLOPE + 1];
     float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
-    float zg = v < 0.5f ? lerpf(P[PI_GR_TONE0], P[PI_GR_TONE1], v / 0.5f) : lerpf(P[PI_GR_TONE1], P[PI_GR_TONE2], (v - 0.5f) / 0.5f);
-    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], sa = P[PI_GR_STREAK];
+    float zg = grainToneGain(v, P);
+    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], gd = P[PI_GR_GD], sa = P[PI_GR_STREAK];
     int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f, mono = P[PI_GRD_MONO] > 0.5f, dye = P[PI_GRD_DYE] > 0.5f;
     float w0 = tanh(0.5756463f * (fmax(d[1] - P[PI_GRD_DMIN + 1], 0.0f) + 0.03f));
     float amp = P[PI_GR_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);
-    float w = w0 + P[PI_GR_SFINE] * (1.0f - w0);
+    float w = grainRough(w0 + P[PI_GR_SFINE] * (1.0f - w0), P[PI_GR_ROUGH]);
     float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
     /* black-and-white: the green record's grain for all three (worked out once and copied: every input is the same) */
     for (int k = mono ? 1 : 0; k < (mono ? 2 : 3); ++k) {
         float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
         float n = (nl * (1.0f - sat) + nc * sat) * norm;
-        if (gb != 0.0f) n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f - gb);
+        n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f + gd);
         float sg = amp * P[PI_GR_CH0 + k];
         float st = sg * n, ss = 0.0f;
         if (hasStreak) {
@@ -714,7 +721,7 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
         }
         float I = fmax(d[k] - P[PI_GRD_DMIN + k], 0.0f);
         float kd = P[PI_GRD_SLOPE + k] * sqrt(grainDensVar(I, dye, P[PI_GRD_F + k], P[PI_GRD_FM + k]) / P[PI_GRD_VGREY + k]);
-        float sp = sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
+        float sp = sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = sqrt(sg * (1.0f + gd) * sg * (1.0f + gd) + ss * ss);
         float a = fabs(kd) * 3.321928095f;
         float shift = -grainShiftLin(a * (kd > 0.0f ? sm : sp), a * (kd > 0.0f ? sp : sm)) / 3.321928095f;
         o[k] = clampf(d[k] + kd * st + shift, 0.0f, 4.5f);
@@ -723,22 +730,23 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
     R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
 }
 
-/* one work-item per dust particle: x, y, radius, bright flag */
+/* one work-item per dust particle: x, y, radius, opacity (positive = bright, negative = dark) */
 __kernel void k_dust(__global float* R, __global float* G, __global float* B, __global const float* parts,
                      __constant float* P) {
     uint n = (uint)get_global_id(0);
     int x0 = (int)parts[4 * n], y0 = (int)parts[4 * n + 1];
     float rad = parts[4 * n + 2];
-    int bright = parts[4 * n + 3] > 0.5f;
+    float pv = parts[4 * n + 3];
+    int bright = pv > 0.0f;
     int W = (int)P[PI_W], H = (int)P[PI_H];
-    float strength = P[PI_DUST_STR];
+    float strength = fabs(pv);
     int r = (int)ceil(rad) + 1;
     int ya = y0 - r < 0 ? 0 : y0 - r, yb = y0 + r > H - 1 ? H - 1 : y0 + r;
     int xa = x0 - r < 0 ? 0 : x0 - r, xb = x0 + r > W - 1 ? W - 1 : x0 + r;
     for (int y = ya; y <= yb; ++y)
         for (int x = xa; x <= xb; ++x) {
             float d = sqrt((float)((x - x0) * (x - x0) + (y - y0) * (y - y0)));
-            float w = clampf(1.0f - (d - rad * 0.5f) / (rad * 0.8f + 0.5f), 0.0f, 1.0f) * strength;
+            float w = clampf(clampf(1.0f - (d - rad * 0.5f) / (rad * 0.8f + 0.5f), 0.0f, 1.0f) * strength, 0.0f, 1.0f);
             if (w <= 0.0f) continue;
             uint i = (uint)(y * W + x);
             if (bright) { float add = w * 0.18f * 8.0f; R[i] += add; G[i] += add; B[i] += add; }

@@ -239,14 +239,33 @@ Physical density 엔진에서 함께 쓰이는 Lab 항목:
 | Style | 50D / 250D / 500T | 250D | 그레인 종류. ISO가 높을수록 입자가 크고 셉니다. |
 | Gauge | 8mm / 16mm / 35mm / ff35mm / 65mm | 35mm | 필름 포맷. 작을수록 입자가 크고 셉니다. Style과 따로 고릅니다. |
 | Strength | 0 ~ 3 | 1 | 그레인 세기. |
-| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. |
-| Shadows / Midtones | -1 ~ 1 | 0 | 어두운 부분, 중간 밝기의 그레인 양. |
-| Highlights | -1 ~ 1 | 0.8 | 밝은 부분의 그레인 양. |
+| Saturation | 0 ~ 2 | 1 | 그레인의 색 양. 0은 흑백 입자, 2는 색 입자. |
+
+Grain 아래에는 접힌 하위 그룹이 있습니다.
+
+**Spatial Characteristics**
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
 | Softness | -1 ~ 1 | 0 | +는 부드럽고 크게, -는 또렷하고 거칠게. |
-| Saturation | -1 ~ 1 | 0 | 그레인의 색 양. -는 흑백 입자, +는 색 입자. |
+| Roughness | -1 ~ 1 | 0 | +는 큰 입자 덩어리, -는 고운 질감. 그레인 양은 그대로입니다. |
+| Streaks | 0 ~ 1 | 0 | 넓게 번진 얼룩 같은 입자 무늬. |
 | Desqueeze | 1 ~ 2 | 1 | 입자를 세로로 늘립니다(아나모픽 영상용). |
-| Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 클립마다 그레인 패턴이 달라지도록 자동으로 정합니다. |
-| Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치(자동 오프셋을 끄면 보임). |
+
+**Tonal Distribution**
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Style | Simple / Smooth | Simple | Simple은 세 구간을 직선으로, Smooth는 부드러운 곡선으로 잇습니다. |
+| Shadows / Midtones / Highlights | -1 ~ 1 | 0 | 어두운 부분, 중간 밝기, 밝은 부분의 그레인 양(0이 기본). |
+
+**Channel Mix**: Red / Green / Blue, 0 ~ 3, 기본 1. 채널별 그레인 양.
+
+**Granule Brightness**: Bright Granules / Dark Granules, -1 ~ 1, 기본 0. 밝은 쪽과 어두운 쪽 알갱이의 크기를 따로 줄이거나 키웁니다.
+
+**Film Damage**: Hair, Scratches(Off / Light / Normal / Heavy)와 Damage Gauge(흠집의 포맷, 작을수록 흠집이 크고 자주 생김).
+
+**Advanced**: Size(입자 크기 배율, 0.25 ~ 4), Grain Model(Exposure / Density), Automatic Time Offset, Time Offset.
 
 **Style 메뉴가 바뀌는 경우**
 - Stock이 **Bleach Bypass**이면 Style 메뉴가 **Bleach Bypass 10% ~ Full**(10% 단위)로 바뀝니다. 이때 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스의 은 입자 그레인만 나옵니다.
@@ -260,24 +279,14 @@ Physical density 엔진에서 함께 쓰이는 Lab 항목:
 - 해상도가 달라도 화면 대비 입자 크기는 같습니다.
 
 ### Grain > Dust
-먼지, 머리카락, 세로 스크래치입니다. 프레임마다 위치가 바뀝니다.
+먼지입니다. 프레임마다 위치가 바뀝니다. Enabled를 켜기 전에는 나머지가 회색으로 비활성화됩니다.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Enabled | 켜짐/꺼짐 | 꺼짐 | 먼지 켜기/끄기. |
 | Style | Minimum ~ Very Heavy | Normal | 먼지의 양. |
-| Strength | 0 ~ 1 | 1 | 먼지, 머리카락, 스크래치의 진하기. |
-| Hair | Off / Light / Normal / Heavy | Off | 머리카락 흠집. |
-| Scratches | Off / Light / Normal / Heavy | Off | 세로 스크래치. |
-| Damage Gauge | 8mm ~ 65mm | 35mm | 흠집의 포맷. 작을수록 흠집이 크고 자주 생깁니다. |
-
-### Grain > More Grain
-
-| 이름 | 범위 | 기본값 | 설명 |
-|---|---|---|---|
-| Streaks | 0 ~ 1 | 0 | 넓게 번진 얼룩 같은 입자 무늬. |
-| Mix Red / Green / Blue | 0 ~ 2 | 1 | 채널별 그레인 양. |
-| Granule Bright | -1 ~ 1 | 0 | -는 어두운 알갱이, +는 밝은 알갱이. |
+| Strength | 0 ~ 2 | 1 | 먼지의 진하기. |
+| Dark Dust Mix | 0 ~ 1 | 0 | 어두운 먼지의 비율. 0은 기본(25%), 1은 모두 어두운 먼지. |
 
 ## 10. Weave & Breath, Acutance
 

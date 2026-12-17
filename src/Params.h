@@ -63,12 +63,15 @@ struct Params {
     float grainSize = 1;       // manual grain size multiplier on top of Gauge / ISO / Softness (1 = unchanged)
     float gSh = 1, gMid = 1, gHi = 1;
     float chan[3] = {1, 1, 1};
-    float granuleBright = 0;
+    float granuleBright = 0, granuleDark = 0;   // scale of the brightening / darkening grains: x (1 + value), -1..1
+    float grainRough = 0;      // -1..1: shifts the luma texture to the coarse (+) or the fine (-) field
+    int   grainToneStyle = 0;  // 0 Simple (linear between shadows / mids / highlights), 1 Smooth (quadratic blend)
     int   grainModel = 1;      // 1.5.0, physical engine: 0 Exposure (grain on the exposure, up to 1.4.1), 1 Density (on the negative's density)
     int   dustStyle = 0;       // 0 off, 1 very light, 2 light, 3 normal, 4 heavy, 5 very heavy, 6 minimum (appended)
     int   hairStyle = 0, scratchStyle = 0;   // 0 off, 1 light, 2 normal, 3 heavy
     int   damageGauge = 2;     // film damage size / frequency by format: 8mm, 16mm, Super 35, full-frame 35, 65mm
-    float dustStrength = 1;
+    float dustStrength = 1;    // dust specks only (hair and scratches are always at full strength)
+    float dustDark = 0;        // 0..1: share of the dust specks that are dark (0 = the default 25 %)
 
     // ---- gate weave / flicker
     int   weaveStyle = 0;      // 0 off, 1 35mm, 2 16mm, 3 8mm, 4 65mm

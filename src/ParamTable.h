@@ -26,7 +26,10 @@ static const GroupDef kGroups[] = {
     {"grpCamera", "Camera", false}, {"grpNegative", "Negative", false}, {"grpPhysical", "Physical Film Engine", false},
     {"grpHalation", "Halation", false}, {"grpHalColor", "Color", false, "grpHalation"}, {"grpAura", "Aura & Remjet", false, "grpHalation"},
     {"grpBloom", "Bloom", false},
-    {"grpGrain", "Grain", false}, {"grpDust", "Dust", false, "grpGrain"}, {"grpGrainMore", "More Grain", false, "grpGrain"},
+    {"grpGrain", "Grain", false},
+    {"grpGrainSpatial", "Spatial Characteristics", false, "grpGrain"}, {"grpGrainTone", "Tonal Distribution", false, "grpGrain"},
+    {"grpGrainChan", "Channel Mix", false, "grpGrain"}, {"grpGrainGranule", "Granule Brightness", false, "grpGrain"},
+    {"grpDust", "Dust", false, "grpGrain"}, {"grpGrainDamage", "Film Damage", false, "grpGrain"}, {"grpGrainAdv", "Advanced", false, "grpGrain"},
     {"grpWeave", "Weave & Breath", false}, {"grpLab", "Lab", false},
     {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpCamc", "Camcorder", false}, {"grpDisplay", "Display", false},
     {"grpLut", "LUT Generator", false},
@@ -114,37 +117,47 @@ static const ParamDef kDefs[] = {
     {PT_D, "bloomStrength", "Strength", "grpBloom", 1.0, 0, 2, nullptr},
     {PT_D, "bloomRadius", "Radius", "grpBloom", 1.0, 0.25, 4, nullptr},
 
+    // ---- Grain: Enabled, Style, Gauge, Strength, Saturation; the rest is in sub-groups (1.6.0 menu layout)
     {PT_B, "grainEnable", "Enabled", "grpGrain", 1, 0, 0, nullptr},
     {PT_C, "grainType", "Style", "grpGrain", 1, 0, 0, GRAIN_TYPES},               // writes grainIso (see changedParam); hidden with the Bleach Bypass stock
     {PT_C, "grainBbStyle", "Style", "grpGrain", 2, 0, 0, GRAIN_BB_STYLES},        // only shown (and used) with the Bleach Bypass stock
     {PT_C, "grainHgStyle", "Style", "grpGrain", 1, 0, 0, GRAIN_HG_STYLES},        // only shown (and used) in Halation & Grain Only
     {PT_C, "grainFormat", "Gauge", "grpGrain", 2, 0, 0, GAUGES},                  // writes grainGauge
     {PT_D, "grainStrength", "Strength", "grpGrain", 1.0, 0, 3, nullptr},
-    {PT_D, "grainSize", "Size", "grpGrain", 1.0, 0.25, 4, nullptr},
-    {PT_D, "grainShadows", "Shadows", "grpGrain", 0.0, -1, 1, nullptr},           // grain amount x (1 + value)
-    {PT_D, "grainMidtones", "Midtones", "grpGrain", 0.0, -1, 1, nullptr},         // grain amount x (1 + value)
-    {PT_D, "grainHighlights", "Highlights", "grpGrain", 0.8, -1, 1, nullptr},     // grain amount x value
-    {PT_D, "grainSoftness", "Softness", "grpGrain", 0.0, -1, 1, nullptr},         // 0 = the default softness (grainSoft 0.5)
-    {PT_D, "grainSaturation", "Saturation", "grpGrain", 0.0, -1, 1, nullptr},     // 0 = the default colour amount (grainSat 0.5)
-    {PT_D, "grainDesq", "Desqueeze", "grpGrain", 1.0, 1, 2, nullptr},
-    {PT_B, "grainAutoTime", "Automatic Time Offset", "grpGrain", 1, 0, 0, nullptr},
-    {PT_D, "grainTimeOffset", "Time Offset", "grpGrain", 0, 0, 10000, nullptr},   // only shown when the automatic offset is off
-    // 1.5.0, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
-    // Density = on the developed negative's density (the default)
-    {PT_C, "grainModel", "Grain Model", "grpGrain", 1, 0, 0, "Exposure|Density"},
-    // ---- dust (sub-group of Grain), with hair and scratches
+    {PT_D, "grainSaturation", "Saturation", "grpGrain", 1.0, 0, 2, nullptr},      // grainSat = Saturation / 2 (1 = the default colour amount 0.5)
+    // ---- Spatial Characteristics
+    {PT_D, "grainSoftness", "Softness", "grpGrainSpatial", 0.0, -1, 1, nullptr},  // 0 = the default softness (grainSoft 0.5)
+    {PT_D, "grainRoughness", "Roughness", "grpGrainSpatial", 0.0, -1, 1, nullptr},   // + = coarser clumps (more of the coarse field), - = finer (grainRoughShare)
+    {PT_D, "grainStreaks", "Streaks", "grpGrainSpatial", 0.0, 0, 1, nullptr},
+    {PT_D, "grainDesq", "Desqueeze", "grpGrainSpatial", 1.0, 1, 2, nullptr},
+    // ---- Tonal Distribution
+    {PT_C, "grainToneStyle", "Style", "grpGrainTone", 0, 0, 0, "Simple|Smooth"},   // Simple: linear between the three tones; Smooth: quadratic blend
+    {PT_D, "grainShadows", "Shadows", "grpGrainTone", 0.0, -1, 1, nullptr},       // grain amount x (1 + value)
+    {PT_D, "grainMidtones", "Midtones", "grpGrainTone", 0.0, -1, 1, nullptr},     // grain amount x (1 + value)
+    {PT_D, "grainHighlights", "Highlights", "grpGrainTone", 0.0, -1, 1, nullptr}, // grain amount x 0.8 x (1 + value)
+    // ---- Channel Mix
+    {PT_D, "chanR", "Red", "grpGrainChan", 1.0, 0, 3, nullptr},
+    {PT_D, "chanG", "Green", "grpGrainChan", 1.0, 0, 3, nullptr},
+    {PT_D, "chanB", "Blue", "grpGrainChan", 1.0, 0, 3, nullptr},
+    // ---- Granule Brightness: scale of the grains that brighten / darken the picture (the two halves of the grain's distribution)
+    {PT_D, "granuleBright", "Bright Granules", "grpGrainGranule", 0.0, -1, 1, nullptr},
+    {PT_D, "granuleDark", "Dark Granules", "grpGrainGranule", 0.0, -1, 1, nullptr},
+    // ---- Dust (sub-group of Grain); Style, Strength and Dark Dust Mix are greyed out while it is off
     {PT_B, "dustEnable", "Enabled", "grpDust", 0, 0, 0, nullptr},                 // writes dustStyle (see changedParam)
     {PT_C, "dustLevel", "Style", "grpDust", 3, 0, 0, DUST_LEVELS},
-    {PT_D, "dustStrength", "Strength", "grpDust", 1.0, 0, 1, nullptr},
-    {PT_C, "hairStyle", "Hair", "grpDust", 0, 0, 0, "Off|Light|Normal|Heavy"},
-    {PT_C, "scratchStyle", "Scratches", "grpDust", 0, 0, 0, "Off|Light|Normal|Heavy"},
-    {PT_C, "damageGauge", "Damage Gauge", "grpDust", 2, 0, 0, GAUGES},
-    // ---- the rest of the grain controls
-    {PT_D, "grainStreaks", "Streaks", "grpGrainMore", 0.0, 0, 1, nullptr},
-    {PT_D, "chanR", "Mix Red", "grpGrainMore", 1.0, 0, 2, nullptr},
-    {PT_D, "chanG", "Mix Green", "grpGrainMore", 1.0, 0, 2, nullptr},
-    {PT_D, "chanB", "Mix Blue", "grpGrainMore", 1.0, 0, 2, nullptr},
-    {PT_D, "granuleBright", "Granule Bright", "grpGrainMore", 0.0, -1, 1, nullptr},
+    {PT_D, "dustStrength", "Strength", "grpDust", 1.0, 0, 2, nullptr},
+    {PT_D, "dustDarkMix", "Dark Dust Mix", "grpDust", 0.0, 0, 1, nullptr},         // share of the dust specks that are dark (0 = the default 25 %)
+    // ---- Film Damage: hair and scratches (and the format the damage size follows)
+    {PT_C, "hairStyle", "Hair", "grpGrainDamage", 0, 0, 0, "Off|Light|Normal|Heavy"},
+    {PT_C, "scratchStyle", "Scratches", "grpGrainDamage", 0, 0, 0, "Off|Light|Normal|Heavy"},
+    {PT_C, "damageGauge", "Damage Gauge", "grpGrainDamage", 2, 0, 0, GAUGES},
+    // ---- Advanced
+    {PT_D, "grainSize", "Size", "grpGrainAdv", 1.0, 0.25, 4, nullptr},
+    // 1.5.0, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
+    // Density = on the developed negative's density (the default)
+    {PT_C, "grainModel", "Grain Model", "grpGrainAdv", 1, 0, 0, "Exposure|Density"},
+    {PT_B, "grainAutoTime", "Automatic Time Offset", "grpGrainAdv", 1, 0, 0, nullptr},
+    {PT_D, "grainTimeOffset", "Time Offset", "grpGrainAdv", 0, 0, 10000, nullptr},   // only shown when the automatic offset is off
     // ---- older parameters that the ones above replace. They stay (hidden) so saved projects and the Look presets keep working:
     //      grainGauge / grainIso / dustStyle are what the engine reads, the Style / Gauge menus above write them.
     {PT_C, "grainGauge", "Gauge (old)", "grpGrain", 2, 0, 0, GAUGES, true},

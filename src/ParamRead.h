@@ -5,6 +5,7 @@
 namespace film {
 
 inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+inline float clampSigned1(float v) { return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v); }
 inline float clamp02(float v) { return v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v); }
 
 // The Style menus (Grain: gauge x ISO, Dust: on/off + level) write the older gauge / ISO / dust parameters, which the engine reads.
@@ -63,13 +64,15 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.auraStrength = (float)d("auraStrength"); P.auraSize = (float)d("auraSize"); P.auraGreen = (float)d("auraGreen");
 
     P.grainEnable = b("grainEnable"); P.grainGauge = c("grainGauge"); P.grainStrength = (float)d("grainStrength");
-    P.grainSat = clamp01(0.5f + 0.5f * (float)d("grainSaturation")); P.grainAutoTime = b("grainAutoTime"); P.grainTimeOffset = (float)d("grainTimeOffset");
+    P.grainSat = clamp01(0.5f * (float)d("grainSaturation")); P.grainAutoTime = b("grainAutoTime"); P.grainTimeOffset = (float)d("grainTimeOffset");
     P.grainSoft = clamp01(0.5f + 0.5f * (float)d("grainSoftness")); P.grainStreaks = (float)d("grainStreaks");
     P.grainDesq = (float)d("grainDesq"); P.grainSize = (float)d("grainSize");
     P.grainModel = c("grainModel");
-    P.gSh = clamp02(1.0f + (float)d("grainShadows")); P.gMid = clamp02(1.0f + (float)d("grainMidtones")); P.gHi = clamp02((float)d("grainHighlights"));
+    P.gSh = clamp02(1.0f + (float)d("grainShadows")); P.gMid = clamp02(1.0f + (float)d("grainMidtones")); P.gHi = clamp02(0.8f * (1.0f + (float)d("grainHighlights")));
+    P.grainToneStyle = c("grainToneStyle"); P.grainRough = clampSigned1((float)d("grainRoughness"));
     P.chan[0] = (float)d("chanR"); P.chan[1] = (float)d("chanG"); P.chan[2] = (float)d("chanB");
-    P.granuleBright = (float)d("granuleBright"); P.dustStyle = c("dustStyle"); P.dustStrength = (float)d("dustStrength");
+    P.granuleBright = clampSigned1((float)d("granuleBright")); P.granuleDark = clampSigned1((float)d("granuleDark"));
+    P.dustDark = clamp01((float)d("dustDarkMix")); P.dustStyle = c("dustStyle"); P.dustStrength = (float)d("dustStrength");
 
     P.weaveStyle = c("weaveStyle"); P.weaveStrength = (float)d("weaveStrength");
     P.breathStyle = c("breathStyle"); P.breathStrength = (float)d("breathStrength");
