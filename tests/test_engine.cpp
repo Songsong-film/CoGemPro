@@ -221,6 +221,46 @@ int main(int argc, char** argv) {
         if (!ok) ++fails;
     }
 
+    // 8b) 1.6.0 Grain menu: Dark / Bright Granules, Roughness, Tonal Distribution Style, Dust Strength and Dark Dust Mix
+    {
+        const int GW2 = 480, GH2 = 270; const size_t n2 = (size_t)GW2 * GH2;
+        std::vector<float> flat(n2 * 4, 0.4f); for (size_t i = 0; i < n2; ++i) flat[4 * i + 3] = 1.0f;
+        auto grainOf = [&](film::Params p, double* mean, double* sd, double* lag) {
+            p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_REC709; p.halEnable = false; p.instanceSeed = 5; p.grainStrength = 2.0f; p.grainSat = 0.0f;
+            std::vector<float> o(n2 * 4); film::renderFrame(p, flat.data(), o.data(), GW2, GH2);
+            double m = 0, v = 0, c = 0; for (size_t i = 0; i < n2; ++i) m += o[4 * i + 1]; m /= n2;
+            for (size_t i = 0; i < n2; ++i) { const double a = o[4 * i + 1] - m; v += a * a; }
+            for (int y = 0; y < GH2; ++y) for (int x = 0; x + 1 < GW2; ++x) c += (o[4 * ((size_t)y * GW2 + x) + 1] - m) * (o[4 * ((size_t)y * GW2 + x + 1) + 1] - m);
+            if (mean) *mean = m;
+            if (sd) *sd = std::sqrt(v / n2);
+            if (lag) *lag = c / (v * (GW2 - 1) / GW2);
+        };
+        film::Params base; base.grainGauge = 0;
+        double m0, s0, l0, m1, s1, l1, m2, s2, l2, sh, sd1, lg;
+        grainOf(base, &m0, &s0, &l0);
+        film::Params d = base; d.granuleDark = 0.8f; grainOf(d, &m1, &s1, &l1);          // dark granules 1.8x: more spread
+        film::Params d2 = base; d2.granuleDark = -0.8f; grainOf(d2, &m2, &s2, &l2);      // 0.2x: less spread
+        film::Params r1 = base; r1.grainRough = 1.0f; double sr, lr; grainOf(r1, &m1, &sr, &lr);   // coarse
+        film::Params r2 = base; r2.grainRough = -1.0f; double sf, lf; grainOf(r2, &m1, &sf, &lf);  // fine
+        film::Params t1 = base; t1.grainToneStyle = 1; grainOf(t1, &sh, &sd1, &lg);
+        bool ok = s1 > s0 * 1.05 && s2 < s0 * 0.95 && lr > l0 + 0.02 && lf < l0 - 0.02 && std::fabs(sd1 - s0) < 0.25 * s0;
+        // Dust: Strength 0 draws nothing, Dark Dust Mix 1 makes every speck dark, 0 gives a 25 % dark share; hair is not scaled by Strength
+        film::Params dp; dp.dustStyle = 4; dp.grainEnable = false; dp.halEnable = false; dp.mode = film::MODE_HG_ONLY; dp.srcSpace = film::SRC_REC709; dp.instanceSeed = 3;
+        auto dustCount = [&](film::Params q, int* bright, int* dark) {
+            std::vector<film::DustParticle> v; film::damageParticles(q, 3840, 2160, 2.0f, v);
+            int b = 0, k = 0; for (const film::DustParticle& x : v) (x.bright ? b : k)++; if (bright) *bright = b; if (dark) *dark = k; return (int)v.size();
+        };
+        int b0, k0, b1, k1;
+        dp.dustStrength = 0.0f; const int none = dustCount(dp, nullptr, nullptr);
+        dp.dustStrength = 1.5f; dp.dustStyle = 5; dustCount(dp, &b0, &k0);
+        dp.dustDark = 1.0f; dustCount(dp, &b1, &k1);
+        film::Params hp = dp; hp.dustStyle = 0; hp.hairStyle = 2; hp.dustStrength = 0.0f; const int hair = dustCount(hp, nullptr, nullptr);
+        ok &= none == 0 && b0 > k0 && b1 == 0 && k1 == b0 + k0 && hair > 0;
+        std::printf("grain menu (1.6.0): dark granules sd %.4f / %.4f / %.4f, roughness neighbour corr %.3f / %.3f / %.3f, smooth tones sd %.4f, dust none %d, dark share %d/%d -> all dark %d, hair %d %s\n",
+                    s0, s1, s2, lf, l0, lr, sd1, none, k0, b0 + k0, k1, hair, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
     // 9) grain Size slider: bigger Size -> bigger clumps (higher neighbour-pixel correlation) at about the same grain strength;
     //    the grain size follows the slider continuously from 0.25 up (1.2.0: no whole-pixel rounding); Size is clamped to its range
     {
@@ -328,7 +368,7 @@ int main(int argc, char** argv) {
         ok &= optCount("grainStyle") == 15 && optCount("grainType") == 3 && optCount("grainBbStyle") == 10 && optCount("grainHgStyle") == 13 && optCount("grainFormat") == 5 && optCount("dustLevel") == 6 && optCount("dustStyle") == 7 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
         // the older parameters are hidden, the new ones are visible
         for (const char* n : {"halSharp", "grainGauge", "grainIso", "grainStyle", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
-        for (const char* n : {"halSharpness", "grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "dustEnable", "dustLevel"}) ok &= def(n) && !def(n)->hidden;
+        for (const char* n : {"halSharpness", "grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "grainRoughness", "grainToneStyle", "granuleBright", "granuleDark", "dustEnable", "dustLevel", "dustDarkMix"}) ok &= def(n) && !def(n)->hidden;
         // the table defaults give the same engine settings as before the menus were reorganised (the look does not change)
         film::Params D = film::paramsFrom(
             [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },

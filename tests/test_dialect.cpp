@@ -124,7 +124,7 @@ int main() {
     for (size_t i = 0; i < film::gpu::kNumKernels; ++i)
         if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel not translated: %s\n", film::gpu::kKernelNames[i]); ++fails; }
     const int W = 320, H = 180;
-    for (int c = 0; c < 12; ++c) {
+    for (int c = 0; c < 13; ++c) {
         film::Params p; p.instanceSeed = 3 + c; p.time = 2;
         if (c == 1) { p.mode = film::MODE_HG_ONLY; p.srcSpace = film::SRC_LOGC3; p.auraStrength = 0.5f; p.weaveStyle = 2; p.dustStyle = 3; }
         if (c == 2) { p.negStock = 20; p.display = film::DISP_SRGB; p.splitIntensity = 0.5f; p.fineDetail = 0.4f; }
@@ -137,6 +137,7 @@ int main() {
         if (c == 9) { p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStreaks = 0.3f; p.granuleBright = 0.3f; }   // density grain (1.5.0)
         if (c == 10) { p.engineMode = 1; p.grainModel = 1; p.negStock = 18; p.mode = film::MODE_NEG_ONLY; }                   // density grain, B&W
         if (c == 11) { p.engineMode = 1; p.grainGauge = 0; p.negStock = 16; p.physicalDir = 0.5f; }                             // film MTF on 8mm (1.5.0)
+        if (c == 12) { p.negStock = 19; p.granuleBright = -0.3f; p.granuleDark = 0.5f; p.grainRough = 0.6f; p.grainToneStyle = 1; p.dustStyle = 4; p.dustStrength = 1.7f; p.dustDark = 0.6f; p.hairStyle = 2; }   // 1.6.0 grain menu
         std::vector<float> src, cpu((size_t)W * H * 4), out((size_t)W * H * 4, -9.f);
         scene(src, W, H, p.srcSpace);
         film::renderFrame(p, src.data(), cpu.data(), W, H);

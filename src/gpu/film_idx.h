@@ -20,11 +20,10 @@ enum {
     PI_STK_MIX,                                  /* 9 floats */
     PI_STK_MONOW = PI_STK_MIX + 9,               /* 3 floats */
     PI_SRC_ROW = PI_STK_MONOW + 3, PI_DST_ROW,   /* row strides in floats */
-    PI_GR_AMP, PI_GR_SAT, PI_GR_NORM, PI_GR_GB, PI_GR_CH0, PI_GR_CH1, PI_GR_CH2,
+    PI_GR_AMP, PI_GR_SAT, PI_GR_NORM, PI_GR_GB, PI_GR_GD, PI_GR_ROUGH, PI_GR_TONESTYLE, PI_GR_CH0, PI_GR_CH1, PI_GR_CH2,
     PI_GR_TONE0, PI_GR_TONE1, PI_GR_TONE2,       /* grain strength: shadows / mids / highlights */
     PI_GR_STREAK, PI_GR_HASSTREAK,
     PI_GR_SILVER, PI_GR_SFINE,                   /* Bleach Bypass grain: silver gain by density, shift to the fine field (1.4.0) */
-    PI_DUST_STR,
     PI_LAB_L0, PI_LAB_L1, PI_LAB_L2, PI_LAB_PUSH, PI_LAB_CONTRAST,
     PI_LAB_SPLIT_I, PI_LAB_SPLIT_PIVOT, PI_LAB_SPLIT_DEAD, PI_LAB_SPLIT_SH, PI_LAB_SPLIT_HI,
     PI_LAB_DV0, PI_LAB_DV1, PI_LAB_DV2, PI_LAB_RICH, PI_LAB_VIB, PI_LAB_DENS,

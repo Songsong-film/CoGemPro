@@ -219,7 +219,7 @@ static const DamageGauge kDamage[kNumGauges] = {{2.0f, 1.8f}, {1.5f, 1.3f}, {1.0
 
 // ------------------------------------------------------------------ film damage particle list (shared by CPU and GPU paths)
 // Dust, hair and scratches are all drawn as soft discs (hair and scratches are chains of discs), so the GPU needs no extra kernels.
-struct DustParticle { int x0, y0, r; float rad; bool bright; };
+struct DustParticle { int x0, y0, r; float rad; bool bright; float str; };   // str: opacity (dust Strength; hair and scratches 1)
 
 inline void damageParticles(const Params& P, int W, int H, float scale, std::vector<DustParticle>& out) {
     // particles per 2 MP at 35mm: off, very light, light, normal, heavy, very heavy, minimum (half of very light). 1.4.0: every level halved
@@ -229,13 +229,13 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
     const size_t N = (size_t)W * H;
     const int64_t frameI = (int64_t)std::floor(P.time);
     const uint32_t base = P.grainAutoTime ? P.instanceSeed : (uint32_t)(P.grainTimeOffset * 7919.0f);
-    auto add = [&](float x, float y, float rad, bool bright) {
+    auto add = [&](float x, float y, float rad, bool bright, float str) {
         DustParticle dp;
-        dp.bright = bright; dp.x0 = (int)x; dp.y0 = (int)y; dp.r = (int)std::ceil(rad) + 1; dp.rad = rad;
+        dp.bright = bright; dp.str = str; dp.x0 = (int)x; dp.y0 = (int)y; dp.r = (int)std::ceil(rad) + 1; dp.rad = rad;
         out.push_back(dp);
     };
 
-    if (P.dustStyle > 0) {                                           // ---- dust
+    if (P.dustStyle > 0 && P.dustStrength > 0.0f) {                  // ---- dust
         const int ds = P.dustStyle > 6 ? 6 : P.dustStyle;
         const int sz = ds == 6 ? 1 : ds;                             // particle sizes: Minimum is like Very Light, only fewer
         const double expected = dens[ds] * dg.freq * (double)N / 2.0e6;
@@ -252,7 +252,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
             else if (us > 0.70f && sz == 2) rad = 1.6f;
             if (us > 0.93f && sz >= 4) rad = 5.0f;
             else if (us > 0.93f && sz == 3) rad = 3.0f;
-            add(ux * W, uy * H, rad * scale * dg.size, ub < 0.75f);
+            add(ux * W, uy * H, rad * scale * dg.size, ub < 0.75f * (1.0f - clampf(P.dustDark, 0.0f, 1.0f)), P.dustStrength);   // Dark Dust Mix: 0 = 25 % dark, 1 = all dark
         }
     }
     if (P.hairStyle > 0) {                                           // ---- hair: dark curved strands
@@ -273,7 +273,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
             const int steps = (int)(len / (0.7f * scale)) + 1;
             for (int s = 0; s <= steps; ++s) {                       // quadratic Bezier
                 const float t = (float)s / (float)steps, u = 1.0f - t;
-                add(u * u * sx + 2 * u * t * cx + t * t * ex, u * u * sy + 2 * u * t * cy + t * t * ey, 0.65f * scale * dg.size, bright);
+                add(u * u * sx + 2 * u * t * cx + t * t * ex, u * u * sy + 2 * u * t * cy + t * t * ey, 0.65f * scale * dg.size, bright, 1.0f);
             }
         }
     }
@@ -290,7 +290,7 @@ inline void damageParticles(const Params& P, int W, int H, float scale, std::vec
             h = hash32(h + 0x9e3779b9u); const float tilt = (u01(h) - 0.5f) * 1.0f * scale;
             h = hash32(h + 0x9e3779b9u); const bool bright = u01(h) < 0.7f;
             const int len = (int)(frac * H);
-            for (int s = 0; s < len; ++s) add(x + tilt * (float)s / (float)len, y0 + (float)s, 0.55f * scale * dg.size, bright);
+            for (int s = 0; s < len; ++s) add(x + tilt * (float)s / (float)len, y0 + (float)s, 0.55f * scale * dg.size, bright, 1.0f);
         }
     }
 }
@@ -532,10 +532,15 @@ inline void makeNoiseRad(Plane& out, Plane& tmp, int W, int H, uint32_t seedStat
 }
 
 // grain strength by tone: shadows / mid-tones / highlights (piecewise linear over the display-referred tone proxy)
-inline float toneGain3(float v, float sh, float mid, float hi) {
+// style 0 Simple: linear between the three tones; 1 Smooth: quadratic (Bernstein) blend, (1-v)^2 sh + 2v(1-v) mid + v^2 hi
+inline float toneGain3(float v, float sh, float mid, float hi, int style = 0) {
     v = clampf(v, 0.0f, 1.0f);
+    if (style == 1) { const float u = 1.0f - v; return u * u * sh + 2.0f * u * v * mid + v * v * hi; }
     return v < 0.5f ? lerpf(sh, mid, v / 0.5f) : lerpf(mid, hi, (v - 0.5f) / 0.5f);
 }
+// Roughness: moves the luma grain's fine share w (0..1) toward the coarse field (r > 0: w x (1 - r)) or the fine one
+// (r < 0: w + (1 - w) x -r). The two fields are unit variance and independent, so the grain amount does not change.
+inline float grainRoughShare(float w, float r) { return r >= 0.0f ? w * (1.0f - r) : w + (1.0f - w) * (-r); }
 
 // display-referred tone proxy in [0,1] used for tone-dependent grain
 inline float toneProxy(float lin) {
@@ -744,13 +749,13 @@ inline float grainLutSmax(const Params& P, float baseAmp) {
 inline std::vector<float> grainLutKey(const Params& P, float baseAmp, float streak) {
     const PrintCfg pc = makePrint(P);
     return {(float)P.mode, (float)P.engineMode, (float)P.printSystem, pc.tone, pc.color, pc.neutral, pc.black, pc.rolloff, pc.printLike, pc.tele ? 1.0f : 0.0f,
-            P.printerInvert ? 1.0f : 0.0f, P.pLight[0], P.pLight[1], P.pLight[2], P.pushPull, P.labContrast, P.granuleBright,
+            P.printerInvert ? 1.0f : 0.0f, P.pLight[0], P.pLight[1], P.pLight[2], P.pushPull, P.labContrast, P.granuleBright, P.granuleDark,
             P.gSh, P.gMid, P.gHi, P.chan[0], P.chan[1], P.chan[2], baseAmp, streak};
 }
 // baseAmp: grain amplitude before the tone weights; streak: grainStreaks * 0.25
 inline void makeGrainLut(const Params& P, float baseAmp, float streak, GrainLut& L) {
     const GrainView gv = makeGrainView(P);
-    const float tilt = (1.0f - gv.pc.color) * (1.0f - gv.pc.neutral), gb = P.granuleBright;
+    const float tilt = (1.0f - gv.pc.color) * (1.0f - gv.pc.neutral), gb = P.granuleBright, gd = P.granuleDark;
     L.smax = grainLutSmax(P, baseAmp);
     L.mu.assign((size_t)3 * GrainLut::NS * GrainLut::NX, 0.0f);
     // one row (channel k, sigma step is) per task: in Full mode with the Cinema / Telecine print a row is ~190 mean-shift
@@ -760,7 +765,7 @@ inline void makeGrainLut(const Params& P, float baseAmp, float streak, GrainLut&
         const int k = (int)(row / GrainLut::NS), is = (int)(row % GrainLut::NS);
         const float ss = streak > 0.0f ? streak * (k == 1 ? 1.0f : 1.118034f) : 0.0f;
         const float sg = L.smax * is / (GrainLut::NS - 1);
-        const float sp = std::sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = std::sqrt(sg * (1.0f - gb) * sg * (1.0f - gb) + ss * ss);
+        const float sp = std::sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = std::sqrt(sg * (1.0f + gd) * sg * (1.0f + gd) + ss * ss);
         for (int ix = 0; ix < GrainLut::NX; ++ix) {
             const float x = L.x0 + L.dx * ix, ts = std::tanh(x / 3.0f) * tilt;
             const float cast = k == 0 ? 0.25f * ts : (k == 1 ? (ts > 0 ? 0.06f * ts : 0.0f) : -0.25f * ts);
@@ -839,7 +844,8 @@ inline float grainDensityVar(float I, bool dye, float F, float Fm) {
 }
 struct DensityGrain {
     float dMin[3], slope[3], F[3], Fm[3], vGrey[3], greyD1;
-    float baseAmp, sh, mid, hi, silv, sfine, sat, norm, gb, chan[3], sa;
+    float baseAmp, sh, mid, hi, silv, sfine, sat, norm, gb, gd, rough, chan[3], sa;
+    int toneStyle;
     bool mono, dye, streak;
 };
 inline DensityGrain makeDensityGrain(const Params& P, const PhysNeg& n, const Stock& s, float stockGrainMul) {
@@ -861,7 +867,7 @@ inline DensityGrain makeDensityGrain(const Params& P, const PhysNeg& n, const St
     g.silv = grainSilverGain(P); g.sfine = grainSilverFine(P);
     g.sat = effectiveGrainSat(P);
     g.norm = 1.0f / std::sqrt((1.0f - g.sat) * (1.0f - g.sat) + g.sat * g.sat);
-    g.gb = P.granuleBright;
+    g.gb = P.granuleBright; g.gd = P.granuleDark; g.rough = P.grainRough; g.toneStyle = P.grainToneStyle;
     g.sa = P.grainStreaks * 0.25f; g.streak = P.grainStreaks > 0.0f;
     g.mono = n.mono;
     return g;
@@ -877,11 +883,11 @@ inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, fl
     // tone proxy: the exposure (stops from the grey) the green record's density stands for
     const float lx = (d[1] - g.greyD1) / g.slope[1];
     const float v = 1.0f / (1.0f + std::exp(-(0.6f * lx - 0.2f)));
-    const float zg = toneGain3(v, g.sh, g.mid, g.hi);
+    const float zg = toneGain3(v, g.sh, g.mid, g.hi, g.toneStyle);
     // coarse / fine luma texture from the green record's density above D-min (grainFineShare, measured here)
     const float w0 = std::tanh(0.5756463f * (std::max(d[1] - g.dMin[1], 0.0f) + 0.03f));
     const float amp = g.baseAmp * zg * (1.0f + g.silv * w0);
-    const float w = w0 + g.sfine * (1.0f - w0);
+    const float w = grainRoughShare(w0 + g.sfine * (1.0f - w0), g.rough);
     const float nl = std::sqrt(1.0f - w) * nL + std::sqrt(w) * nF;
     float o[3];
     // black-and-white: the green record's grain for all three (worked out once and copied: every input is the same)
@@ -889,7 +895,7 @@ inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, fl
     for (int k = k0; k < k1; ++k) {
         const float nc = k == 0 ? nR : (k == 1 ? nG : nB);
         float n = (nl * (1.0f - g.sat) + nc * g.sat) * g.norm;
-        if (g.gb != 0.0f) n = n > 0.0f ? n * (1.0f + g.gb) : n * (1.0f - g.gb);
+        n = n > 0.0f ? n * (1.0f + g.gb) : n * (1.0f + g.gd);
         const float sg = amp * g.chan[k];
         float st = sg * n, ss = 0.0f;
         if (g.streak) {
@@ -898,7 +904,7 @@ inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, fl
         }
         const float I = std::max(d[k] - g.dMin[k], 0.0f);
         const float kd = g.slope[k] * std::sqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) / g.vGrey[k]);   // density per stop
-        const float sp = std::sqrt(sg * (1.0f + g.gb) * sg * (1.0f + g.gb) + ss * ss), sm = std::sqrt(sg * (1.0f - g.gb) * sg * (1.0f - g.gb) + ss * ss);
+        const float sp = std::sqrt(sg * (1.0f + g.gb) * sg * (1.0f + g.gb) + ss * ss), sm = std::sqrt(sg * (1.0f + g.gd) * sg * (1.0f + g.gd) + ss * ss);
         o[k] = physicalSafeDensity(d[k] + kd * st + grainDensityShift(kd, sp, sm));
     }
     if (g.mono) { d[0] = d[1] = d[2] = o[1]; return; }
@@ -1244,7 +1250,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             }
             const float norm = 1.0f / std::sqrt((1.0f - sat) * (1.0f - sat) + sat * sat);
             const float baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
-            const float gb = P.granuleBright;
+            const float gb = P.granuleBright, gd = P.granuleDark;
             const float sa = P.grainStreaks * 0.25f;
             const float silv = grainSilverGain(P), sfine = grainSilverFine(P);
             if (usesDensityGrain(P)) densGrain = true; else {
@@ -1256,15 +1262,15 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 const float lx = stopsOf(luma3(c));
                 float v = toneProxy(luma3(c));
                 const float w0 = grainFineShare(lx);
-                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi) * (1.0f + silv * w0);
-                const float w = w0 + sfine * (1.0f - w0);
+                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi, P.grainToneStyle) * (1.0f + silv * w0);
+                const float w = grainRoughShare(w0 + sfine * (1.0f - w0), P.grainRough);
                 const float nl = std::sqrt(1.0f - w) * nL[i] + std::sqrt(w) * nF[i];
                 float sh[3];
                 for (int k = 0; k < 3; ++k) sh[k] = glut.at(k, stopsOf(c[k]), amp * P.chan[k]);
                 for (int k = 0; k < 3; ++k) {
                     float nc = sat > 0.001f ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
                     float n = (nl * (1.0f - sat) + nc * sat) * norm;
-                    if (gb != 0.0f) n = n > 0 ? n * (1.0f + gb) : n * (1.0f - gb);
+                    n = n > 0 ? n * (1.0f + gb) : n * (1.0f + gd);
                     float st = amp * P.chan[k] * n + sh[k];
                     if (P.grainStreaks > 0.0f) st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
                     c[k] *= fastExp2(st);
@@ -1274,7 +1280,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             });
             }
         }
-        if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
+        if (P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) {
             std::vector<DustParticle> dust;
             damageParticles(P, W, H, scale, dust);
             for (size_t n = 0; n < dust.size(); ++n) {
@@ -1282,7 +1288,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 for (int y = std::max(0, dp.y0 - dp.r); y <= std::min(H - 1, dp.y0 + dp.r); ++y)
                     for (int x = std::max(0, dp.x0 - dp.r); x <= std::min(W - 1, dp.x0 + dp.r); ++x) {
                         float d = std::sqrt((float)((x - dp.x0) * (x - dp.x0) + (y - dp.y0) * (y - dp.y0)));
-                        float w = clampf(1.0f - (d - dp.rad * 0.5f) / (dp.rad * 0.8f + 0.5f), 0.0f, 1.0f) * P.dustStrength;
+                        float w = clampf(clampf(1.0f - (d - dp.rad * 0.5f) / (dp.rad * 0.8f + 0.5f), 0.0f, 1.0f) * dp.str, 0.0f, 1.0f);
                         if (w <= 0) continue;
                         size_t i = (size_t)y * W + x;
                         if (dp.bright) { float add = w * 0.18f * 8.0f; R[i] += add; G[i] += add; B[i] += add; }

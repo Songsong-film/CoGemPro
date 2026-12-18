@@ -124,14 +124,13 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_GR_AMP] = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
         B[PI_GR_SAT] = sat;
         B[PI_GR_NORM] = 1.0f / std::sqrt((1.0f - sat) * (1.0f - sat) + sat * sat);
-        B[PI_GR_GB] = P.granuleBright;
+        B[PI_GR_GB] = P.granuleBright; B[PI_GR_GD] = P.granuleDark; B[PI_GR_ROUGH] = P.grainRough; B[PI_GR_TONESTYLE] = (float)P.grainToneStyle;
         for (int c = 0; c < 3; ++c) B[PI_GR_CH0 + c] = P.chan[c];
         B[PI_GR_TONE0] = P.gSh; B[PI_GR_TONE1] = P.gMid; B[PI_GR_TONE2] = P.gHi;
         B[PI_GR_STREAK] = P.grainStreaks * 0.25f;
         B[PI_GR_HASSTREAK] = P.grainStreaks > 0.0f ? 1.0f : 0.0f;
         B[PI_GR_SILVER] = grainSilverGain(P); B[PI_GR_SFINE] = grainSilverFine(P);
         { GrainLut gl; B[PI_GL_X0] = gl.x0; B[PI_GL_DX] = gl.dx; B[PI_GL_SMAX] = grainLutSmax(P, B[PI_GR_AMP] * (1.0f + B[PI_GR_SILVER])); }
-        B[PI_DUST_STR] = P.dustStrength;
         {                                                            // Grain Model = Density (FilmEngine.h makeDensityGrain)
             const DensityGrain dg = makeDensityGrain(P, neg, stockRef, stockGrainMul);
             for (int c = 0; c < 3; ++c) { B[PI_GRD_F + c] = dg.F[c]; B[PI_GRD_FM + c] = dg.Fm[c]; B[PI_GRD_VGREY + c] = dg.vGrey[c]; B[PI_GRD_DMIN + c] = dg.dMin[c]; B[PI_GRD_SLOPE + c] = dg.slope[c]; }
@@ -162,7 +161,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     }
 }
 
-// film damage (dust, hair, scratches) as discs: x, y, radius, bright flag (same generator as the CPU engine)
+// film damage (dust, hair, scratches) as discs: x, y, radius, +opacity for bright / -opacity for dark (same generator as the CPU engine)
 inline std::vector<float> makeDust(const Params& P, int W, int H) {
     std::vector<DustParticle> list;
     damageParticles(P, W, H, (float)W / 1920.0f, list);
@@ -170,7 +169,7 @@ inline std::vector<float> makeDust(const Params& P, int W, int H) {
     parts.reserve(list.size() * 4);
     for (size_t i = 0; i < list.size(); ++i) {
         parts.push_back((float)list[i].x0); parts.push_back((float)list[i].y0);
-        parts.push_back(list[i].rad); parts.push_back(list[i].bright ? 1.0f : 0.0f);
+        parts.push_back(list[i].rad); parts.push_back(list[i].bright ? list[i].str : -list[i].str);   // sign = bright / dark, size = opacity
     }
     return parts;
 }
@@ -348,7 +347,7 @@ public:
             };
             if (grainOn && !densGrain) grainStage(false);
 
-            if ((P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) && P.dustStrength > 0.0f) {
+            if (P.dustStyle > 0 || P.hairStyle > 0 || P.scratchStyle > 0) {
                 std::vector<float> parts = makeDust(P, W, H);
                 if (!parts.empty()) {
                     Lease mp(this, parts.size() * sizeof(float));
