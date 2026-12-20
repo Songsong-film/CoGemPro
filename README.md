@@ -542,6 +542,10 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전
+- **전체 코드 리뷰 수정(오류 3건)**: 무작위 파라미터 퍼징(CPU와 GPU 에뮬레이션 비교, ASan / UBSan), LUT와 단일 픽셀 비교, 회색 램프 단조성 검사로 찾았습니다.
+  - GPU: Look-based 엔진에서 Print > System이 Kodak 2383 / 3513DI / Endura일 때, 숨은(비활성) Physical Print Contrast 값을 GPU만 적용해 CPU와 결과가 달랐습니다(Physical에서 Look-based로 바꾼 뒤 Print Contrast가 1이 아닌 경우). 이제 두 엔진 모두 Look-based 인쇄에서는 이 값을 쓰지 않습니다.
+  - LUT Generator: Physical density 엔진(기본값)에서 Film Sharpness(MTF)와 층간 확산이 LUT의 이웃 칸을 서로 번지게 해 LUT가 크게 틀어졌습니다(시험에서 최대 0.68). 이제 LUT에서는 두 항목을 끄고 색만 굽습니다.
+  - Physical > Print / Scan = Cineon Film Log: 리버설(슬라이드) 스톡(Velvia 50 / 100, Provia 100F, Ektachrome E100)은 노출이 늘수록 코드값이 줄어 영상이 거꾸로 나왔습니다. 이제 다른 스톡처럼 노출에 따라 오릅니다(CPU와 GPU 모두).
 - **Grain 메뉴 재구성**: Grain 그룹을 Enabled, Style, Gauge, Strength, Size, Saturation으로 줄이고, 나머지를 하위 그룹으로 나눴습니다. 하위 그룹은 Spatial Characteristics(Softness, Roughness, Streaks, Desqueeze), Tonal Distribution(Style, Shadows, Midtones, Highlights), Channel Mix(Red, Green, Blue), Granule Brightness(Bright Granules, Dark Granules), Dust(Enabled, Style, Strength, Dark Dust Mix), Film Damage(Hair, Scratches, Damage Gauge), Advanced(Grain Model, Automatic Time Offset, Time Offset)입니다. More Grain 그룹은 없어졌습니다. 저장 프로젝트 호환성은 고려하지 않았습니다(이전 프로젝트는 새 기본값으로 열립니다).
   - 새 항목: **Roughness**(거친 장과 고운 장의 섞임을 옮겨 질감만 바꿈), **Dark Granules**(Granule Bright를 밝은 쪽과 어두운 쪽 둘로 나눔), Tonal Distribution **Style**(Simple / Smooth), **Dark Dust Mix**(어두운 먼지 비율). 새 항목은 모두 CPU와 GPU에서 같은 식입니다.
   - 값의 의미가 바뀐 항목: Saturation 0 ~ 2(기본 1), Highlights 기본 0(= 엔진의 0.8배), Channel Mix 0 ~ 3, Dust Strength 0 ~ 2(먼지에만 적용, 머리카락·스크래치는 Film Damage에서 항상 진하기 1), Bright / Dark Granules는 각각 한쪽만 (1 + 값)배.

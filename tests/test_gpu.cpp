@@ -158,6 +158,11 @@ int main() {
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = 3; p.physicalDir = 1.0f; p.physicalDirSize = 80.0f; p.instanceSeed = 133; add("interimage (DIR Couplers), preset stock, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainGauge = 0; p.negStock = stockIdx("Kodak Ektachrome E100"); p.physicalMtf = 0; p.mode = film::MODE_NEG_ONLY; p.instanceSeed = 134; add("interimage, reversal E100, 8mm", p); }
 
+    // review fixes (after 1.5.0): the Look-based print films ignore the Physical engine's Print Contrast (the GPU used to apply it), and a slide
+    // film's Cineon output (density falls with exposure) rises on both
+    { Params p; p.engineMode = 0; p.printSystem = 4; p.physicalPrintContrast = 1.4f; p.instanceSeed = 140; add("Look-based 2383 with Physical Print Contrast 1.4 (ignored)", p); }
+    { Params p; p.engineMode = 1; p.physicalPrintStock = 3; p.negStock = stockIdx("Kodak Ektachrome E100"); p.pLight[0] = 2.0f; p.instanceSeed = 141; add("Physical slide film, Cineon output", p); }
+
     int fails = 0;
     emu::EmuDevice dev;
     { std::string l; bool ok = film::gpu::selfTest(dev, l); std::printf("backend self-test on emulated device: %s", l.c_str()); if (!ok) ++fails; }

@@ -23,7 +23,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     B[PI_MODE] = (float)P.mode; B[PI_SRC] = (float)P.srcSpace; B[PI_DISPLAY] = (float)P.display;
     B[PI_W] = (float)W; B[PI_H] = (float)H;
     B[PI_PHY_PRINT_STOCK] = (float)P.physicalPrintStock;
-    B[PI_PHY_PRINT_EXPOSURE] = P.physicalPrintExposure; B[PI_PHY_PRINT_CONTRAST] = P.physicalPrintContrast;
+    B[PI_PHY_PRINT_EXPOSURE] = P.physicalPrintExposure;   // (Print Contrast is set below from the print setup: the Look-based print films ignore the slider)
     B[PI_ENGINE_MODE] = usesPhysicalFilm(P) ? 1.0f : 0.0f;          // not in Halation & Grain Only / Camcorder
     B[PI_SRC_ROW] = (float)(4 * W); B[PI_DST_ROW] = (float)(4 * W);   // packed rows unless the caller says otherwise
     const float scale = (float)W / 1920.0f;
@@ -112,6 +112,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
             B[PI_PHY_PLIGHT_R + c] = pp.lights[c]; B[PI_PHY_FLASH + c] = pp.flash[c]; B[PI_PHY_PDMIN + c] = pp.dMin[c];
             B[PI_PHY_PEGREY + c] = pp.peGrey[c]; B[PI_PHY_SREF + c] = pp.sref[c]; B[PI_PHY_SSLOPE + c] = pp.sslope[c];
         }
+        B[PI_PHY_PRINT_CONTRAST] = pp.contrast;
         B[PI_PHY_PBLEACH] = pp.bleach; B[PI_PHY_REV] = pp.reversal ? 1.0f : 0.0f; B[PI_PHY_PMONO] = pp.mono ? 1.0f : 0.0f;
         for (int k = 0; k < 9; ++k) { B[PI_PHY_TMAT + k] = pp.T[k]; B[PI_PHY_Q + k] = pp.Q[k]; B[PI_PHY_M + k] = pp.M[k]; }
         B[PI_PHY_PX0] = kMeasPrintX0; B[PI_PHY_PDX] = kMeasPrintDX;
