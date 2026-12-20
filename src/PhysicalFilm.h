@@ -571,7 +571,7 @@ inline void physicalPrintDensity(const PhysPrint& p, float* d) {
         float o[3];
         for (int c = 0; c < 3; ++c) {
             const float pd = p.T[c * 3] * d[0] + p.T[c * 3 + 1] * d[1] + p.T[c * 3 + 2] * d[2];
-            o[c] = physicalCineonCode(pd - p.lights[c] * p.sslope[c] - p.cinGrey[c]);
+            o[c] = physicalCineonCode((p.reversal ? -1.0f : 1.0f) * (pd - p.lights[c] * p.sslope[c] - p.cinGrey[c]));   // a slide's density falls with exposure: the code still rises
         }
         for (int c = 0; c < 3; ++c) d[c] = p.mono ? o[1] : o[c];
         return;

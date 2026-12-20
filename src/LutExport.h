@@ -10,13 +10,14 @@ namespace film {
 
 // A LUT can only hold per-pixel colour: the negative (stock), the lab (colour, contrast, split tone) and the print.
 // Everything that looks at neighbouring pixels or at the frame number (halation, aura, bloom, grain, dust, hair, scratches,
-// gate weave, film breath, acutance) is switched off for the LUT.
+// gate weave, film breath, acutance, the Physical engine's film MTF and interimage diffusion) is switched off for the LUT.
 inline Params lutParams(Params p) {
     p.grainEnable = false; p.grainStreaks = 0.0f;
     p.halEnable = false; p.auraStrength = 0.0f; p.bloomEnable = false;
     p.weaveStyle = 0; p.breathStyle = 0;
     p.dustStyle = 0; p.hairStyle = 0; p.scratchStyle = 0;
     p.fineDetail = 0.0f; p.coarseDetail = 0.0f;
+    p.physicalMtf = 0; p.physicalDirSize = 0.0f;   // Physical engine: film sharpness (MTF) and the interimage diffusion blur neighbouring pixels (the LUT's texels): colour only here
     p.camcSoft = 0.0f; p.camcDetail = 0.0f; p.camcChroma = 0.0f; p.camcNoise = 0.0f; p.camcScan = 0.0f;   // camcorder: tone + colour only
     return p;
 }

@@ -946,6 +946,41 @@ int main(int argc, char** argv) {
         std::printf("Print outputs: Linear, Cineon Film Log, 2383 / 3513DI / Endura in both engines %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
+    // Review fixes (after 1.5.0): a slide film's Cineon output rises with exposure, and the LUT generator holds colour only (the Physical
+    // engine's film MTF / interimage diffusion no longer blur neighbouring LUT texels).
+    {
+        bool ok = true;
+        const int RW = 25;
+        double worstCinGrey = 0, worstLut = 0; int nSlides = 0;
+        for (int s = 0; s < film::kNumStocks; ++s) {
+            const film::MeasuredStock* m = film::physicalMeasured(film::kStocks[s].name);
+            if (!m || !m->reversal) continue;
+            ++nSlides;
+            film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = s; p.grainEnable = false; p.halEnable = false; p.physicalPrintStock = 3;   // Cineon
+            std::vector<float> src((size_t)RW * 4), o((size_t)RW * 4);
+            for (int x = 0; x < RW; ++x) { for (int k = 0; k < 3; ++k) src[4 * x + k] = 0.18f * std::exp2((float)(x - 12) * 0.5f); src[4 * x + 3] = 1.0f; }
+            film::Params q = p; q.physicalMtf = 0; q.physicalDirSize = 0.0f;                  // a ramp row has neighbours: per pixel
+            film::renderFrame(q, src.data(), o.data(), RW, 1);
+            for (int k = 0; k < 3; ++k) worstCinGrey = std::max(worstCinGrey, (double)std::fabs(o[4 * 12 + k] - film::lookCineonCode(0.18f)));
+            for (int x = 1; x < RW; ++x) for (int k = 0; k < 3; ++k) ok &= o[4 * x + k] > o[4 * (x - 1) + k] - 1e-5f;      // rising with exposure
+            ok &= o[4 * 24 + 1] > o[1] + 0.3f;
+        }
+        ok &= nSlides >= 4;
+        for (int e = 0; e < 2; ++e) {
+            film::Params p; p.engineMode = e; p.negStock = e ? 16 : 8; p.grainGauge = 0; p.physicalMtf = 1; p.physicalDir = 0.6f; p.physicalDirSize = 60.0f;
+            const int N = 9; std::vector<float> lut; ok &= film::makeLut(p, N, lut);
+            const film::Params q = film::lutParams(p);
+            for (int b = 0; b < N; b += 2) for (int g = 0; g < N; g += 2) for (int r = 0; r < N; r += 2) {
+                float in[4] = {r / 8.0f, g / 8.0f, b / 8.0f, 1.0f}, out[4];
+                film::renderFrame(q, in, out, 1, 1);        // one pixel: no neighbours at all
+                const size_t k = (((size_t)b * N + g) * N + r) * 3;
+                for (int c = 0; c < 3; ++c) worstLut = std::max(worstLut, (double)std::fabs(std::min(1.0f, std::max(0.0f, out[c])) - lut[k + c]));
+            }
+        }
+        ok &= worstCinGrey < 2e-3 && worstLut < 1e-5;
+        std::printf("review fixes (after 1.5.0): slide Cineon (%d stocks) grey off by %.1e and rising, LUT vs single pixels (Physical + MTF + DIR) %.1e %s\n", nSlides, worstCinGrey, worstLut, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
     // 1.4.1: monotone cubic sensitometric interpolation and physically valid D-min floors.
     {
         bool ok = true;

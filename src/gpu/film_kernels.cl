@@ -909,7 +909,7 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
         } else if (kind == 3) {                                        /* Cineon printing density */
             for (int k = 0; k < 3; ++k) {
                 float pd = P[PI_PHY_TMAT + k * 3] * d[0] + P[PI_PHY_TMAT + k * 3 + 1] * d[1] + P[PI_PHY_TMAT + k * 3 + 2] * d[2];
-                out[k] = cineonCode(pd - P[PI_PHY_PLIGHT_R + k] * P[PI_PHY_SSLOPE + k] - P[PI_CIN_GREY + k]);
+                out[k] = cineonCode((P[PI_PHY_REV] > 0.5f ? -1.0f : 1.0f) * (pd - P[PI_PHY_PLIGHT_R + k] * P[PI_PHY_SSLOPE + k] - P[PI_CIN_GREY + k]));   /* a slide's density falls with exposure: the code still rises */
             }
             if (P[PI_PHY_PMONO] > 0.5f) { out[0] = out[1]; out[2] = out[1]; }
         } else {
