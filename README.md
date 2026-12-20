@@ -144,7 +144,7 @@ Remjet 종류와 아우라.
 | Radius | 0.25 ~ 4 | 1 | 블룸 반경 배율. |
 
 ### Grain
-필름 입자. 위쪽에 Enabled, Style, Gauge, Strength, Saturation이 있고, 하위 그룹 Spatial Characteristics, Tonal Distribution, Channel Mix, Granule Brightness, Dust, Film Damage, Advanced로 나뉩니다. 하위 그룹은 모두 닫힌 채로 시작합니다.
+필름 입자. 위쪽에 Enabled, Style, Gauge, Strength, Size, Saturation이 있고, 하위 그룹 Spatial Characteristics, Tonal Distribution, Channel Mix, Granule Brightness, Dust, Film Damage, Advanced로 나뉩니다. 하위 그룹은 모두 닫힌 채로 시작합니다.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
@@ -153,6 +153,7 @@ Remjet 종류와 아우라.
 | Style (Bleach Bypass) | 메뉴 10개 | Bleach Bypass 30% | Film Stock이 Bleach Bypass일 때만 보입니다(Halation & Grain Only 제외). Bleach Bypass 10% ~ Full(10% 단위). 이때는 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스 은 입자 그레인만 나옵니다(아래 설명). |
 | Gauge | 메뉴 5개 | 35mm | 필름 포맷(8mm / 16mm / 35mm / ff35mm / 65mm). 포맷이 작을수록 입자가 크고 셉니다. Style과 따로 고르며 모든 Style에 적용됩니다. |
 | Strength | 0 ~ 3 | 1 | 그레인 세기. |
+| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. 1.0보다 크면 입자가 또렷하게 커집니다. 1.0은 기본 크기입니다. |
 | Saturation | 0 ~ 2 | 1 | 그레인의 색 양. 1이 기본(약간의 색 입자), 0은 흑백 입자, 2는 색 입자. |
 
 #### Grain > Spatial Characteristics
@@ -196,7 +197,6 @@ Dust가 먼지만 맡게 되어 머리카락과 스크래치는 이 그룹에 �
 #### Grain > Advanced
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
-| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. 1.0보다 크면 입자가 또렷하게 커집니다. 1.0은 기본 크기입니다. |
 | Grain Model | Exposure / Density | Density | Physical density 엔진에서 그레인이 생기는 자리. **Exposure**는 이전처럼 노출에 그레인을 넣고, **Density**는 현상된 네거티브의 농도에 넣습니다(아래 설명). Look-based 엔진, Halation & Grain Only, Camcorder, Print 모드에서는 쓰이지 않아 비활성화됩니다. |
 | Automatic Time Offset | 켜짐/꺼짐 | 켜짐 | 켜면 클립마다 그레인 패턴이 달라지도록 시작 위치를 자동으로 정합니다. 끄면 Time Offset으로 직접 정합니다. |
 | Time Offset | 0 ~ 10000 | 0 | 그레인 패턴의 시작 위치. 자동 오프셋이 꺼져 있을 때만 보입니다. |
@@ -542,7 +542,7 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 ## 14. 변경 내역
 ### 다음 버전
-- **Grain 메뉴 재구성**: Grain 그룹을 Enabled, Style, Gauge, Strength, Saturation으로 줄이고, 나머지를 하위 그룹으로 나눴습니다. 하위 그룹은 Spatial Characteristics(Softness, Roughness, Streaks, Desqueeze), Tonal Distribution(Style, Shadows, Midtones, Highlights), Channel Mix(Red, Green, Blue), Granule Brightness(Bright Granules, Dark Granules), Dust(Enabled, Style, Strength, Dark Dust Mix), Film Damage(Hair, Scratches, Damage Gauge), Advanced(Size, Grain Model, Automatic Time Offset, Time Offset)입니다. More Grain 그룹은 없어졌습니다. 저장 프로젝트 호환성은 고려하지 않았습니다(이전 프로젝트는 새 기본값으로 열립니다).
+- **Grain 메뉴 재구성**: Grain 그룹을 Enabled, Style, Gauge, Strength, Size, Saturation으로 줄이고, 나머지를 하위 그룹으로 나눴습니다. 하위 그룹은 Spatial Characteristics(Softness, Roughness, Streaks, Desqueeze), Tonal Distribution(Style, Shadows, Midtones, Highlights), Channel Mix(Red, Green, Blue), Granule Brightness(Bright Granules, Dark Granules), Dust(Enabled, Style, Strength, Dark Dust Mix), Film Damage(Hair, Scratches, Damage Gauge), Advanced(Grain Model, Automatic Time Offset, Time Offset)입니다. More Grain 그룹은 없어졌습니다. 저장 프로젝트 호환성은 고려하지 않았습니다(이전 프로젝트는 새 기본값으로 열립니다).
   - 새 항목: **Roughness**(거친 장과 고운 장의 섞임을 옮겨 질감만 바꿈), **Dark Granules**(Granule Bright를 밝은 쪽과 어두운 쪽 둘로 나눔), Tonal Distribution **Style**(Simple / Smooth), **Dark Dust Mix**(어두운 먼지 비율). 새 항목은 모두 CPU와 GPU에서 같은 식입니다.
   - 값의 의미가 바뀐 항목: Saturation 0 ~ 2(기본 1), Highlights 기본 0(= 엔진의 0.8배), Channel Mix 0 ~ 3, Dust Strength 0 ~ 2(먼지에만 적용, 머리카락·스크래치는 Film Damage에서 항상 진하기 1), Bright / Dark Granules는 각각 한쪽만 (1 + 값)배.
 - **저조도 톤과 색 수정(Kodak 2383 프린트)**: 어두운 영상에서 Physical density 결과가 들뜨고 붉던 문제를 고쳤습니다.

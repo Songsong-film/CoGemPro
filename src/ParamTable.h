@@ -117,13 +117,14 @@ static const ParamDef kDefs[] = {
     {PT_D, "bloomStrength", "Strength", "grpBloom", 1.0, 0, 2, nullptr},
     {PT_D, "bloomRadius", "Radius", "grpBloom", 1.0, 0.25, 4, nullptr},
 
-    // ---- Grain: Enabled, Style, Gauge, Strength, Saturation; the rest is in sub-groups (1.6.0 menu layout)
+    // ---- Grain: Enabled, Style, Gauge, Strength, Size, Saturation; the rest is in sub-groups (1.6.0 menu layout)
     {PT_B, "grainEnable", "Enabled", "grpGrain", 1, 0, 0, nullptr},
     {PT_C, "grainType", "Style", "grpGrain", 1, 0, 0, GRAIN_TYPES},               // writes grainIso (see changedParam); hidden with the Bleach Bypass stock
     {PT_C, "grainBbStyle", "Style", "grpGrain", 2, 0, 0, GRAIN_BB_STYLES},        // only shown (and used) with the Bleach Bypass stock
     {PT_C, "grainHgStyle", "Style", "grpGrain", 1, 0, 0, GRAIN_HG_STYLES},        // only shown (and used) in Halation & Grain Only
     {PT_C, "grainFormat", "Gauge", "grpGrain", 2, 0, 0, GAUGES},                  // writes grainGauge
     {PT_D, "grainStrength", "Strength", "grpGrain", 1.0, 0, 3, nullptr},
+    {PT_D, "grainSize", "Size", "grpGrain", 1.0, 0.25, 4, nullptr},                // manual grain size multiplier (was under Advanced up to 1.5.x)
     {PT_D, "grainSaturation", "Saturation", "grpGrain", 1.0, 0, 2, nullptr},      // grainSat = Saturation / 2 (1 = the default colour amount 0.5)
     // ---- Spatial Characteristics
     {PT_D, "grainSoftness", "Softness", "grpGrainSpatial", 0.0, -1, 1, nullptr},  // 0 = the default softness (grainSoft 0.5)
@@ -152,7 +153,6 @@ static const ParamDef kDefs[] = {
     {PT_C, "scratchStyle", "Scratches", "grpGrainDamage", 0, 0, 0, "Off|Light|Normal|Heavy"},
     {PT_C, "damageGauge", "Damage Gauge", "grpGrainDamage", 2, 0, 0, GAUGES},
     // ---- Advanced
-    {PT_D, "grainSize", "Size", "grpGrainAdv", 1.0, 0.25, 4, nullptr},
     // 1.5.0, physical engine only: where the grain forms. Exposure = noise on the exposure before the negative (up to 1.4.1);
     // Density = on the developed negative's density (the default)
     {PT_C, "grainModel", "Grain Model", "grpGrainAdv", 1, 0, 0, "Exposure|Density"},
