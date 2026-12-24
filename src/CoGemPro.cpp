@@ -1,5 +1,6 @@
 // CoGem Pro - OpenFX image effect (CPU, float RGBA)
 // Built on the OpenFX Support C++ library. All image processing lives in FilmEngine.h.
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -12,6 +13,7 @@
 #include "FilmEngine.h"
 #include "ParamTable.h"
 #include "ParamRead.h"
+#include "UiState.h"
 #include "LutExport.h"
 #include "Version.h"
 #include "GpuBackends.h"
@@ -28,6 +30,53 @@
 #define kPluginVersionMajor OPENFILM_VERSION_MAJOR
 #define kPluginVersionMinor OPENFILM_VERSION_MINOR
 
+// ---------------------------------------------------------------- parameter handles
+// Every value parameter of the table, fetched once when the instance is created and then found by name without asking the
+// Support library again (it builds a std::string and searches a map on every fetch). The names are the table's.
+class ParamHandles {
+public:
+    void fetch(OFX::ImageEffect& fx) {
+        items_.clear();
+        for (size_t i = 0; i < film::kNumDefs; ++i) {
+            const film::ParamDef& d = film::kDefs[i];
+            Item it; it.def = &d;
+            if (d.type == film::PT_D) it.param = it.d = fx.fetchDoubleParam(d.name);
+            else if (d.type == film::PT_B) it.param = it.b = fx.fetchBooleanParam(d.name);
+            else if (d.type == film::PT_C) it.param = it.c = fx.fetchChoiceParam(d.name);
+            else continue;                                       // buttons and text are fetched where they are used
+            items_.push_back(it);
+        }
+        std::sort(items_.begin(), items_.end(), [](const Item& x, const Item& y) { return std::strcmp(x.def->name, y.def->name) < 0; });
+    }
+    OFX::DoubleParam& d(const char* n) const { return *need(find(n).d); }
+    OFX::BooleanParam& b(const char* n) const { return *need(find(n).b); }
+    OFX::ChoiceParam& c(const char* n) const { return *need(find(n).c); }
+    int choice(const char* n) const { int v = 0; c(n).getValue(v); return v; }
+    bool boolean(const char* n) const { bool v = false; b(n).getValue(v); return v; }
+
+    struct Item {
+        const film::ParamDef* def = nullptr;
+        OFX::ValueParam* param = nullptr;                        // the same parameter as d, b or c
+        OFX::DoubleParam* d = nullptr; OFX::BooleanParam* b = nullptr; OFX::ChoiceParam* c = nullptr;
+        double get() const {
+            if (d) { double v = 0; d->getValue(v); return v; }
+            if (b) { bool v = false; b->getValue(v); return v ? 1.0 : 0.0; }
+            int v = 0; c->getValue(v); return v;
+        }
+        void set(double v) const { if (d) d->setValue(v); else if (b) b->setValue(v != 0); else c->setValue((int)v); }
+    };
+    const std::vector<Item>& all() const { return items_; }
+    const Item& find(const char* n) const {
+        const auto it = std::lower_bound(items_.begin(), items_.end(), n, [](const Item& x, const char* name) { return std::strcmp(x.def->name, name) < 0; });
+        if (it == items_.end() || std::strcmp(it->def->name, n) != 0) OFX::throwSuiteStatusException(kOfxStatErrUnknown);
+        return *it;
+    }
+
+private:
+    template <class T> static T* need(T* p) { if (!p) OFX::throwSuiteStatusException(kOfxStatErrBadHandle); return p; }   // asked for with another type
+    std::vector<Item> items_;                                    // sorted by name
+};
+
 // ---------------------------------------------------------------- effect
 
 class FilmEmulator : public OFX::ImageEffect {
@@ -35,7 +84,8 @@ public:
     explicit FilmEmulator(OfxImageEffectHandle h) : OFX::ImageEffect(h) {
         dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
-        fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
+        params_.fetch(*this);
+        lastLook_ = params_.choice("lookPreset");                // the Look that is already applied (saved project / new instance)
         if (lastLook_ == 0 && isNewInstance()) startOnDefaultLook();
         updateEnabled();
     }
@@ -44,124 +94,35 @@ public:
     // not changed, so a project that the host saved without its default values opens as before (see kDefaultLook in ParamTable.h).
     bool isNewInstance() {
         return film::allAtDefaults([&](const film::ParamDef& d, double& v) {
-            if (d.type == film::PT_D) { OFX::DoubleParam* p = fetchDoubleParam(d.name); if (p->getNumKeys()) return false; p->getValue(v); }
-            else if (d.type == film::PT_B) { OFX::BooleanParam* p = fetchBooleanParam(d.name); if (p->getNumKeys()) return false; bool b = false; p->getValue(b); v = b; }
-            else { OFX::ChoiceParam* p = fetchChoiceParam(d.name); if (p->getNumKeys()) return false; int c = 0; p->getValue(c); v = c; }
+            const ParamHandles::Item& it = params_.find(d.name);
+            if (it.param->getNumKeys()) return false;
+            v = it.get();
             return true;
         });
     }
     void startOnDefaultLook() {
         lastLook_ = film::kDefaultLook;                           // first, so the menu change below is not taken as a new pick
-        fetchChoiceParam("lookPreset")->setValue(film::kDefaultLook);
+        params_.c("lookPreset").setValue(film::kDefaultLook);
         applyLookValues(film::kDefaultLook);
     }
 
-    // Halation & Grain Only works in Rec.709 (gamma 2.4): the Source menu is not used in that mode; Print hides it (see below)
+    // Grey out / hide the controls that do nothing with the current menus (rules: UiState.h). Everything is written once, when the
+    // instance is created; after that only what changed, so a menu change does not make the host refresh every control.
     void updateEnabled() {
-        int mode = 0;
-        fetchChoiceParam("mode")->getValue(mode);
-        fetchChoiceParam("srcMenu")->setEnabled(mode != film::MODE_HG_ONLY);
-        // Print reads the Negative mode's output (DaVinci Intermediate), so its Source menu is not shown
-        fetchChoiceParam("srcMenu")->setIsSecret(mode == film::MODE_PRINT_ONLY);
-        int engine = 0; fetchChoiceParam("engineMode")->getValue(engine);
-        const bool engineUsed = mode != film::MODE_HG_ONLY && mode != film::MODE_CAMCORDER;
-        const bool physical = engine == 1 && engineUsed;
-        int printStock = 0; fetchChoiceParam("physicalPrintStock")->getValue(printStock);
-        int printSystem = 0; fetchChoiceParam("printSystem")->getValue(printSystem);
-        fetchChoiceParam("engineMode")->setEnabled(engineUsed);
-        // Halation & Grain Only and Camcorder have no film stock, lab or print stage: Stock, Lab and Print are greyed out there
-        fetchChoiceParam("stockMenu")->setEnabled(engineUsed);
-        // physical: the negative controls act in Full / Negative, the print / scan controls in Full / Print
-        const bool physNeg = physical && mode != film::MODE_PRINT_ONLY, physPrint = physical && mode != film::MODE_NEG_ONLY;
-        fetchDoubleParam("physicalExposure")->setEnabled(physNeg);
-        fetchDoubleParam("physicalNegContrast")->setEnabled(physNeg);
-        fetchChoiceParam("physicalPrintStock")->setEnabled(physPrint);
-        fetchDoubleParam("physicalPrintExposure")->setEnabled(physPrint);
-        // Print Contrast, Preflash and Print Bleach Bypass act on a print film only (not the scan / Linear / Cineon outputs)
-        const bool printFilm = film::physicalOutKind(printStock) == film::PHYS_OUT_PRINT;
-        fetchDoubleParam("physicalPrintContrast")->setEnabled(physPrint && printFilm);
-        fetchChoiceParam("physicalMtf")->setEnabled(physNeg);
-        fetchDoubleParam("physicalDir")->setEnabled(physNeg);
-        fetchDoubleParam("physicalDirSize")->setEnabled(physNeg);
-        fetchDoubleParam("physicalNegBleach")->setEnabled(physNeg);
-        fetchDoubleParam("physicalPreflash")->setEnabled(physPrint && printFilm);
-        fetchDoubleParam("physicalPrintBleach")->setEnabled(physPrint && printFilm);
-        fetchChoiceParam("grainModel")->setEnabled(physNeg);              // the Look-based engine always has exposure grain
-        fetchDoubleParam("gamutComp")->setEnabled(engineUsed && !physical);
-        for (size_t i = 0; i < film::kNumDefs; ++i) {
-            if (!film::kDefs[i].group) continue;
-            const bool inLab = std::strcmp(film::kDefs[i].group, "grpLab") == 0;
-            const bool inPrint = std::strcmp(film::kDefs[i].group, "grpPrint") == 0;
-            if (inLab) {   // physical: only the printer lights (and their direction) act, at the print / scan, and Push/Pull (development)
-                const char* n = film::kDefs[i].name;
-                const bool light = !std::strcmp(n, "pLightR") || !std::strcmp(n, "pLightG") || !std::strcmp(n, "pLightB") || !std::strcmp(n, "printerInvert");
-                // Halation & Grain Only still scales the halation by Push/Pull (pushHal), so that one stays active there
-                const bool push = !std::strcmp(n, "pushPull");
-                const bool on = engineUsed ? (!physical || (light && physPrint) || (push && physNeg)) : (push && mode == film::MODE_HG_ONLY);
-                if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(n)->setEnabled(on);
-                else if (film::kDefs[i].type == film::PT_B) fetchBooleanParam(n)->setEnabled(on);
-            }
-            if (inPrint) {   // System picks the output; Style and the curve controls shape the Cinema / Telecine curve only
-                const bool system = !std::strcmp(film::kDefs[i].name, "printSystem");
-                const bool on = engineUsed && !physical && (system || film::lookOutKind(printSystem) == film::LOOK_OUT_CURVE);
-                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(on);
-                else if (film::kDefs[i].type == film::PT_D) fetchDoubleParam(film::kDefs[i].name)->setEnabled(on);
-            }
+        film::UiInputs in;
+        in.mode = params_.choice("mode"); in.engineMode = params_.choice("engineMode");
+        in.printStock = params_.choice("physicalPrintStock"); in.printSystem = params_.choice("printSystem");
+        in.stockMenu = params_.choice("stockMenu");
+        in.grainAutoTime = params_.boolean("grainAutoTime"); in.dustEnable = params_.boolean("dustEnable");
+        const std::vector<ParamHandles::Item>& items = params_.all();
+        const bool first = shown_.empty();
+        if (first) shown_.resize(items.size());
+        for (size_t i = 0; i < items.size(); ++i) {
+            const film::ParamUi u = film::paramUi(*items[i].def, in);
+            if (first || shown_[i].enabled != u.enabled) items[i].param->setEnabled(u.enabled);
+            if (first || shown_[i].secret != u.secret) items[i].param->setIsSecret(u.secret);
+            shown_[i] = u;
         }
-        // groups a mode does not use: Halation & Grain Only has no camera stage and writes the Source encoding (no Display);
-        // Camcorder has no film stages (halation, bloom, grain, dust, weave, breath, acutance)
-        {
-            static const char* const kHgUnused[] = {"grpCamera", "grpDisplay"};
-            static const char* const kCamcUnused[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpGrainSpatial", "grpGrainTone", "grpGrainChan", "grpGrainGranule", "grpDust", "grpGrainDamage", "grpGrainAdv", "grpWeave", "grpAcutance"};
-            auto inList = [](const char* g, const char* const* list, size_t n) { for (size_t k = 0; k < n; ++k) if (!std::strcmp(g, list[k])) return true; return false; };
-            for (size_t i = 0; i < film::kNumDefs; ++i) {
-                const char* g = film::kDefs[i].group;
-                if (!g) continue;
-                const bool hgOff = inList(g, kHgUnused, sizeof(kHgUnused) / sizeof(kHgUnused[0]));
-                const bool camcOff = inList(g, kCamcUnused, sizeof(kCamcUnused) / sizeof(kCamcUnused[0]));
-                if (!hgOff && !camcOff) continue;
-                const bool on = !((hgOff && mode == film::MODE_HG_ONLY) || (camcOff && mode == film::MODE_CAMCORDER));
-                setDefEnabled(i, on);
-            }
-        }
-        // Cineon Film Log is written as code values (no Output encoding); Linear takes only the Output's primaries (no HDR Unroll)
-        if (engineUsed && mode != film::MODE_NEG_ONLY) {
-            const int kind = physical ? film::physicalOutKind(printStock)
-                                      : (film::lookOutKind(printSystem) == film::LOOK_OUT_LINEAR ? film::PHYS_OUT_LINEAR
-                                         : film::lookOutKind(printSystem) == film::LOOK_OUT_CINEON ? film::PHYS_OUT_CINEON : film::PHYS_OUT_PRINT);
-            fetchChoiceParam("display")->setEnabled(kind != film::PHYS_OUT_CINEON);
-            fetchDoubleParam("hdrUnroll")->setEnabled(kind != film::PHYS_OUT_CINEON && kind != film::PHYS_OUT_LINEAR);
-        }
-        // the Camcorder controls only act in Mode = Camcorder
-        for (size_t i = 0; i < film::kNumDefs; ++i)
-            if (film::kDefs[i].group && std::strcmp(film::kDefs[i].group, "grpCamc") == 0) {
-                if (film::kDefs[i].type == film::PT_C) fetchChoiceParam(film::kDefs[i].name)->setEnabled(mode == film::MODE_CAMCORDER);
-                else fetchDoubleParam(film::kDefs[i].name)->setEnabled(mode == film::MODE_CAMCORDER);
-            }
-        bool autoTime = true, dustOn = false;
-        {   // Grain Style: the Bleach Bypass stock has its own Style menu (Bleach Bypass 10% .. Full) in place of 50D / 250D / 500T
-            int stockMenu = 0; fetchChoiceParam("stockMenu")->getValue(stockMenu);
-            const int stock = film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, stockMenu);
-            const bool bb = film::grainUsesBleach(mode, stock), hg = mode == film::MODE_HG_ONLY;   // H&G Only: one menu with both
-            fetchChoiceParam("grainIso")->setIsSecret(bb || hg);
-            fetchChoiceParam("grainBbStyle")->setIsSecret(!bb);
-            fetchChoiceParam("grainHgStyle")->setIsSecret(!hg);
-        }
-        fetchBooleanParam("grainAutoTime")->getValue(autoTime);
-        fetchDoubleParam("grainTimeOffset")->setIsSecret(autoTime);        // the manual offset only matters when the automatic one is off
-        fetchBooleanParam("dustEnable")->getValue(dustOn);
-        {   // Dust: Style, Strength and Dark Dust Mix are greyed out while Enabled is off
-            const bool on = dustOn && mode != film::MODE_CAMCORDER;
-            fetchChoiceParam("dustLevel")->setEnabled(on);
-            fetchDoubleParam("dustStrength")->setEnabled(on);
-            fetchDoubleParam("dustDarkMix")->setEnabled(on);
-        }
-    }
-    void setDefEnabled(size_t i, bool on) {
-        const film::ParamDef& d = film::kDefs[i];
-        if (d.type == film::PT_D) fetchDoubleParam(d.name)->setEnabled(on);
-        else if (d.type == film::PT_B) fetchBooleanParam(d.name)->setEnabled(on);
-        else if (d.type == film::PT_C) fetchChoiceParam(d.name)->setEnabled(on);
     }
 
     void render(const OFX::RenderArguments& args) override {
@@ -244,43 +205,32 @@ public:
 
     film::Params currentParams(double t, uint32_t seed) {
         return film::paramsFrom(
-            [&](const char* n) { return fetchDoubleParam(n)->getValueAtTime(t); },
-            [&](const char* n) { return fetchBooleanParam(n)->getValueAtTime(t); },
-            [&](const char* n) { int v = 0; fetchChoiceParam(n)->getValueAtTime(t, v); return v; },
+            [&](const char* n) { return params_.d(n).getValueAtTime(t); },
+            [&](const char* n) { return params_.b(n).getValueAtTime(t); },
+            [&](const char* n) { int v = 0; params_.c(n).getValueAtTime(t, v); return v; },
             t, seed);
     }
 
     // write a Look's values into the real parameters (parameters that carry keyframes are left alone)
     void applyLookValues(int idx) {
         if (idx <= 0 || idx >= film::kNumLooks) return;
-        for (const film::LookSet* s = film::kLooks[idx]; s && s->name; ++s) {
-            const char* name = film::lookParamName(s->name);     // a Look names the stock / source by the engine's number
-            const double v = film::lookParamValue(s->name, s->v);
-            for (size_t i = 0; i < film::kNumDefs; ++i) {
-                if (std::strcmp(film::kDefs[i].name, name) != 0) continue;
-                if (film::kDefs[i].type == film::PT_D) {
-                    OFX::DoubleParam* p = fetchDoubleParam(name);
-                    if (p->getNumKeys() == 0) p->setValue(v);
-                } else if (film::kDefs[i].type == film::PT_B) {
-                    OFX::BooleanParam* p = fetchBooleanParam(name);
-                    if (p->getNumKeys() == 0) p->setValue(v != 0);
-                } else if (film::kDefs[i].type == film::PT_C) {
-                    OFX::ChoiceParam* p = fetchChoiceParam(name);
-                    if (p->getNumKeys() == 0) p->setValue((int)v);
-                }
+        applyingLook_ = true;                                    // the host may report each value set here: update the controls once, at the end
+        try {
+            for (const film::LookSet* s = film::kLooks[idx]; s && s->name; ++s) {
+                const ParamHandles::Item& it = params_.find(film::lookParamName(s->name));      // a Look names the stock / source by the engine's number
+                if (it.param->getNumKeys() == 0) it.set(film::lookParamValue(s->name, s->v));
             }
-        }
+        } catch (...) { applyingLook_ = false; throw; }
+        applyingLook_ = false;
         updateEnabled();
     }
 
     // "< Previous Look" / "Next Look >": step through the Look menu (entry 0, Custom, is skipped) and apply the Look
     void stepLook(int dir) {
-        int idx = 0;
-        fetchChoiceParam("lookPreset")->getValue(idx);
-        const int next = film::nextLookIndex(idx, dir, film::kNumLooks);
+        const int next = film::nextLookIndex(params_.choice("lookPreset"), dir, film::kNumLooks);
         beginEditBlock(dir > 0 ? "Next Look" : "Previous Look");
-        fetchChoiceParam("lookPreset")->setValue(next);
-        lastLook_ = next;
+        lastLook_ = next;                                        // first, so the menu change below is not taken as a new pick
+        params_.c("lookPreset").setValue(next);
         applyLookValues(next);
         endEditBlock();
     }
@@ -307,9 +257,7 @@ public:
     }
     void generateLut(double t) {
         const film::Params P = currentParams(t, 1u);
-        int sizeIdx = 1, look = 0;
-        fetchChoiceParam("lutSize")->getValue(sizeIdx);
-        fetchChoiceParam("lookPreset")->getValue(look);
+        const int sizeIdx = params_.choice("lutSize"), look = params_.choice("lookPreset");
         const int N = film::lutSizeFromIndex(sizeIdx);
         std::string msg;
         std::vector<float> lut;
@@ -346,16 +294,14 @@ public:
         // changes. Setting the menu to Custom applies nothing (Custom writes no values).
         if (args.reason == OFX::eChangeUserEdit && lastLook_ > 0 && film::editMakesLookCustom(name.c_str())) {
             lastLook_ = 0;
-            OFX::ChoiceParam* lp = fetchChoiceParam("lookPreset");
-            if (lp->getNumKeys() == 0) lp->setValue(0);
+            OFX::ChoiceParam& lp = params_.c("lookPreset");
+            if (lp.getNumKeys() == 0) lp.setValue(0);
         }
-        if (name == "srcMenu" || name == "stockMenu" || name == "mode" || name == "engineMode" || name == "physicalPrintStock" ||
-            name == "printSystem" || name == "grainAutoTime" || name == "dustEnable") { updateEnabled(); return; }
+        if (film::changesUi(name.c_str())) { if (!applyingLook_) updateEnabled(); return; }
         if (name == "lookPrev" || name == "lookNext") { if (args.reason == OFX::eChangeUserEdit) stepLook(name == "lookNext" ? 1 : -1); return; }
         if (name == "lutGenerate") { if (args.reason == OFX::eChangeUserEdit) generateLut(args.time); return; }
         if (name != "lookPreset") return;
-        int idx = 0;
-        fetchChoiceParam("lookPreset")->getValue(idx);
+        const int idx = params_.choice("lookPreset");
         const int prev = lastLook_;
         lastLook_ = idx;
         if (args.reason != OFX::eChangeUserEdit || idx == prev) return;
@@ -367,6 +313,9 @@ public:
 
 private:
     OFX::Clip *dstClip_, *srcClip_;
+    ParamHandles params_;
+    std::vector<film::ParamUi> shown_;   // what updateEnabled() last wrote, in the order of params_.all()
+    bool applyingLook_ = false;
     int lastLook_ = 0;                   // Look menu value that is currently applied
 };
 

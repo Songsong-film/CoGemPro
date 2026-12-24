@@ -50,15 +50,16 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 **설치 프로그램**: Windows는 Inno Setup 설치 후 `iscc installer\windows\CoGemPro.iss`, macOS는 `./installer/macos/build_pkg.sh`(배포용은 Developer ID 서명과 공증 필요), Linux는 `./installer/linux/build_deb.sh`. 세 OS를 한 번에: 이 폴더를 GitHub에 올리면 `.github/workflows/build.yml`이 각 OS에서 빌드와 테스트를 하고 설치 프로그램을 Artifacts로 올립니다. 코드 서명은 `docs/SIGNING.md`를 보세요. `v1.5.0`처럼 `src/Version.h`와 같은 번호의 태그를 올리면 같은 워크플로가 세 설치 파일을 GitHub Release로 올립니다(`git tag v1.5.0 && git push origin v1.5.0`, 아직 실제 태그로 시험하지 않음).
 
-**테스트**(저장소 폴더에서 실행, OpenFX 불필요)
+**테스트**(저장소 폴더에서 실행, 마지막 플러그인 테스트만 OpenFX SDK와 빌드 결과가 필요)
 ```
 g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_engine.cpp -o t && ./t
 g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_gpu.cpp -o tg -ldl && ./tg
 g++ -std=c++14 -O2 -pthread -Itests tests/test_fuzz.cpp -o tf -ldl && ./tf 150 1   # 무작위 파라미터 검사
 bash tests/run_dialect_tests.sh
 bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라이버)
+bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents/*/CoGemPro.ofx   # Linux / macOS: 빌드한 플러그인(OpenFX SDK 필요)
 ```
-엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, Physical Film Engine의 농도 단조성과 전체 렌더 경로, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). 무작위 검사(`tests/test_fuzz.cpp`)는 무작위 파라미터 조합으로 CPU와 에뮬레이션한 GPU 결과, LUT와 한 픽셀 렌더, 회색 램프의 단조성을 확인합니다(2026-12 코드 리뷰에서 오류 3건을 찾은 방법이며 Linux CI에서 실행). 모든 슬라이더를 끝값에 놓은 조합은 부동소수 오차만으로 CPU와 GPU가 달라져 `FUZZ_EXTREME=1`일 때만 만듭니다. CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다.
+엔진 테스트는 색 처리 항등성, 스레드 간 결과 일치, 로그 커브, 그레인(크기, 부드러움, 프레임 간 상관), 할레이션 모양, 메뉴 구성, 룩, LUT, Physical Film Engine의 농도 단조성과 전체 렌더 경로, 버전 일치 등을 확인합니다. GPU 테스트는 GPU 없이 커널을 CPU에서 실행해 엔진 결과와 비교하고, 변환 테스트는 CUDA와 Metal 변환본으로 같은 일을 합니다(Windows CI에서는 둘 다 건너뜁니다). 무작위 검사(`tests/test_fuzz.cpp`)는 무작위 파라미터 조합으로 CPU와 에뮬레이션한 GPU 결과, LUT와 한 픽셀 렌더, 회색 램프의 단조성을 확인합니다(2026-12 코드 리뷰에서 오류 3건을 찾은 방법이며 Linux CI에서 실행). 모든 슬라이더를 끝값에 놓은 조합은 부동소수 오차만으로 CPU와 GPU가 달라져 `FUZZ_EXTREME=1`일 때만 만듭니다. CUDA 대체 경로 테스트는 가짜 드라이버와 NVRTC로 아키텍처 폴백, NVRTC가 없을 때의 CPU 처리, 리소스 해제를 확인합니다. 플러그인 테스트(`tests/ofx_mock/`)는 빌드한 `CoGemPro.ofx`를 가짜 OpenFX 호스트에 올려 새 인스턴스와 저장된 프로젝트의 시작 상태, 모든 Look의 적용, Stock 변경 시 Custom 전환, 이전 / 다음 Look, 비활성·숨김 컨트롤, CPU 렌더 결과(줄 여백이 있는 버퍼 포함), LUT Generator를 확인합니다. 가짜 호스트이므로 Resolve 고유의 동작은 따로 확인해야 합니다.
 
 **속도 측정**: `g++ -std=c++14 -O2 -pthread tests/bench_engine.cpp -o bench && ./bench 3840 2160` 은 대표 설정 9가지(두 엔진, 데이터시트 스톡, 흑백, 그레인 모델, 프린트 출력)의 CPU 프레임 시간과 출력 해시를 보여 줍니다. 최적화 전후로 해시가 같으면 결과가 비트 단위로 같습니다(`OPENFILM_THREADS=1`이면 시간이 더 안정적입니다).
 
@@ -66,10 +67,14 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 **필름 데이터 다시 만들기(1.4.0)**: `src/FilmProfiles.h`는 손으로 고치지 않고 `tools/filmdata/`에서 만듭니다. 데이터시트 PDF(주소는 `tools/filmdata/sources.py`)를 한 폴더에 받은 뒤 `pip install pymupdf colour-science scipy pillow` → `python3 -I tools/filmdata/extract.py <PDF 폴더>`(곡선 추출, `tools/filmdata/data/*.json`) → `python3 -I tools/filmdata/gen.py`(행렬 계산과 헤더 생성). 새 스톡은 `sources.py`에 차트 위치를, `stocks.py`에 스톡 이름과 광원을 넣습니다.
 
-**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
+**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/UiState.h`(메뉴에 따른 컨트롤 활성·숨김 규칙), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
 ### 다음 버전
+- **플러그인 연결부 정리(CoGemPro.cpp)**: 렌더 결과는 바뀌지 않습니다.
+  - 파라미터를 인스턴스를 만들 때 한 번만 찾아 두고 씁니다. 컨트롤 활성·숨김 규칙은 호스트 없이 시험할 수 있게 `src/UiState.h`로 옮겼고, 메뉴를 바꾸면 달라진 컨트롤만 호스트에 알립니다. Look을 고르면 값을 다 쓴 뒤 한 번만 갱신합니다(전에는 바뀐 값마다 갱신).
+  - 오류 수정: Grain Model은 Physical density의 네거티브 단계가 있을 때만 쓰이는데, 쓰이지 않는 Look-based 엔진과 Print, Halation & Grain Only 모드에서도 활성으로 보였습니다. 이제 비활성으로 표시됩니다.
+  - 빌드한 플러그인을 가짜 OpenFX 호스트에서 시험하는 테스트를 추가했습니다(`tests/run_plugin_tests.sh`, Linux와 macOS CI에서 실행).
 - **메뉴 정리(이중 파라미터 제거)**: Source, Stock, Grain Style / Gauge, Dust가 "보이는 메뉴 + 숨겨진 이전 파라미터" 두 개씩으로 되어 있던 것을 파라미터 하나로 줄였습니다. 저장된 프로젝트 호환이 필요 없어서, 숨겨진 파라미터 12개(Source / Stock / Grain Gauge / ISO / Style / Dust의 (old)와 예전 슬라이더 범위)와 이를 맞추던 코드(CoGemPro.cpp의 동기화 약 100줄)를 없앴습니다.
   - Source와 Stock 메뉴는 정렬된 순서가 그대로 파라미터 값이고, 엔진의 번호는 `ParamRead.h`에서 한 번 바꿔 읽습니다. Look 프리셋은 엔진 번호 그대로 두고 적용할 때만 메뉴 위치로 바꿉니다(`lookParamName` / `lookParamValue`).
   - Grain Style / Gauge는 `grainIso` / `grainGauge` 하나씩, Dust는 `dustEnable` + `dustLevel`(엔진이 쓰는 dust 값은 읽을 때 계산)입니다. Halation & Grain Only의 Style 메뉴는 이제 일반 Style 메뉴와 값을 따로 가집니다(전에는 서로 따라갔습니다).

@@ -5,12 +5,14 @@
 #include "../src/Version.h"
 #include "../src/ParamTable.h"
 #include "../src/ParamRead.h"
+#include "../src/UiState.h"
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 using namespace film;
@@ -90,6 +92,36 @@ int main(int argc, char** argv) {
         }
         std::printf("param table check: %s (%zu params, default mode=%d)\n", missing ? "FAIL" : "OK", film::kNumDefs, P.mode);
         fails += missing;
+    }
+    // 0b) greyed-out / hidden controls (UiState.h): one line per rule, written out here rather than taken from the code
+    {
+        struct Rule { int mode, engine, print, system; const char* on; const char* off; };      // the menus, then the controls that must be active / greyed out
+        const Rule rules[] = {
+            {film::MODE_FULL, 1, 0, 0, "srcMenu stockMenu physicalMtf physicalPrintStock physicalPrintContrast physicalPrintBleach pLightR pushPull grainModel hdrUnroll halStrength", "gamutComp printSystem pTone camcStyle"},
+            {film::MODE_FULL, 1, 1, 0, "physicalPrintStock physicalPrintExposure physicalMtf", "physicalPrintContrast physicalPreflash physicalPrintBleach"},   // a scan has no print film
+            {film::MODE_FULL, 0, 0, 0, "gamutComp pLightR pushPull printSystem pTone", "grainModel physicalMtf physicalPrintStock camcStyle"},
+            {film::MODE_FULL, 0, 0, 4, "printSystem", "pTone grainModel"},                                                              // a measured print has its own curve
+            {film::MODE_NEG_ONLY, 1, 0, 0, "physicalMtf pushPull grainModel", "physicalPrintStock physicalPrintContrast pLightR"},
+            {film::MODE_PRINT_ONLY, 1, 0, 0, "physicalPrintStock physicalPrintContrast pLightR", "physicalMtf pushPull grainModel"},
+            {film::MODE_HG_ONLY, 1, 0, 0, "halStrength grainStrength pushPull", "srcMenu engineMode stockMenu physicalMtf physicalPrintStock pLightR printSystem camExposure hdrUnroll grainModel camcStyle"},
+            {film::MODE_CAMCORDER, 1, 0, 0, "srcMenu camExposure hdrUnroll camcStyle", "engineMode stockMenu physicalMtf pushPull printSystem halStrength grainStrength grainModel dustEnable dustLevel"},
+        };
+        bool ok = true;
+        auto ui = [&](const std::string& n, const film::UiInputs& in) -> film::ParamUi {
+            for (size_t i = 0; i < film::kNumDefs; ++i) if (n == film::kDefs[i].name) return film::paramUi(film::kDefs[i], in);
+            std::printf("  unknown control %s\n", n.c_str()); ok = false; return {}; };
+        for (const Rule& r : rules) {
+            film::UiInputs in; in.mode = r.mode; in.engineMode = r.engine; in.printStock = r.print; in.printSystem = r.system; in.dustEnable = true;
+            for (int want = 0; want < 2; ++want) { std::istringstream names(want ? r.on : r.off); std::string n;
+                while (names >> n) if (ui(n, in).enabled != (want != 0)) { std::printf("  %s: mode %d engine %d print %d system %d should be %s\n", n.c_str(), r.mode, r.engine, r.print, r.system, want ? "active" : "greyed out"); ok = false; } }
+        }
+        film::UiInputs in;                                                               // hidden: one Grain Style menu at a time, the manual time offset, Source in Print
+        ok &= !ui("grainIso", in).secret && ui("grainBbStyle", in).secret && ui("grainHgStyle", in).secret && ui("grainTimeOffset", in).secret && !ui("srcMenu", in).secret;
+        in.grainAutoTime = false; ok &= !ui("grainTimeOffset", in).secret;
+        in.mode = film::MODE_HG_ONLY; ok &= ui("grainIso", in).secret && !ui("grainHgStyle", in).secret;
+        in.mode = film::MODE_PRINT_ONLY; ok &= ui("srcMenu", in).secret;
+        in.dustEnable = false; ok &= !ui("dustLevel", in).enabled;
+        std::printf("greyed-out / hidden controls %s\n", ok ? "OK" : "FAIL"); if (!ok) ++fails;
     }
 
     // 1) H&G Only must be an identity when halation/grain/weave/acutance are all off, for every source space

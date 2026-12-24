@@ -77,6 +77,10 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash tests/run_cuda_mock_tests.sh
+      - name: Plug-in test (built plug-in in a mock OpenFX host, Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash tests/run_plugin_tests.sh openfx build/CoGemPro.ofx.bundle/Contents/*/CoGemPro.ofx
 
       # ---------------------------------------------------------------- macOS
       - name: Import signing certificate (macOS)
