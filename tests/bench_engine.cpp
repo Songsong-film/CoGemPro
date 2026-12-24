@@ -19,7 +19,12 @@ struct Ov { const char* name; double v; };
 // UI defaults (kDefs) with some values replaced, read through paramsFrom() like the plug-in does
 static Params paramsWith(const std::vector<Ov>& ov, double time) {
     auto val = [&](const char* n) -> double {
-        for (size_t i = 0; i < ov.size(); ++i) if (!std::strcmp(ov[i].name, n)) return ov[i].v;
+        for (size_t i = 0; i < ov.size(); ++i) {
+            if (!std::strcmp(ov[i].name, n)) return ov[i].v;
+            if (!std::strcmp(n, "stockMenu") && !std::strcmp(ov[i].name, "negStock")) return lookParamValue("negStock", ov[i].v);   // the cases name the stock by the engine's number
+            if (!std::strcmp(n, "dustEnable") && !std::strcmp(ov[i].name, "dustStyle")) return ov[i].v > 0;                        // and the dust by the engine's style (1..5)
+            if (!std::strcmp(n, "dustLevel") && !std::strcmp(ov[i].name, "dustStyle")) return ov[i].v;
+        }
         for (size_t i = 0; i < kNumDefs; ++i) if (!std::strcmp(kDefs[i].name, n)) return kDefs[i].def;
         return 0.0;
     };

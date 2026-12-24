@@ -66,10 +66,14 @@ bash tests/run_cuda_mock_tests.sh     # Linux: CUDA 대체 경로(가짜 드라�
 
 **필름 데이터 다시 만들기(1.4.0)**: `src/FilmProfiles.h`는 손으로 고치지 않고 `tools/filmdata/`에서 만듭니다. 데이터시트 PDF(주소는 `tools/filmdata/sources.py`)를 한 폴더에 받은 뒤 `pip install pymupdf colour-science scipy pillow` → `python3 -I tools/filmdata/extract.py <PDF 폴더>`(곡선 추출, `tools/filmdata/data/*.json`) → `python3 -I tools/filmdata/gen.py`(행렬 계산과 헤더 생성). 새 스톡은 `sources.py`에 차트 위치를, `stocks.py`에 스톡 이름과 광원을 넣습니다.
 
-**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기와 이전 값 대응), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
+**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
 ### 다음 버전
+- **메뉴 정리(이중 파라미터 제거)**: Source, Stock, Grain Style / Gauge, Dust가 "보이는 메뉴 + 숨겨진 이전 파라미터" 두 개씩으로 되어 있던 것을 파라미터 하나로 줄였습니다. 저장된 프로젝트 호환이 필요 없어서, 숨겨진 파라미터 12개(Source / Stock / Grain Gauge / ISO / Style / Dust의 (old)와 예전 슬라이더 범위)와 이를 맞추던 코드(CoGemPro.cpp의 동기화 약 100줄)를 없앴습니다.
+  - Source와 Stock 메뉴는 정렬된 순서가 그대로 파라미터 값이고, 엔진의 번호는 `ParamRead.h`에서 한 번 바꿔 읽습니다. Look 프리셋은 엔진 번호 그대로 두고 적용할 때만 메뉴 위치로 바꿉니다(`lookParamName` / `lookParamValue`).
+  - Grain Style / Gauge는 `grainIso` / `grainGauge` 하나씩, Dust는 `dustEnable` + `dustLevel`(엔진이 쓰는 dust 값은 읽을 때 계산)입니다. Halation & Grain Only의 Style 메뉴는 이제 일반 Style 메뉴와 값을 따로 가집니다(전에는 서로 따라갔습니다).
+  - 렌더 결과는 같습니다(기본값과 대표 설정 9가지의 엔진 출력 해시가 이전과 같음). 이 버전으로 저장한 프로젝트는 이전 버전에서 열 수 없고, 이전 프로젝트의 Source / Stock / Grain / Dust 설정도 이어지지 않습니다.
 - **문서와 CI 정리**: 사용자용 내용은 `docs/USER_GUIDE.md` 한 곳으로 모으고 README에서 같은 내용(3~12장)을 뺐습니다. USER_GUIDE에 Film Sharpness (MTF), Grain Size 위치, Grain Model 설명을 반영했습니다. CI는 OpenFX SDK를 커밋으로 고정하고, 무작위 검사(`tests/test_fuzz.cpp`)를 Linux에서 실행하며, `v` 태그를 올리면 설치 파일을 GitHub Release로 올립니다.
 - **전체 코드 리뷰 수정(오류 3건)**: 무작위 파라미터 퍼징(CPU와 GPU 에뮬레이션 비교, ASan / UBSan), LUT와 단일 픽셀 비교, 회색 램프 단조성 검사로 찾았습니다.
   - GPU: Look-based 엔진에서 Print > System이 Kodak 2383 / 3513DI / Endura일 때, 숨은(비활성) Physical Print Contrast 값을 GPU만 적용해 CPU와 결과가 달랐습니다(Physical에서 Look-based로 바꾼 뒤 Print Contrast가 1이 아닌 경우). 이제 두 엔진 모두 Look-based 인쇄에서는 이 값을 쓰지 않습니다.

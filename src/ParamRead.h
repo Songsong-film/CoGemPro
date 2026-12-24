@@ -1,6 +1,8 @@
 // CoGem Pro - builds film::Params from named parameter accessors (host independent, unit-testable)
 #pragma once
 #include "Params.h"
+#include "Color.h"        // SRC_COUNT
+#include "ParamTable.h"   // the Source / Stock menu orders
 
 namespace film {
 
@@ -8,44 +10,41 @@ inline float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); 
 inline float clampSigned1(float v) { return v < -1.0f ? -1.0f : (v > 1.0f ? 1.0f : v); }
 inline float clamp02(float v) { return v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v); }
 
-// The Style menus (Grain: gauge x ISO, Dust: on/off + level) write the older gauge / ISO / dust parameters, which the engine reads.
-// Old Grain Style (hidden, until 1.4.0) = gauge * 3 + ISO: 15 entries (gauges 0..4, the last one is full-frame 35)
-inline int grainStyleGauge(int style) { return style < 0 ? 0 : (style > 14 ? 4 : style / 3); }
-inline int grainStyleIso(int style) { return style < 0 ? 0 : (style > 14 ? 2 : style % 3); }
-inline int grainStyleFrom(int gauge, int iso) { return (gauge < 0 ? 0 : (gauge > 4 ? 4 : gauge)) * 3 + (iso < 0 ? 0 : (iso > 2 ? 2 : iso)); }
-// Grain Style (1.4.0) = 50D / 250D / 500T (grainIso). With the Bleach Bypass film stock (kStocks[5]) the Style menu shown is
+// Grain Style = 50D / 250D / 500T (grainIso). With the Bleach Bypass film stock (kStocks[5]) the Style menu shown is
 // Bleach Bypass 10% .. Full (grainBbStyle 0..9) instead, and only that grain is used: the ISO profile is not.
 static const int kStockBleachBypass = 5;
-// Halation & Grain Only (no stock) has its own Style menu with both: 0..2 = 50D / 250D / 500T (written to grainIso), 3..12 = Bleach
+// Halation & Grain Only (no stock) has its own Style menu with both: 0..2 = 50D / 250D / 500T (replaces grainIso there), 3..12 = Bleach
 // Bypass 10% .. Full.
 inline bool grainUsesBleach(int mode, int negStock) { return mode != MODE_HG_ONLY && mode != MODE_CAMCORDER && negStock == kStockBleachBypass; }
 inline float grainBleachFrom(int bbStyle) { return 0.1f * (float)((bbStyle < 0 ? 0 : (bbStyle > 9 ? 9 : bbStyle)) + 1); }
 inline float grainBleachHg(int hgStyle) { return hgStyle >= 3 ? grainBleachFrom(hgStyle - 3) : 0.0f; }
-// Style menu index (0 Minimum, 1 Very Light .. 5 Very Heavy) <-> dustStyle (6 Minimum, 1 Very Light .. 5 Very Heavy; 0 off).
-// dustStyle keeps its old numbers (it is what saved projects store); Minimum was added to it as 6.
+// Dust: Enabled + the Style menu (0 Minimum, 1 Very Light .. 5 Very Heavy) -> the engine's dust style (0 off, 1 Very Light .. 5 Very Heavy,
+// 6 Minimum)
 inline int dustStyleFrom(bool enabled, int level) {
     if (!enabled) return 0;
     const int l = level < 0 ? 0 : (level > 5 ? 5 : level);
     return l == 0 ? 6 : l;
 }
-inline bool dustEnabledFrom(int dustStyle) { return dustStyle > 0; }
-inline int dustLevelFrom(int dustStyle, int current) { return dustStyle > 0 ? (dustStyle >= 6 ? 0 : dustStyle) : current; }
 
 template <class GD, class GB, class GC>
 inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     Params P;
     P.time = time; P.instanceSeed = seed;
-    P.halRemjet = c("halRemjet"); P.grainIso = c("grainIso");   // grainGauge / grainIso / dustStyle are written by the Style menus
+    P.halRemjet = c("halRemjet");
     P.bloomEnable = b("bloomEnable"); P.bloomGauge = c("bloomGauge"); P.bloomStrength = (float)d("bloomStrength"); P.bloomRadius = (float)d("bloomRadius");
     P.damageGauge = c("damageGauge"); P.hairStyle = c("hairStyle"); P.scratchStyle = c("scratchStyle");
-    P.mode = c("mode"); P.srcSpace = c("srcSpace");
+    P.mode = c("mode"); P.srcSpace = menuToEngine(kSrcMenuOrder, SRC_COUNT, c("srcMenu"));
     if (P.mode == MODE_HG_ONLY) P.srcSpace = 6;   // Halation & Grain Only: colour space is fixed to Rec.709 (gamma 2.4) = SRC_REC709
     P.display = c("display"); P.useGpu = b("useGpu");   // (these two were inside the comment above until 1.0.0, so Output and Use GPU did nothing)
     P.camExposure = (float)d("camExposure"); P.camTemp = (float)d("camTemperature"); P.camTint = (float)d("camTint");
     P.camcStyle = c("camcStyle"); P.camcSoft = (float)d("camcSoft"); P.camcDetail = (float)d("camcDetail"); P.camcChroma = (float)d("camcChroma");
     P.camcNoise = (float)d("camcNoise"); P.camcSat = (float)d("camcSat"); P.camcKnee = (float)d("camcKnee"); P.camcBlack = (float)d("camcBlack");
     P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma");
-    P.negStock = c("negStock"); P.engineMode = c("engineMode");
+    P.negStock = menuToEngine(kStockMenuOrder, kStockMenuCount, c("stockMenu")); P.engineMode = c("engineMode");
+    {   // the Halation & Grain Only Style menu holds the ISO (0..2) or a Bleach Bypass amount (3..12; the ISO then stays as set)
+        const int hg = c("grainHgStyle");
+        P.grainIso = (P.mode == MODE_HG_ONLY && hg < 3) ? (hg < 0 ? 0 : hg) : c("grainIso");
+    }
     P.grainBleach = grainUsesBleach(P.mode, P.negStock) ? grainBleachFrom(c("grainBbStyle")) :                  // the Bleach Bypass stock's grain
                     (P.mode == MODE_HG_ONLY ? grainBleachHg(c("grainHgStyle")) : 0.0f);                       // or chosen in H&G Only
     P.physicalPrintStock = c("physicalPrintStock");
@@ -72,7 +71,7 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.grainToneStyle = c("grainToneStyle"); P.grainRough = clampSigned1((float)d("grainRoughness"));
     P.chan[0] = (float)d("chanR"); P.chan[1] = (float)d("chanG"); P.chan[2] = (float)d("chanB");
     P.granuleBright = clampSigned1((float)d("granuleBright")); P.granuleDark = clampSigned1((float)d("granuleDark"));
-    P.dustDark = clamp01((float)d("dustDarkMix")); P.dustStyle = c("dustStyle"); P.dustStrength = (float)d("dustStrength");
+    P.dustDark = clamp01((float)d("dustDarkMix")); P.dustStyle = dustStyleFrom(b("dustEnable"), c("dustLevel")); P.dustStrength = (float)d("dustStrength");
 
     P.weaveStyle = c("weaveStyle"); P.weaveStrength = (float)d("weaveStrength");
     P.breathStyle = c("breathStyle"); P.breathStrength = (float)d("breathStrength");

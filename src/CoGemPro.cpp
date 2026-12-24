@@ -37,9 +37,6 @@ public:
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         fetchChoiceParam("lookPreset")->getValue(lastLook_);     // the Look that is already applied (saved project / new instance)
         if (lastLook_ == 0 && isNewInstance()) startOnDefaultLook();
-        syncDustLevel();
-        syncGrainMenus();
-        syncSortedMenus();
         updateEnabled();
     }
 
@@ -143,9 +140,10 @@ public:
             }
         bool autoTime = true, dustOn = false;
         {   // Grain Style: the Bleach Bypass stock has its own Style menu (Bleach Bypass 10% .. Full) in place of 50D / 250D / 500T
-            int stock = 0; fetchChoiceParam("negStock")->getValue(stock);
+            int stockMenu = 0; fetchChoiceParam("stockMenu")->getValue(stockMenu);
+            const int stock = film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, stockMenu);
             const bool bb = film::grainUsesBleach(mode, stock), hg = mode == film::MODE_HG_ONLY;   // H&G Only: one menu with both
-            fetchChoiceParam("grainType")->setIsSecret(bb || hg);
+            fetchChoiceParam("grainIso")->setIsSecret(bb || hg);
             fetchChoiceParam("grainBbStyle")->setIsSecret(!bb);
             fetchChoiceParam("grainHgStyle")->setIsSecret(!hg);
         }
@@ -164,91 +162,6 @@ public:
         if (d.type == film::PT_D) fetchDoubleParam(d.name)->setEnabled(on);
         else if (d.type == film::PT_B) fetchBooleanParam(d.name)->setEnabled(on);
         else if (d.type == film::PT_C) fetchChoiceParam(d.name)->setEnabled(on);
-    }
-
-    // The Grain Style menu and the Dust Enabled / Style controls are what the user sees; the engine reads the older gauge, ISO
-    // and dust-style parameters (hidden), so projects saved before the menus were reorganised still look the same.
-    // Style (50D / 250D / 500T) and Gauge write the hidden grainIso / grainGauge, which the engine reads. The Bleach Bypass Style
-    // menu (grainBbStyle) is read directly.
-    void writeGrainType() {
-        int t = 1; fetchChoiceParam("grainType")->getValue(t);
-        setChoiceIfFree("grainIso", t);
-        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
-        if (h < 3) setChoiceIfFree("grainHgStyle", t);                 // the H&G Only menu follows the ISO unless it is on Bleach Bypass
-    }
-    // Halation & Grain Only Style: 50D / 250D / 500T set the ISO (as the other Style menu does); Bleach Bypass is read directly
-    void writeGrainHgStyle() {
-        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
-        if (h < 3) { setChoiceIfFree("grainIso", h); setChoiceIfFree("grainType", h); }
-    }
-    void writeGrainFormat() {
-        int g = 2; fetchChoiceParam("grainFormat")->getValue(g);
-        setChoiceIfFree("grainGauge", g);
-    }
-    // the Style / Gauge menus show the hidden values (on load: projects saved with the older combined Style menu, or before 1.4.0)
-    void syncGrainMenus() {
-        int g = 2, iso = 1;
-        fetchChoiceParam("grainGauge")->getValue(g);
-        fetchChoiceParam("grainIso")->getValue(iso);
-        setChoiceIfFree("grainType", iso < 0 ? 0 : (iso > 2 ? 2 : iso));
-        int h = 1; fetchChoiceParam("grainHgStyle")->getValue(h);
-        if (h < 3) setChoiceIfFree("grainHgStyle", iso < 0 ? 0 : (iso > 2 ? 2 : iso));
-        setChoiceIfFree("grainFormat", g);
-        setChoiceIfFree("grainStyle", film::grainStyleFrom(g, iso));   // the old menu too (hidden)
-    }
-    void writeDustStyle() {
-        bool on = false; int level = 0;
-        fetchBooleanParam("dustEnable")->getValue(on);
-        fetchChoiceParam("dustLevel")->getValue(level);
-        setChoiceIfFree("dustStyle", film::dustStyleFrom(on, level));
-    }
-    // The Dust Style menu's order changed in 1.2.0 (Minimum first); a saved project's menu index then means another entry.
-    // dustStyle, which the engine reads, kept its numbers, so on load the menu is set again from it (nothing changes if dust is off).
-    // Dust Enabled follows dustStyle too: a project saved before the checkbox existed has dust (dustStyle > 0) with the box at its
-    // default (off), so the dust rendered while the box showed off and the Style menu was greyed out. A user edit of the box writes
-    // dustStyle (0 when off), so the two only disagree in such projects.
-    void syncDustLevel() {
-        int dust = 0, level = 0;
-        fetchChoiceParam("dustStyle")->getValue(dust);
-        fetchChoiceParam("dustLevel")->getValue(level);
-        OFX::BooleanParam* de = fetchBooleanParam("dustEnable");
-        const bool want = film::dustEnabledFrom(dust);
-        bool cur = false; de->getValue(cur);
-        if (cur != want && de->getNumKeys() == 0) de->setValue(want);
-        setChoiceIfFree("dustLevel", film::dustLevelFrom(dust, level));
-    }
-    // after a Look preset has written the older parameters: show the same values in the menus
-    void readStyleMenus() {
-        syncGrainMenus();
-        syncSortedMenus();
-        syncDustLevel();
-        updateEnabled();
-    }
-    // Source and Stock are shown sorted; the hidden srcSpace / negStock keep the engine numbering (see ParamTable.h).
-    // A user edit of the shown menu writes the hidden value; a Look, a loaded project or the host writes the hidden value and the
-    // shown menu follows it.
-    // Only the menu the user changed is written: writing both could put a stale shown value into the other hidden parameter.
-    void writeSortedMenu(const std::string& name) {
-        int m = 0;
-        if (name == "srcMenu") {
-            fetchChoiceParam("srcMenu")->getValue(m);
-            setChoiceIfFree("srcSpace", film::menuToEngine(film::kSrcMenuOrder, film::SRC_COUNT, m));
-        } else {
-            fetchChoiceParam("stockMenu")->getValue(m);
-            setChoiceIfFree("negStock", film::menuToEngine(film::kStockMenuOrder, film::kStockMenuCount, m));
-        }
-    }
-    void syncSortedMenus() {
-        int v = 0;
-        fetchChoiceParam("srcSpace")->getValue(v);
-        setChoiceIfFree("srcMenu", film::engineToMenu(film::kSrcMenuOrder, film::SRC_COUNT, v));
-        fetchChoiceParam("negStock")->getValue(v);
-        setChoiceIfFree("stockMenu", film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, v));
-    }
-    void setChoiceIfFree(const char* name, int v) {
-        OFX::ChoiceParam* p = fetchChoiceParam(name);
-        int cur = 0; p->getValue(cur);
-        if (cur != v && p->getNumKeys() == 0) p->setValue(v);
     }
 
     void render(const OFX::RenderArguments& args) override {
@@ -341,21 +254,23 @@ public:
     void applyLookValues(int idx) {
         if (idx <= 0 || idx >= film::kNumLooks) return;
         for (const film::LookSet* s = film::kLooks[idx]; s && s->name; ++s) {
+            const char* name = film::lookParamName(s->name);     // a Look names the stock / source by the engine's number
+            const double v = film::lookParamValue(s->name, s->v);
             for (size_t i = 0; i < film::kNumDefs; ++i) {
-                if (std::strcmp(film::kDefs[i].name, s->name) != 0) continue;
+                if (std::strcmp(film::kDefs[i].name, name) != 0) continue;
                 if (film::kDefs[i].type == film::PT_D) {
-                    OFX::DoubleParam* p = fetchDoubleParam(s->name);
-                    if (p->getNumKeys() == 0) p->setValue(s->v);
+                    OFX::DoubleParam* p = fetchDoubleParam(name);
+                    if (p->getNumKeys() == 0) p->setValue(v);
                 } else if (film::kDefs[i].type == film::PT_B) {
-                    OFX::BooleanParam* p = fetchBooleanParam(s->name);
-                    if (p->getNumKeys() == 0) p->setValue(s->v != 0);
+                    OFX::BooleanParam* p = fetchBooleanParam(name);
+                    if (p->getNumKeys() == 0) p->setValue(v != 0);
                 } else if (film::kDefs[i].type == film::PT_C) {
-                    OFX::ChoiceParam* p = fetchChoiceParam(s->name);
-                    if (p->getNumKeys() == 0) p->setValue((int)s->v);
+                    OFX::ChoiceParam* p = fetchChoiceParam(name);
+                    if (p->getNumKeys() == 0) p->setValue((int)v);
                 }
             }
         }
-        readStyleMenus();
+        updateEnabled();
     }
 
     // "< Previous Look" / "Next Look >": step through the Look menu (entry 0, Custom, is skipped) and apply the Look
@@ -434,22 +349,8 @@ public:
             OFX::ChoiceParam* lp = fetchChoiceParam("lookPreset");
             if (lp->getNumKeys() == 0) lp->setValue(0);
         }
-        if (name == "srcMenu" || name == "stockMenu") {
-            if (args.reason == OFX::eChangeUserEdit) writeSortedMenu(name);
-            updateEnabled();
-            return;
-        }
-        // the hidden values changed by the host (undo, pasted attributes): the shown menus follow them
-        if (name == "srcSpace" || name == "negStock") { syncSortedMenus(); updateEnabled(); return; }
-        if (name == "mode" || name == "engineMode" || name == "physicalPrintStock" || name == "printSystem" || name == "grainAutoTime") { updateEnabled(); return; }
-        if (name == "dustEnable" || name == "dustLevel") {
-            updateEnabled();
-            if (args.reason == OFX::eChangeUserEdit) writeDustStyle();
-            return;
-        }
-        if (name == "grainType") { if (args.reason == OFX::eChangeUserEdit) writeGrainType(); return; }
-        if (name == "grainHgStyle") { if (args.reason == OFX::eChangeUserEdit) writeGrainHgStyle(); return; }
-        if (name == "grainFormat") { if (args.reason == OFX::eChangeUserEdit) writeGrainFormat(); return; }
+        if (name == "srcMenu" || name == "stockMenu" || name == "mode" || name == "engineMode" || name == "physicalPrintStock" ||
+            name == "printSystem" || name == "grainAutoTime" || name == "dustEnable") { updateEnabled(); return; }
         if (name == "lookPrev" || name == "lookNext") { if (args.reason == OFX::eChangeUserEdit) stepLook(name == "lookNext" ? 1 : -1); return; }
         if (name == "lutGenerate") { if (args.reason == OFX::eChangeUserEdit) generateLut(args.time); return; }
         if (name != "lookPreset") return;
@@ -565,7 +466,6 @@ void FilmEmulatorFactory::describeInContext(OFX::ImageEffectDescriptor& desc, OF
             p = cp;
         }
         if (g) p->setParent(*g);
-        if (d.hidden) p->setIsSecret(true);             // older parameter: only kept for saved projects and the Look presets
         page->addChild(*p);
     }
 }
