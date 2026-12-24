@@ -1,5 +1,12 @@
 name: build
 on: [push, workflow_dispatch]
+# a newer push to the same branch cancels the run that is still going
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # OpenFX SDK commit that the plug-in is built and tested against (2026-12-24, main). A newer SDK is tried by changing this one line.
+  OPENFX_REF: 3f379671c6be49870b02a08fa33eee2ab63dd1cb
 jobs:
   build:
     strategy:
@@ -21,7 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch OpenFX SDK
-        run: git clone --depth 1 https://github.com/AcademySoftwareFoundation/openfx.git openfx
+        run: |
+          git init -q openfx
+          git -C openfx fetch --depth 1 https://github.com/AcademySoftwareFoundation/openfx.git "$OPENFX_REF"
+          git -C openfx checkout -q FETCH_HEAD
       # NVRTC only (NVIDIA's pip wheel, ~20-80 MB), to precompile the CUDA kernels to PTX - no nvcc and no host compiler, so
       # any Visual Studio version works, and no multi-GB toolkit installer filling the runner's disk. Users need just the
       # NVIDIA driver. NVRTC 12.0 keeps the PTX loadable by drivers from R525 (Windows 527.41+, Linux 525.60+) and still
@@ -53,6 +63,12 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: g++ -std=c++14 -O2 -Wall -Wextra -pthread tests/test_gpu.cpp -o tg -ldl && ./tg
+      - name: Fuzz test (CPU vs emulated GPU, LUT, grey-ramp monotonicity; Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          g++ -std=c++14 -O2 -pthread -Itests tests/test_fuzz.cpp -o tf -ldl
+          for seed in 1 2 3; do ./tf 150 $seed; done
       - name: Kernel translation test (CUDA / Metal dialects, emulated)
         if: runner.os != 'Windows'
         shell: bash
@@ -61,6 +77,10 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash tests/run_cuda_mock_tests.sh
+      - name: Plug-in test (built plug-in in a mock OpenFX host, Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash tests/run_plugin_tests.sh openfx build/CoGemPro.ofx.bundle/Contents/*/CoGemPro.ofx
 
       # ---------------------------------------------------------------- macOS
       - name: Import signing certificate (macOS)
@@ -120,3 +140,26 @@ jobs:
         with:
           name: installer-${{ runner.os }}
           path: dist/*
+
+  # A tag such as v1.5.0 publishes the three installers as a GitHub release (the tag must match src/Version.h)
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the version in src/Version.h
+        run: |
+          V=$(sed -n 's/^#define OPENFILM_VERSION_STRING "\(.*\)"/\1/p' src/Version.h)
+          [ "${GITHUB_REF_NAME}" = "v$V" ] || { echo "tag ${GITHUB_REF_NAME} does not match version $V"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: installer-*
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "CoGem Pro ${GITHUB_REF_NAME#v}" --generate-notes

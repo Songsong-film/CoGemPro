@@ -5,12 +5,14 @@
 #include "../src/Version.h"
 #include "../src/ParamTable.h"
 #include "../src/ParamRead.h"
+#include "../src/UiState.h"
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 using namespace film;
@@ -77,19 +79,49 @@ int main(int argc, char** argv) {
             [&](const char* n) { const film::ParamDef* d = find(n, film::PT_C); return d ? (int)d->def : 0; }, 0.0, 1u);
         // look presets must reference existing params
         for (int l = 1; l < film::kNumLooks; ++l) for (const film::LookSet* s = film::kLooks[l]; s->name; ++s) {
-            bool ok = false; for (size_t i = 0; i < film::kNumDefs; ++i) ok |= !std::strcmp(film::kDefs[i].name, s->name);
+            bool ok = false; for (size_t i = 0; i < film::kNumDefs; ++i) ok |= !std::strcmp(film::kDefs[i].name, film::lookParamName(s->name));
             if (!ok) { std::printf("  look references unknown param %s\n", s->name); ++missing; } }
         {   // Halation & Grain Only ignores the Source menu: colour space is fixed to Rec.709
             film::Params q = film::paramsFrom(
                 [&](const char* n) { const film::ParamDef* d = find(n, film::PT_D); return d ? d->def : 0.0; },
                 [&](const char* n) { const film::ParamDef* d = find(n, film::PT_B); return d ? d->def != 0 : false; },
-                [&](const char* n) { return std::string(n) == "mode" ? 3 : (std::string(n) == "srcSpace" ? 1 : 0); }, 0.0, 1u);
+                [&](const char* n) { return std::string(n) == "mode" ? 3 : (std::string(n) == "srcMenu" ? 1 : 0); }, 0.0, 1u);
             bool okq = q.mode == film::MODE_HG_ONLY && q.srcSpace == film::SRC_REC709;
             std::printf("H&G Only fixed to Rec.709 (Source=LogC3 ignored): %s\n", okq ? "OK" : "FAIL");
             if (!okq) ++missing;
         }
         std::printf("param table check: %s (%zu params, default mode=%d)\n", missing ? "FAIL" : "OK", film::kNumDefs, P.mode);
         fails += missing;
+    }
+    // 0b) greyed-out / hidden controls (UiState.h): one line per rule, written out here rather than taken from the code
+    {
+        struct Rule { int mode, engine, print, system; const char* on; const char* off; };      // the menus, then the controls that must be active / greyed out
+        const Rule rules[] = {
+            {film::MODE_FULL, 1, 0, 0, "srcMenu stockMenu physicalMtf physicalPrintStock physicalPrintContrast physicalPrintBleach pLightR pushPull grainModel hdrUnroll halStrength", "gamutComp printSystem pTone camcStyle"},
+            {film::MODE_FULL, 1, 1, 0, "physicalPrintStock physicalPrintExposure physicalMtf", "physicalPrintContrast physicalPreflash physicalPrintBleach"},   // a scan has no print film
+            {film::MODE_FULL, 0, 0, 0, "gamutComp pLightR pushPull printSystem pTone", "grainModel physicalMtf physicalPrintStock camcStyle"},
+            {film::MODE_FULL, 0, 0, 4, "printSystem", "pTone grainModel"},                                                              // a measured print has its own curve
+            {film::MODE_NEG_ONLY, 1, 0, 0, "physicalMtf pushPull grainModel", "physicalPrintStock physicalPrintContrast pLightR"},
+            {film::MODE_PRINT_ONLY, 1, 0, 0, "physicalPrintStock physicalPrintContrast pLightR", "physicalMtf pushPull grainModel"},
+            {film::MODE_HG_ONLY, 1, 0, 0, "halStrength grainStrength pushPull", "srcMenu engineMode stockMenu physicalMtf physicalPrintStock pLightR printSystem camExposure hdrUnroll grainModel camcStyle"},
+            {film::MODE_CAMCORDER, 1, 0, 0, "srcMenu camExposure hdrUnroll camcStyle", "engineMode stockMenu physicalMtf pushPull printSystem halStrength grainStrength grainModel dustEnable dustLevel"},
+        };
+        bool ok = true;
+        auto ui = [&](const std::string& n, const film::UiInputs& in) -> film::ParamUi {
+            for (size_t i = 0; i < film::kNumDefs; ++i) if (n == film::kDefs[i].name) return film::paramUi(film::kDefs[i], in);
+            std::printf("  unknown control %s\n", n.c_str()); ok = false; return {}; };
+        for (const Rule& r : rules) {
+            film::UiInputs in; in.mode = r.mode; in.engineMode = r.engine; in.printStock = r.print; in.printSystem = r.system; in.dustEnable = true;
+            for (int want = 0; want < 2; ++want) { std::istringstream names(want ? r.on : r.off); std::string n;
+                while (names >> n) if (ui(n, in).enabled != (want != 0)) { std::printf("  %s: mode %d engine %d print %d system %d should be %s\n", n.c_str(), r.mode, r.engine, r.print, r.system, want ? "active" : "greyed out"); ok = false; } }
+        }
+        film::UiInputs in;                                                               // hidden: one Grain Style menu at a time, the manual time offset, Source in Print
+        ok &= !ui("grainIso", in).secret && ui("grainBbStyle", in).secret && ui("grainHgStyle", in).secret && ui("grainTimeOffset", in).secret && !ui("srcMenu", in).secret;
+        in.grainAutoTime = false; ok &= !ui("grainTimeOffset", in).secret;
+        in.mode = film::MODE_HG_ONLY; ok &= ui("grainIso", in).secret && !ui("grainHgStyle", in).secret;
+        in.mode = film::MODE_PRINT_ONLY; ok &= ui("srcMenu", in).secret;
+        in.dustEnable = false; ok &= !ui("dustLevel", in).enabled;
+        std::printf("greyed-out / hidden controls %s\n", ok ? "OK" : "FAIL"); if (!ok) ++fails;
     }
 
     // 1) H&G Only must be an identity when halation/grain/weave/acutance are all off, for every source space
@@ -365,10 +397,11 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group) { bool f = false; for (const film::GroupDef& gd : film::kGroups) f |= !std::strcmp(gd.id, film::kDefs[i].group); ok &= f; }
         ok &= !std::strcmp(groupOf("halSat"), "grpHalColor") && !std::strcmp(parentOf("grpHalColor"), "grpHalation");
         ok &= !std::strcmp(groupOf("dustEnable"), "grpDust") && !std::strcmp(parentOf("grpDust"), "grpGrain");
-        ok &= optCount("grainStyle") == 15 && optCount("grainType") == 3 && optCount("grainBbStyle") == 10 && optCount("grainHgStyle") == 13 && optCount("grainFormat") == 5 && optCount("dustLevel") == 6 && optCount("dustStyle") == 7 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
-        // the older parameters are hidden, the new ones are visible
-        for (const char* n : {"halSharp", "grainGauge", "grainIso", "grainStyle", "dustStyle", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= def(n) && def(n)->hidden;
-        for (const char* n : {"halSharpness", "grainType", "grainBbStyle", "grainHgStyle", "grainFormat", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "grainRoughness", "grainToneStyle", "granuleBright", "granuleDark", "dustEnable", "dustLevel", "dustDarkMix"}) ok &= def(n) && !def(n)->hidden;
+        ok &= optCount("grainIso") == 3 && optCount("grainBbStyle") == 10 && optCount("grainHgStyle") == 13 && optCount("dustLevel") == 6 && optCount("halGauge") == 5 && optCount("grainGauge") == 5 && optCount("bloomGauge") == 5 && optCount("damageGauge") == 5;
+        // the menus have one parameter each: no hidden "(old)" duplicates are left
+        for (size_t i = 0; i < film::kNumDefs; ++i) ok &= !std::strstr(film::kDefs[i].label, "(old)");
+        for (const char* n : {"srcSpace", "negStock", "grainStyle", "grainType", "grainFormat", "dustStyle", "halSharp", "grainSoft", "grainSat", "gSh", "gMid", "gHi"}) ok &= !def(n);
+        for (const char* n : {"halSharpness", "grainIso", "grainGauge", "grainBbStyle", "grainHgStyle", "grainShadows", "grainMidtones", "grainHighlights", "grainSoftness", "grainSaturation", "grainRoughness", "grainToneStyle", "granuleBright", "granuleDark", "dustEnable", "dustLevel", "dustDarkMix", "srcMenu", "stockMenu"}) ok &= def(n) != nullptr;
         // the table defaults give the same engine settings as before the menus were reorganised (the look does not change)
         film::Params D = film::paramsFrom(
             [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
@@ -377,10 +410,6 @@ int main(int argc, char** argv) {
         ok &= std::fabs(D.halSharp - 0.82f) < 1e-6f && std::fabs(D.grainSoft - 0.5f) < 1e-6f && std::fabs(D.grainSat - 0.5f) < 1e-6f;
         ok &= std::fabs(D.gSh - 1.0f) < 1e-6f && std::fabs(D.gMid - 1.0f) < 1e-6f && std::fabs(D.gHi - 0.8f) < 1e-6f;
         ok &= D.grainGauge == 2 && D.grainIso == 1 && D.dustStyle == 0 && D.halGauge == 2;
-        ok &= film::grainStyleFrom(D.grainGauge, D.grainIso) == (int)def("grainStyle")->def;                 // the old Style menu default: same gauge / ISO
-        ok &= D.grainIso == (int)def("grainType")->def && D.grainGauge == (int)def("grainFormat")->def;   // Style / Gauge defaults
-        // Style menu <-> gauge / ISO / dust style, both ways
-        for (int st = 0; st < 15; ++st) ok &= film::grainStyleFrom(film::grainStyleGauge(st), film::grainStyleIso(st)) == st;
         // the Bleach Bypass stock (and only it) uses the Bleach Bypass Style menu: 10% .. Full -> grainBleach 0.1 .. 1
         ok &= !std::strcmp(film::kStocks[film::kStockBleachBypass].name, "Bleach Bypass") && D.grainBleach == 0.0f;
         // Halation & Grain Only: its own menu, 50D / 250D / 500T (no bleach grain) or Bleach Bypass 10% .. Full, whatever the stock
@@ -389,7 +418,7 @@ int main(int argc, char** argv) {
             film::Params q = film::paramsFrom(
                 [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
                 [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
-                [&](const char* n) { if (!std::strcmp(n, "negStock")) return st; if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainHgStyle")) return h;
+                [&](const char* n) { if (!std::strcmp(n, "stockMenu")) return film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, st); if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainHgStyle")) return h;
                                      const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
             const float want = md == film::MODE_HG_ONLY ? (h >= 3 ? 0.1f * (h - 2) : 0.0f) : (st == film::kStockBleachBypass ? 0.3f : 0.0f);
             ok &= std::fabs(q.grainBleach - want) < 1e-6f;
@@ -398,14 +427,12 @@ int main(int argc, char** argv) {
             film::Params q = film::paramsFrom(
                 [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
                 [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
-                [&](const char* n) { if (!std::strcmp(n, "negStock")) return st; if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainBbStyle")) return bbs;
+                [&](const char* n) { if (!std::strcmp(n, "stockMenu")) return film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, st); if (!std::strcmp(n, "mode")) return md; if (!std::strcmp(n, "grainBbStyle")) return bbs;
                                      const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
             const float want = st == film::kStockBleachBypass && md == film::MODE_FULL ? 0.1f * (bbs + 1) : 0.0f;
             ok &= std::fabs(q.grainBleach - want) < 1e-6f;
         }
         ok &= film::dustStyleFrom(false, 3) == 0 && film::dustStyleFrom(true, 0) == 6 && film::dustStyleFrom(true, 1) == 1 && film::dustStyleFrom(true, 5) == 5;
-        ok &= !film::dustEnabledFrom(0) && film::dustEnabledFrom(2) && film::dustLevelFrom(5, 0) == 5 && film::dustLevelFrom(3, 0) == 3 && film::dustLevelFrom(0, 3) == 3 && film::dustLevelFrom(6, 0) == 0;
-        for (int l = 0; l < 6; ++l) ok &= film::dustLevelFrom(film::dustStyleFrom(true, l), -1) == l;   // menu <-> dustStyle round trip
         ok &= !std::strncmp(def("dustLevel")->opts, "Minimum|Very Light|", 19) && def("dustLevel")->def == 3;   // Normal stays the default
         // new slider ends map to the old ranges
         film::Params lo = film::paramsFrom(
@@ -429,31 +456,18 @@ int main(int argc, char** argv) {
             ok &= ratio > 0.4 && ratio < 0.6 && r6 <= 0.8f * 1.0f + 1e-4f;
             std::printf("dust Minimum: %zu vs Very Light %zu particles over 400 frames (ratio %.2f), max radius %.2f\n", n6, n1, ratio, r6);
         }
-        // Looks: each shows (and renders) the same named dust amount as before Minimum was put first in the menu
+        // Looks: none turns dust on (1.4.2), and every Look says so itself (Dust Enabled off)
         {
-            // 1.4.2: no Look turns on dust (or weave, breath, hair, scratches) any more
-            static const char* const want[film::kNumLooks] = {nullptr, "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off",
-                "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Off"};
-            static const char* const menu[6] = {"Minimum", "Very Light", "Light", "Normal", "Heavy", "Very Heavy"};
-            static const float oldDens[6] = {0, 0.5f, 2.0f, 5.0f, 15.0f, 40.0f};   // off, very light .. very heavy (1.4.0: half of the 1.1.x 1, 4, 10, 30, 80)
             bool lk = true;
             for (int l = 1; l < film::kNumLooks; ++l) {
-                int ds = 0;
-                for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, "dustStyle")) ds = (int)q->v;
-                const char* shown = film::dustEnabledFrom(ds) ? menu[film::dustLevelFrom(ds, 3)] : "Off";
-                lk &= !std::strcmp(shown, want[l]) && ds < 6;                       // same name as before, never Minimum
-                if (ds > 0) {                                                       // and the 1.4.0 particle count (half of 1.1.x)
-                    film::Params a; a.dustStyle = ds; a.time = 7;
-                    std::vector<film::DustParticle> v; film::damageParticles(a, 1920, 1080, 1.0f, v);
-                    const double expected = oldDens[ds] * 1.0 * 1920.0 * 1080.0 / 2.0e6;
-                    lk &= std::fabs((double)v.size() - expected) <= 1.0;
-                }
-                if (!lk) { std::printf("  Look %d dust: %s\n", l, shown); break; }
+                int found = 0, on = 0;
+                for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, "dustEnable")) { ++found; on |= q->v != 0; }
+                lk &= found == 1 && !on;
             }
             ok &= lk;
-            std::printf("Look dust amounts unchanged with Minimum first in the menu %s\n", lk ? "OK" : "FAIL");
+            std::printf("no Look turns dust on %s\n", lk ? "OK" : "FAIL");
         }
-        std::printf("menu layout: Halation > Color, Grain > Dust, hidden old parameters, defaults unchanged, Style menus, Very Heavy dust (%zu vs %zu particles) %s\n", a5.size(), a4.size(), ok ? "OK" : "FAIL");
+        std::printf("menu layout: Halation > Color, Grain > Dust, no duplicate old parameters, defaults unchanged, Style menus, Very Heavy dust (%zu vs %zu particles) %s\n", a5.size(), a4.size(), ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // 13) full-frame 35 (Super 35 -> full-frame 35 -> 65mm): finer grain, smaller halation / bloom / damage than Super 35, larger than 65mm
@@ -513,7 +527,7 @@ int main(int argc, char** argv) {
         for (int l = 16; l < 24; ++l) {
             int n = 0;
             for (const film::LookSet* q = film::kLooks[l]; q->name; ++q, ++n) {
-                const film::ParamDef* d = def(q->name);
+                const film::ParamDef* d = def(film::lookParamName(q->name));
                 if (!d) { ok = false; continue; }
                 if (d->type == film::PT_D) ok &= q->v >= d->mn && q->v <= d->mx;
                 else if (d->type == film::PT_C) { int cnt = 1; for (const char* c = d->opts; *c; ++c) cnt += *c == '|'; ok &= q->v >= 0 && q->v < cnt; }
@@ -527,9 +541,9 @@ int main(int argc, char** argv) {
         std::vector<std::vector<float>> outs;
         for (int l = 16; l < 24; ++l) {
             film::Params p = film::paramsFrom(
-                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return q->v; const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
-                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return q->v != 0; const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
-                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(q->name, n)) return (int)q->v; const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(film::lookParamName(q->name), n)) return film::lookParamValue(q->name, q->v); const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(film::lookParamName(q->name), n)) return film::lookParamValue(q->name, q->v) != 0; const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
+                [&](const char* n) { for (const film::LookSet* q = film::kLooks[l]; q->name; ++q) if (!std::strcmp(film::lookParamName(q->name), n)) return (int)film::lookParamValue(q->name, q->v); const film::ParamDef* d = def(n); return d ? (int)d->def : 0; }, 0.0, 1u);
             p.srcSpace = film::SRC_REC709; p.instanceSeed = 7;
             std::vector<float> o((size_t)LW * LH * 4); film::renderFrame(p, src.data(), o.data(), LW, LH);
             for (float v : o) ok &= std::isfinite(v);
@@ -1085,13 +1099,15 @@ int main(int argc, char** argv) {
         std::printf("Look -> Custom on user edits: Negative Stock only (%d other parameters keep the Look) %s\n", others, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 1.4.1: sorted Source / Stock menus over the unchanged hidden numbering, Film Engine inside Negative
+    // 1.4.1: sorted Source / Stock menus over the engine's own numbering, Film Engine inside Negative
     {
         auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
         auto split = [](const char* o) { std::vector<std::string> v; std::string c; for (; *o; ++o) { if (*o == '|') { v.push_back(c); c.clear(); } else c += *o; } v.push_back(c); return v; };
         bool ok = true;
-        const std::vector<std::string> sm = split(def("stockMenu")->opts), se = split(def("negStock")->opts);
-        const std::vector<std::string> pm = split(def("srcMenu")->opts), pe = split(def("srcSpace")->opts);
+        // the engine's numbering of the sources (Params::srcSpace); the stock names are kStocks[].name
+        static const char* const kSrcEngineNames = "DaVinci Intermediate / DaVinci Wide Gamut|ARRI LogC3 EI800 / ARRI Wide Gamut 3|ARRI LogC4 / ARRI Wide Gamut 4|Sony S-Log3 / S-Gamut3.Cine|RED Log3G10 / REDWideGamut|ACEScct / ACES AP1|Rec.709 Gamma 2.4 / Rec.709|Panasonic V-Log / V-Gamut|Canon Log 2 / Cinema Gamut|Canon Log 3 / Cinema Gamut|Fujifilm F-Log / Rec.2020|Fujifilm F-Log2 / Rec.2020|Apple Log / Rec.2020|BMDFilm Gen 5 / BMD Wide Gamut|Sony S-Log3 / S-Gamut3|Linear / Rec.709|Linear / ACES AP1 (ACEScg)|sRGB Gamma / Rec.709|Sony S-Log2 / S-Gamut|Nikon N-Log / Rec.2020|DJI D-Log / D-Gamut|Leica L-Log / Rec.2020|Canon Log / Cinema Gamut";
+        const std::vector<std::string> sm = split(def("stockMenu")->opts), pm = split(def("srcMenu")->opts), pe = split(kSrcEngineNames);
+        std::vector<std::string> se; for (int i = 0; i < film::kNumStocks; ++i) se.push_back(film::kStocks[i].name);
         ok &= (int)sm.size() == film::kStockMenuCount && se.size() == sm.size() && pm.size() == pe.size() && (int)pm.size() == film::SRC_COUNT;
         for (int i = 0; ok && i < film::kStockMenuCount; ++i) {          // every menu entry names the stock it writes
             ok &= sm[(size_t)i] == se[(size_t)film::kStockMenuOrder[i]];
@@ -1106,17 +1122,16 @@ int main(int argc, char** argv) {
         }
         ok &= sm[0] == "Neutral" && sm[6] == "B&W" && sm[7] == "Agfa APX 100";
         ok &= pe[0] == "DaVinci Intermediate / DaVinci Wide Gamut" && pm[(size_t)def("srcMenu")->def] == pe[0];   // default = same entry
-        ok &= def("negStock")->hidden && def("srcSpace")->hidden && !def("stockMenu")->hidden && !def("srcMenu")->hidden;
         ok &= !std::strcmp(def("engineMode")->group, "grpNegative");
         int iE = -1, iS = -1; for (size_t i = 0; i < film::kNumDefs; ++i) { if (!std::strcmp(film::kDefs[i].name, "engineMode")) iE = (int)i; if (!std::strcmp(film::kDefs[i].name, "stockMenu")) iS = (int)i; }
         ok &= iE >= 0 && iE < iS;                                         // Film Engine sits above Stock in the Negative group
-        std::printf("1.4.1: Source / Stock menus sorted (hidden numbering unchanged), Film Engine in Negative %s\n", ok ? "OK" : "FAIL");
+        std::printf("1.4.1: Source / Stock menus sorted (engine numbering unchanged), Film Engine in Negative %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     {   // Film Engine defaults to Physical density (the engine of every Look); the menu numbering is unchanged for saved projects
         auto def = [](const char* n) -> const film::ParamDef* { for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, n)) return &film::kDefs[i]; return nullptr; };
         const film::ParamDef* e = def("engineMode");
-        bool ok = e && e->type == film::PT_C && (int)e->def == 1 && !e->hidden && !std::strcmp(e->opts, "Look-based|Physical density");
+        bool ok = e && e->type == film::PT_C && (int)e->def == 1 && !std::strcmp(e->opts, "Look-based|Physical density");
         film::Params D = film::paramsFrom(
             [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; },
             [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def != 0 : false; },
@@ -1380,8 +1395,11 @@ int main(int argc, char** argv) {
     {
         bool ok = true;
         std::string menu;
-        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "negStock")) menu = film::kDefs[i].opts;
-        std::vector<std::string> items; { size_t a0 = 0; for (;;) { size_t b0 = menu.find('|', a0); items.push_back(menu.substr(a0, b0 - a0)); if (b0 == std::string::npos) break; a0 = b0 + 1; } }
+        for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "stockMenu")) menu = film::kDefs[i].opts;
+        std::vector<std::string> shown, items;   // the sorted menu, and the same names in the engine's order
+        { size_t a0 = 0; for (;;) { size_t b0 = menu.find('|', a0); shown.push_back(menu.substr(a0, b0 - a0)); if (b0 == std::string::npos) break; a0 = b0 + 1; } }
+        items.assign(shown.size(), std::string());
+        if ((int)shown.size() == film::kStockMenuCount) for (int i = 0; i < film::kStockMenuCount; ++i) items[(size_t)film::kStockMenuOrder[i]] = shown[(size_t)i];
         ok &= (int)items.size() == film::kNumStocks && film::kNumStocks == 67;
         for (int i = 0; ok && i < film::kNumStocks; ++i) if (items[(size_t)i] != film::kStocks[i].name) { std::printf("  menu/table mismatch at %d\n", i); ok = false; }
         ok &= items[44] == "Fuji Neopan 400" && items[45] == "Kodak Vision3 200T";       // old indices unchanged, new ones appended
@@ -1908,21 +1926,21 @@ int main(int argc, char** argv) {
         ok &= option("lookPreset", film::kDefaultLook) == "Vision3 500T";
         int stock = -1, engine = -1;
         for (const film::LookSet* q = film::kLooks[film::kDefaultLook]; q->name; ++q) { if (!std::strcmp(q->name, "negStock")) stock = (int)q->v; if (!std::strcmp(q->name, "engineMode")) engine = (int)q->v; }
-        ok &= option("negStock", stock) == "Kodak Vision3 500T" && engine == 1;
+        ok &= stock >= 0 && stock < film::kNumStocks && !std::strcmp(film::kStocks[stock].name, "Kodak Vision3 500T") && engine == 1;
         ok &= option("stockMenu", film::engineToMenu(film::kStockMenuOrder, film::kStockMenuCount, stock)) == "Kodak Vision3 500T";
         // the saved defaults are unchanged: Look Custom, Stock Neutral, Film Engine Physical density
-        ok &= findDef("lookPreset")->def == 0 && findDef("negStock")->def == 0 && findDef("stockMenu")->def == 0 && findDef("engineMode")->def == 1;
+        ok &= findDef("lookPreset")->def == 0 && findDef("stockMenu")->def == 0 && findDef("engineMode")->def == 1;
         // new-instance test: every value at its default -> true; one changed value or a keyframed parameter -> false
         auto atDef = [](const film::ParamDef& d, double& v) { v = d.def; return true; };
         ok &= film::allAtDefaults(atDef);
-        for (const char* n : {"camExposure", "useGpu", "srcMenu", "negStock", "weaveStyle", "dustStyle"}) {
+        for (const char* n : {"camExposure", "useGpu", "srcMenu", "stockMenu", "weaveStyle", "dustEnable"}) {
             const film::ParamDef* changed = findDef(n);
             ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = &d == changed ? d.def + (d.type == film::PT_B ? (d.def ? -1 : 1) : 1) : d.def; return true; });
             ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = d.def; return &d != changed; });
         }
         // a value set by the Look is a change: an instance on the default Look is not taken as new again
         ok &= !film::allAtDefaults([&](const film::ParamDef& d, double& v) { v = d.def;
-            for (const film::LookSet* q = film::kLooks[film::kDefaultLook]; q->name; ++q) if (!std::strcmp(q->name, d.name)) v = q->v;
+            for (const film::LookSet* q = film::kLooks[film::kDefaultLook]; q->name; ++q) if (!std::strcmp(film::lookParamName(q->name), d.name)) v = film::lookParamValue(q->name, q->v);
             if (!std::strcmp(d.name, "lookPreset")) v = film::kDefaultLook;
             return true; });
         std::printf("default Look: new instance on Vision3 500T, saved defaults unchanged %s\n", ok ? "OK" : "FAIL");
