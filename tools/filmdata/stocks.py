@@ -7,9 +7,9 @@ print correction; Kodak's colour negatives share the coupler dye set charted on 
 sensitivities borrowed the same way when the stock's sheet charts none (Fujifilm's motion picture manual charts only the
 characteristic curves: Eterna takes the Vision3 stock of its balance - an estimate). mtf_from: the MTF chart (data/mtf.json,
 mtf.py) borrowed from another sheet when the stock's own has none (estimates, by kind and speed: Kodak consumer C-41 ->
-Portra 400; ILFORD / Fujifilm black-and-white -> T-Max 100 (ISO 50-125), T-Max 400 (Delta 400 / 3200), Tri-X (HP5 Plus, a
-conventional-grain 400); XP2 Super (a C-41 dye image) -> Portra 400's green layer; Superia 400 -> Pro 400H; Velvia 100 ->
-Velvia 50; Eterna -> the Vision3 stock of its balance and speed).
+Portra 400; ILFORD / Fujifilm black-and-white -> T-Max 100 (ISO 50-125), T-Max 400 (Delta 400 / 3200), Tri-X (HP5 Plus,
+Neopan 400 and Fomapan 400, conventional-grain 400s); XP2 Super (a C-41 dye image) -> Portra 400's green layer; Eterna -> the Vision3 stock of its
+balance and speed).
 Stocks not listed keep their preset values (no datasheet, or none reachable / readable - see docs/PHYSICAL_FILM_ENGINE_1.4.0.md).
 """
 KODAK_DYES = "kodak_5219"
@@ -46,8 +46,8 @@ STOCKS = [
     dict(name="Ilford XP2 Super 400", data="harman_xp2", illuminant="D55", mono=True, mtf_from="kodak_portra400"),
     dict(name="Ilford Ortho Plus 80", data="ilford_ortho", illuminant="D55", mono=True, mtf_from="kodak_tmax100"),
     # Fujifilm
-    dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES, mtf_from="fuji_pro400h"),
-    dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True, mtf_from="fuji_velvia50"),
+    dict(name="Fuji Superia 400", data="fuji_superia400", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji Velvia 100", data="fuji_velvia100", illuminant="D55", reversal=True),
     # 1.4.2
     dict(name="Fuji Velvia 50", data="fuji_velvia50", illuminant="D55", reversal=True),
     dict(name="Fuji Provia 100F", data="fuji_provia100f", illuminant="D55", reversal=True),
@@ -60,6 +60,15 @@ STOCKS = [
          mtf_from="kodak_5207"),
     dict(name="Kodak Ektachrome E100", data="kodak_e100", illuminant="D55", reversal=True),
     dict(name="Kodak Double-X 5222", data="kodak_5222", illuminant="D55", mono=True),
+    # after 1.5.0
+    dict(name="Fuji Astia 100F", data="fuji_astia100f", illuminant="D55", reversal=True),
+    dict(name="Fuji Pro 160NS", data="fuji_pro160ns", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji C200", data="fuji_c200", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji Reala 100", data="fuji_reala100", illuminant="D55", dyes_from=KODAK_DYES),
+    dict(name="Fuji Neopan 400", data="fuji_neopan400", illuminant="D55", mono=True, mtf_from="kodak_trix400"),
+    dict(name="Kodak T-Max P3200", data="kodak_p3200", illuminant="D55", mono=True),
+    # the sheet's own speed at this development time is about ISO 308: the grey sits 0.38 stop lower than its ISO 400
+    dict(name="Fomapan 400", data="foma_400", illuminant="D55", mono=True, speed=-0.38, mtf_from="kodak_trix400"),
 ]
 
 # print films, in the engine's print index order (never reorder: append). view: the viewing illuminant of the dye fit

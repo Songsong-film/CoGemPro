@@ -14,7 +14,9 @@ def _num(s):
     return float(s.replace("−", "-").replace("–", "-"))
 
 
-def bezier(p0, p1, p2, p3, n=12):
+def bezier(p0, p1, p2, p3):
+    size = np.hypot(p3.x - p0.x, p3.y - p0.y)
+    n = max(12, int(np.ceil(size / 4.0)) + 1)                  # a point every 4 pt or closer: long segments are not cut to chords
     t = np.linspace(0.0, 1.0, n)[:, None]
     P = [np.array([p.x, p.y]) for p in (p0, p1, p2, p3)]
     return (1 - t) ** 3 * P[0] + 3 * (1 - t) ** 2 * t * P[1] + 3 * (1 - t) * t ** 2 * P[2] + t ** 3 * P[3]

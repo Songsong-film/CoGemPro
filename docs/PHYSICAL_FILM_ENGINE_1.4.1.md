@@ -81,7 +81,9 @@ radius of exactly the gaussian's variance, the same on the CPU and the GPU.
 
 **Data** (`tools/filmdata/mtf.py` -> `data/mtf.json`, log-log charts calibrated on their frame and refitted to their own grid
 lines): per layer R / G / B – Kodak Vision3 50D, 250D, 200T, 500T, Portra 160 / 400 / 800, Ektar 100, Ektachrome E100; one
-curve (all layers alike) – T-Max 100, T-Max 400, Tri-X, Double-X, Fujichrome Velvia 50, Provia 100F, Fujicolor Pro 400H.
+curve (all layers alike) – T-Max 100, T-Max 400, Tri-X, Double-X, Fujichrome Velvia 50, Provia 100F, Fujicolor Pro 400H;
+after 1.5.0 also T-Max P3200, Astia 100F, Pro 160NS, C200 and, from the Fujifilm Professional Data Guide, Velvia 100, Reala 100
+and Superia X-TRA 400 (the guide's grid is drawn by hand: each line is taken at its printed value).
 Raster-only charts (Vision3 250D / 50D, Double-X, Provia 100F) are traced from the image; on the 50D chart the three curves
 cross twice, so its curves are snapped to guides read through the crossings (the line that keeps its slope) – the least
 certain reading. Stocks without a chart borrow one (stocks.py mtf_from; estimates by kind and speed), and the stocks without

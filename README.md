@@ -71,6 +71,14 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 
 ## 14. 변경 내역
 ### 다음 버전
+- **데이터시트 스톡 7종 추가(35 → 42종)**: Fuji Astia 100F, Pro 160NS, C200, Reala 100, Neopan 400, Kodak T-Max P3200, Fomapan 400이 Physical density 엔진에서 프리셋 대신 제조사 시트의 감광곡선과 분광 감도를 씁니다. Velvia 100과 Superia 400의 MTF도 빌린 값 대신 자기 차트(Fujifilm Professional Data Guide AF3-207U)를 씁니다.
+  - 추정이 들어간 부분: Fomapan 400의 분광 감도(시트의 축에 눈금이 없어 텅스텐 웨지 스펙트로그램으로 읽음), Neopan 400과 Fomapan 400의 MTF(차트가 없어 Tri-X에서 빌림), 컬러 네거티브 3종의 단일 염료 모양(다른 스톡처럼 5219에서 빌림).
+- **데이터시트 곡선 전수 점검과 수정**: 기존 35종과 프린트 3종의 저장된 곡선을 원본 차트 위에 겹쳐 확인하고(`tools/filmdata/overlay.py`), 회색 위치를 ISO 감도 정의와 비교했습니다. 잘못 읽은 곳을 고쳤습니다.
+  - Kodak 2383 염료: 시안과 마젠타 곡선의 일부가 선에서 벗어나 있었고(최대 약 0.2), 세로축이 약 0.02 어긋나 있었습니다. 수정 후 노랑·마젠타·시안의 합과 시트의 무채색 곡선의 차이가 400~700nm에서 0.05~0.11로 거의 일정합니다(베이스 농도, 전에는 0.05~0.18로 들쭉날쭉). 2383과 이 염료를 빌리는 3513DI를 쓰는 모든 결과의 색이 조금 바뀝니다(500T → 2383, 8비트 기준 평균 1.5).
+  - Ilford Delta 3200: 토가 옆 현상 시간의 곡선에 붙어 최소 농도가 높게 읽혔고, 그래서 회색이 0.66스톱 진한 곳에 있었습니다.
+  - Fuji Provia 100F: 하이라이트에서 하나로 합쳐지는 세 곡선이 0.04씩 벌어져 있어 흰색에 색이 조금 돌았습니다.
+  - 그 밖에 2383 분광 감도의 교차 구간, Ortho Plus 토의 작은 턱, 긴 베지어 구간을 성기게 뽑아 생긴 오차(최대 0.016)를 고쳤습니다. 나머지 스톡은 차트와 맞았습니다.
+  - 데이터시트가 없는 컬러 스톡의 층간 효과 세기(데이터시트 스톡의 중앙값)도 2.37에서 2.32로 아주 조금 바뀝니다.
 - **플러그인 연결부 정리(CoGemPro.cpp)**: 렌더 결과는 바뀌지 않습니다.
   - 파라미터를 인스턴스를 만들 때 한 번만 찾아 두고 씁니다. 컨트롤 활성·숨김 규칙은 호스트 없이 시험할 수 있게 `src/UiState.h`로 옮겼고, 메뉴를 바꾸면 달라진 컨트롤만 호스트에 알립니다. Look을 고르면 값을 다 쓴 뒤 한 번만 갱신합니다(전에는 바뀐 값마다 갱신).
   - 오류 수정: Grain Model은 Physical density의 네거티브 단계가 있을 때만 쓰이는데, 쓰이지 않는 Look-based 엔진과 Print, Halation & Grain Only 모드에서도 활성으로 보였습니다. 이제 비활성으로 표시됩니다.
@@ -291,8 +299,8 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 
 필름 위 크기(µm)로 정해지므로 화면에서의 크기는 **Grain > Gauge**를 따릅니다(8mm 5.79mm, 16mm 12.52mm, 35mm 24.89mm, ff35mm 36mm, 65mm 52.48mm 폭을 영상 폭으로 봄). 같은 해상도라도 8mm는 많이 부드러워지고 65mm는 거의 그대로입니다. 1920 폭 Super 35에서는 산란이 1픽셀보다 작아 차이가 작고, 인접 효과(경계에서 몇 픽셀)가 주로 보입니다. DIR Diffusion은 층 사이 억제(색)가 퍼지는 거리로 별개입니다.
 
-- 데이터: 16장의 차트를 읽었습니다(Vision3 50D / 250D / 200T / 500T, Portra 160 / 400 / 800, Ektar 100, Ektachrome E100, T-Max 100 / 400, Tri-X, Double-X, Velvia 50, Provia 100F, Pro 400H). 층별 차트는 Kodak 컬러 필름뿐이고, 흑백과 Fujifilm 시트는 한 곡선이라 세 층에 같게 씁니다. 모델은 차트에 맞춘 근사이며 대부분 로그 응답 기준 오차 2~5% 이내입니다(`tools/filmdata/gen.py` 보고).
-- 차트가 없는 스톡은 같은 계열에서 빌려 씁니다(추정): Gold 200 / Ultramax 400 → Portra 400, HP5 Plus → Tri-X, FP4 Plus / Pan F Plus / Delta 100 / Ortho Plus / Acros → T-Max 100, Delta 400 / 3200 → T-Max 400, XP2 Super → Portra 400 녹색층, Superia 400 → Pro 400H, Velvia 100 → Velvia 50, Eterna 500T / Vivid / 250D → Vision3 500T / 200T / 250D. 데이터시트가 없는 프리셋 스톡은 컬러는 Vision3 500T, 흑백은 Tri-X 값을 씁니다.
+- 데이터: 23장의 차트를 읽었습니다(Vision3 50D / 250D / 200T / 500T, Portra 160 / 400 / 800, Ektar 100, Ektachrome E100, T-Max 100 / 400, Tri-X, Double-X, Velvia 50, Provia 100F, Pro 400H와 다음 버전에서 추가한 Velvia 100, Astia 100F, Superia 400, Pro 160NS, Reala 100, C200, T-Max P3200). 층별 차트는 Kodak 컬러 필름뿐이고, 흑백과 Fujifilm 시트는 한 곡선이라 세 층에 같게 씁니다. 모델은 차트에 맞춘 근사이며 대부분 로그 응답 기준 오차 2~5% 이내입니다(`tools/filmdata/gen.py` 보고).
+- 차트가 없는 스톡은 같은 계열에서 빌려 씁니다(추정): Gold 200 / Ultramax 400 → Portra 400, HP5 Plus / Neopan 400 / Fomapan 400 → Tri-X, FP4 Plus / Pan F Plus / Delta 100 / Ortho Plus / Acros → T-Max 100, Delta 400 / 3200 → T-Max 400, XP2 Super → Portra 400 녹색층, Eterna 500T / Vivid / 250D → Vision3 500T / 200T / 250D. 데이터시트가 없는 프리셋 스톡은 컬러는 Vision3 500T, 흑백은 Tri-X 값을 씁니다.
 - Physical density 엔진의 Full·Negative 모드에서만 작동합니다. 장면의 아주 밝은 점은 산란으로 주변에 조금 번집니다(할레이션과는 별개, 훨씬 좁음).
 
 ### 그레인 모델과 그레인의 동작
@@ -323,10 +331,15 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 | Ilford HP5 Plus, FP4 Plus, Pan F Plus, Delta 100 / 400 / 3200, XP2 Super, Ortho Plus | ILFORD / HARMAN 기술 자료(1.5.0에서 추가) | 이미지 차트, 상대 노광 축: 회색은 ISO 감도점에서 추정. 현상: HC 1+31 6½ / 8 / 4분, ID-11 8½분(Delta 100), 8분 24°C(Delta 400), 8분 Ḡ0.62(Ortho), DD-X 9분(Delta 3200, EI 3200), C-41(XP2). 분광 감도는 텅스텐 웨지 스펙트로그램에서 광원을 나눔 |
 | Fuji Superia 400 | Superia X-TRA 400 | 상대 분광 감도(모양만), 프린트 보정은 Kodak 염료 모양 |
 | Fuji Velvia 100 | Velvia 100 | 리버설: 프린트 대신 자체 염료로 영사 |
-| Fuji Velvia 50, Provia 100F, Kodak Ektachrome E100 | AF3-960E, AF3-036E, E-4000(1.5.0에서 추가) | 리버설, 자체 분광 감도·단일 염료. 베이스가 화면 흰색에 닿도록 회색 위치를 조정(+0.39 / +0.58 / +0.54스톱). Provia 100F는 이미지 차트(색별 마스크) |
+| Fuji Velvia 50, Provia 100F, Kodak Ektachrome E100 | AF3-960E, AF3-036E, E-4000(1.5.0에서 추가) | 리버설, 자체 분광 감도·단일 염료. 베이스가 화면 흰색에 닿도록 회색 위치를 조정(+0.41 / +0.28 / +0.66스톱). Provia 100F는 이미지 차트(색별 마스크) |
 | Fuji Pro 400H | AF3-176E(1.5.0에서 추가) | 자체 분광 감도, 중성 염료만 있어 단일 염료 모양은 5219에서. 네 번째 층은 모델링하지 않음 |
 | Fuji Eterna 500T / Vivid / 250D | FUJIFILM Motion Picture Film Manual 8573 / 8543(Vivid 160) / 8563, 500T 분광 감도는 ETERNA 500 브로슈어 KB-501E(1.5.0에서 추가) | 매뉴얼에는 감광곡선만 있음: Vivid·250D의 분광 감도는 Vision3 5219 / 5207, 염료 모양은 셋 다 5219에서 빌림(추정) |
 | Fuji Acros 100, Kodak Double-X 5222 | AF3-0258E(Acros II), H-1-5222(1.5.0에서 추가) | 이미지 차트. D-76 20°C 7분 / D-96 6½분. Acros II 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
+| Fuji Astia 100F | Astia 100F 일본어 시트(다음 버전에서 추가) | 리버설, 자체 분광 감도·단일 염료·MTF. 회색 위치 +0.24스톱 |
+| Fuji Pro 160NS / C200 / Reala 100 | 160NS 일본어 시트, C200 시트, Professional Data Guide AF3-207U의 Superia Reala(다음 버전에서 추가) | 자체 분광 감도와 MTF, 단일 염료 모양은 5219에서. C200은 이미지 차트. C200과 Reala의 차트는 표시 감도보다 1스톱 남짓 빠르게 그려져 있어 회색이 그만큼 진함 |
+| Fuji Neopan 400 | Neopan 400 일본어 시트(다음 버전에서 추가) | D-76 20°C 8¾분, 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
+| Kodak T-Max P3200 | F-4001(다음 버전에서 추가) | T-MAX 현상액 12분(11분과 13분 곡선의 중간, EI 3200) |
+| Fomapan 400 | Fomapan 400 Action 04/23(다음 버전에서 추가) | Microphen 8분(7분과 9분 곡선의 중간), 상대 노광: 회색은 감도점에서, 이 현상의 감도가 약 ISO 308이라 0.38스톱 낮춤. 분광 감도 축에 눈금이 없어 추정 |
 | (프린트) Kodak Vision 2383 | H-61B, 2383 데이터시트 | END 곡선, 이미지 차트에서 분광 감도·염료 |
 | (프린트) Fujifilm Eterna-CP 3513DI | Fujifilm 영화 필름 매뉴얼(사용자 제공 PDF) | Status A 곡선만 있음: 절대 노광 축이 없고 G·B 1.0 log H 이동을 되돌림(가정), 분광 감도·염료는 2383에서 빌림(추정) |
 | (인화지) Kodak Endura Premier | E-4070(사용자 제공 PDF) | PDF 벡터, Status A 반사 농도, D50 관찰, 확대기 3200K로 인화 농도 계산 |
@@ -334,8 +347,8 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 - **색 섞임**: ColorChecker 24색을 스톡의 기준 광원(T: 3200K, D: D55) 아래에서 데이터시트 분광 감도로 노광한 값에 맞춘 3x3 행렬(행 합 1, 무채색 유지). 평균 오차 0.03~0.09스톱.
 - **층간 효과**: 데이터시트는 무채색 노광만 차트로 내므로, 분광 겹침으로 빠지는 채도(약 30%)를 되찾는 세기를 스톡마다 추정해 넣었습니다(무채색은 그대로). 1.5.0부터는 각 층의 현상 농도를 따르는 억제(DIR)로 계산해 중간톤에서 강하고 토와 숄더에서 약하며, 억제제가 퍼지는 거리(DIR Diffusion)가 있습니다. 층 사이 억제 비율은 공개된 값이 없어 같게 두었습니다. DIR Couplers는 여기에 더해집니다.
 - **프린트 보정**: 마스크가 상쇄하지 못하는 네거티브 염료의 불필요 흡수(노랑 염료 → 초록·빨강 인화 대역, 마젠타 → 빨강)를 3x3 행렬로 넣었습니다.
-- **2383 → 화면**: 염료 분광 농도를 D65·CIE 1931로 정확히 계산한 결과에 맞춘 두 3x3 행렬(평균 CIEDE2000 0.83).
-- 데이터시트를 받지 못했거나 읽을 수 없는 스톡: Harman Phoenix 200(시트 없음), Kentmere 400(시트에 곡선 없음), Fomapan 400(곡선이 채운 윤곽선), Fuji C200·Pro 160NS·Astia·Neopan 400·Reala 100·Reala Ace·Classic Neg, Kodak ColorPlus·Pro Image·Gold 100·Plus-X·P3200·Kodachrome. 이 스톡들은 프리셋 값을 씁니다. PDF를 `tools/filmdata/sources.py`에 추가하면 같은 방법으로 넣을 수 있습니다.
+- **2383 → 화면**: 염료 분광 농도를 D65·CIE 1931로 정확히 계산한 결과에 맞춘 두 3x3 행렬(평균 CIEDE2000 0.67).
+- 데이터시트를 받지 못했거나 읽을 수 없는 스톡: Harman Phoenix 200(시트 없음), Kentmere 400(시트에 곡선 없음), Fuji Reala Ace·Classic Neg, Kodak ColorPlus·Pro Image·Gold 100·Plus-X·Kodachrome, Agfa, Rollei, Lomography. 이 스톡들은 프리셋 값을 씁니다. PDF를 `tools/filmdata/sources.py`에 추가하면 같은 방법으로 넣을 수 있습니다.
 
 ### 정확도 한계
 
