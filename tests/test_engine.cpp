@@ -842,8 +842,9 @@ int main(int argc, char** argv) {
             film::Params p; p.engineMode = 1; p.srcSpace = film::SRC_LINEAR709; p.negStock = s; p.grainEnable = false; p.halEnable = false; p.dustStyle = 0; p.bloomEnable = false;
             std::vector<float> o; ramp(p, o);
             for (int k = 0; k < 3; ++k) worstGrey = std::max(worstGrey, (double)std::fabs(o[4 * 6 + k] - film::kPhysGreyCode));
-            // rising; a reversal stock reaches its clear base (D-min, flat) a few stops over the grey: there it may level off
-            for (int x = 1; x < W; ++x) ok &= (m->reversal && x > 9) ? o[4 * x + 1] >= o[4 * (x - 1) + 1] - 1e-5f : o[4 * x + 1] > o[4 * (x - 1) + 1];
+            // rising; a reversal stock reaches its clear base (D-min, flat) a few stops over the grey: there it may level off; so may
+            // the first 2 stops of the ramp, where a chart is flat or not drawn (T-Max P3200, Fomapan 400: 5 stops under)
+            for (int x = 1; x < W; ++x) ok &= ((m->reversal && x > 9) || x <= 2) ? o[4 * x + 1] >= o[4 * (x - 1) + 1] - 1e-5f : o[4 * x + 1] > o[4 * (x - 1) + 1];
             for (int x = 0; x < W; ++x) for (int k = 0; k < 3; ++k) ok &= o[4 * x + k] <= 1.0001f;
             ok &= o[1] < 0.15f && o[4 * 12 + 1] > 0.85f;
             film::Params sp = p; sp.physicalPrintStock = 1; ramp(sp, o);
@@ -861,7 +862,7 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < full.size(); ++i) if (i % 4 != 3) worstTwo = std::max(worstTwo, (double)std::fabs(full[i] - two[i]));
             }
         }
-        ok &= worstGrey < 2e-3 && worstScan < 2e-3 && worstTwo < 2e-3 && measured >= 3 && reversal >= 1 && mono >= 1;
+        ok &= worstGrey < 2e-3 && worstScan < 2e-3 && worstTwo < 2e-3 && measured == film::kNumMeasuredStocks && reversal >= 1 && mono >= 1;
         // stocks without a datasheet keep the preset translation
         { film::Params p; p.engineMode = 1; const film::PhysNeg n = film::physicalNegSetup(p, film::kStocks[0]); ok &= n.meas == nullptr; }
         std::printf("  datasheet profiles: %d stocks (%d reversal, %d black-and-white); timed grey off by %.1e, scan grey %.1e, Negative -> Print %.1e\n",
@@ -921,7 +922,7 @@ int main(int argc, char** argv) {
               for (int k = 0; k < 3; ++k) worstLin = std::max(worstLin, (double)std::fabs(o[4 * 6 + k] - 0.18f)); }
             { film::Params a = p; a.physicalPrintStock = 3; ramp(a, o);           // Cineon: grey at the Cineon curve's 0.18, rising
               for (int k = 0; k < 3; ++k) worstCin = std::max(worstCin, (double)std::fabs(o[4 * 6 + k] - film::lookCineonCode(0.18f)));
-              for (int x = 1; x < W; ++x) ok &= o[4 * x + 1] > o[4 * (x - 1) + 1]; }
+              for (int x = 1; x < W; ++x) ok &= x <= 2 ? o[4 * x + 1] >= o[4 * (x - 1) + 1] : o[4 * x + 1] > o[4 * (x - 1) + 1]; }   // (x <= 2: a flat toe)
             for (int ps : {2, 3, 4, 5}) {      // Negative -> Print equals Full
                 film::Params a = p; a.physicalPrintStock = ps; a.pLight[0] = 3; a.physicalPrintContrast = 1.1f; a.physicalPreflash = 2.0f; a.physicalPrintBleach = 0.3f;
                 film::renderFrame(a, src.data(), full.data(), w, h);

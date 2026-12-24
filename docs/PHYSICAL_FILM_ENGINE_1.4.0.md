@@ -99,11 +99,17 @@ Style presets, Fuji Reala Ace / Classic Neg (camera film simulations), Lomograph
   (After 1.4.1, ILFORD HP5 Plus, FP4 Plus, Pan F Plus, Delta 100 / 400 / 3200, Ortho Plus and HARMAN XP2 Super were added
   from PDFs the user supplied - ilfordphoto.com answers scripted downloads with a browser challenge: see `sources.ilford`
   for how their relative-exposure raster charts and tungsten wedge spectrograms are read.)
-- **Fomapan 400**: its curves are filled outlines (no centre line to read) and relative exposure only.
-- **Fuji Velvia 50, Provia 100F, C200, Acros 100 II**: raster charts; **Pro 400H, Pro 160NS, Astia 100F, Neopan 400**: not
-  done in this pass (outlined axis text / Japanese sheets); **Eterna** stocks, **Reala 100**: no sheet on fujifilm.com.
-- **Kodak Ektachrome E100, ColorPlus 200, Pro Image 100, Gold 100, Plus-X 125, T-Max P3200, Kodachrome 64, Double-X 5222**:
-  no sheet at the allowed addresses (Double-X: raster charts, not done in this pass).
+- **Kodak ColorPlus 200, Pro Image 100, Gold 100, Plus-X 125, Kodachrome 64**: no sheet at the allowed addresses.
+
+Added after 1.4.1 (how each chart is read is in `tools/filmdata/sources.py`): Velvia 50, Provia 100F, Pro 400H, Acros 100,
+Eterna 500T / Vivid / 250D, Ektachrome E100, Double-X; after 1.5.0: Astia 100F, Pro 160NS, C200, Reala 100, Neopan 400,
+T-Max P3200 and Fomapan 400 (its curves are filled outlines, traced on the rendered page; the axis of its spectrogram has no
+scale, so its sensitivity is an estimate).
+
+After 1.5.0 every stored curve was drawn back over its chart (`tools/filmdata/overlay.py`) and the grey placements were
+compared with the ISO speed definitions. Corrected: the 2383's cyan and magenta dye curves and density axis (yellow +
+magenta + cyan now differ from the charted neutral by a nearly constant base density), Delta 3200's toe (its grey sat 0.66
+stop too dense), Provia 100F's highlights (three layers drawn as one line had been kept 0.04 apart).
 
 ## Accuracy boundary
 

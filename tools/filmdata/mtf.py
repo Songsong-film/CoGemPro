@@ -12,7 +12,7 @@ at the right-hand end, checked against the rendered page). Single-curve charts (
 which chart one diffuse-visual curve) are stored as 'N'.
 
 Vector charts are read from the page's own paths (as extract.py); raster-only charts (Vision3 250D / 50D, Double-X,
-Provia 100F) are followed from a seed on each curve (follow), or snapped to guides read off the chart where curves cross
+Provia 100F, C200) are followed from a seed on each curve (follow), or snapped to guides read off the chart where curves cross
 (rastrace.guided), in the image's own pixels, after the thin grid lines are whited out.
 """
 import json
@@ -28,6 +28,9 @@ import vecdig  # noqa: E402
 
 KODAK = dict(x=(1.0, 600.0), y=(1.0, 200.0))
 FUJI = dict(x=(1.0, 200.0), y=(2.0, 150.0))
+# Fujifilm Professional Data Guide: two films a page, so 'clip' names the chart's area; its grid lines are drawn by hand (up to 8 %
+# off the frame's log scale), so each is taken at its printed value and the axes run straight (in log) from line to line
+FUJI_GUIDE = dict(x=(1.0, 200.0), y=(5.0, 150.0), xlines=(5, 10, 20, 50, 100), ylines=(100, 70, 50, 30, 20, 10, 7))
 GRID = (1, 2, 3, 4, 5, 6, 7, 8, 9)   # the 1-2-..-9 x decade values a grid line can sit on
 
 CHARTS = [
@@ -46,6 +49,13 @@ CHARTS = [
     dict(id="kodak_trix400", file="ka_f4017_trix_320400.pdf", page=7, axes=KODAK, mono=True),
     dict(id="fuji_velvia50", file="velvia50.pdf", page=7, axes=FUJI, mono=True),
     dict(id="fuji_pro400h", file="FUJICOLOR_PRO_400H.pdf", page=8, axes=FUJI, mono=True),
+    dict(id="fuji_astia100f", file="astia.pdf", page=8, axes=FUJI, mono=True),
+    dict(id="fuji_pro160ns", file="pro160ns.pdf", page=8, axes=FUJI, mono=True),
+    dict(id="kodak_p3200", file="p3200.pdf", page=7, axes=KODAK, mono=True),
+    # the sheets of these three chart no MTF: the Professional Data Guide does
+    dict(id="fuji_velvia100", file="fuji_professional_data_guide_AF3-207U.pdf", page=24, axes=FUJI_GUIDE, mono=True, clip=(319, 402, 438, 499)),
+    dict(id="fuji_reala100", file="fuji_professional_data_guide_AF3-207U.pdf", page=31, axes=FUJI_GUIDE, mono=True, clip=(319, 402, 438, 499)),
+    dict(id="fuji_superia400", file="fuji_professional_data_guide_AF3-207U.pdf", page=33, axes=FUJI_GUIDE, mono=True, clip=(27, 402, 146, 499)),
     # raster (image xref, None: the page's only image; seeds: (x, y) image pixels on each curve where the curves are apart,
     # read from the dark runs of that pixel column; xmax: last column, left of the letters)
     dict(id="kodak_5207", file="km_VISION3-250D-Technical-Data-EN.pdf", page=3, axes=KODAK, raster=10,
@@ -66,6 +76,8 @@ CHARTS = [
     dict(id="kodak_5222", file="DOUBLEX-Technical-Data-EN.pdf", page=2, axes=KODAK, raster=None, mono=True, seeds=dict(N=(450, 174))),
     dict(id="fuji_provia100f", file="FUJICHROME_PROVIA_100F.pdf", page=6, axes=FUJI, raster=54, mono=True, invert=True,
          seeds=dict(N=(600, 122)), xmax=720),
+    dict(id="fuji_c200", file="c200.pdf", page=6, axes=FUJI, raster=681, mono=True, ink=100, half=True,   # black lines on grey
+         seeds=dict(N=(575, 108)), xmax=736),
 ]
 
 
@@ -113,10 +125,26 @@ def refine(frame, axes, xs, ys, tol=0.05):
     return fits[0], fits[1], (used, len(xs) + len(ys), res)
 
 
+def labelled(frame, axes, xs, ys):
+    """Axes through grid lines of known values (left to right, top to bottom) and the frame's edges, straight in log between them."""
+    x0, y0, x1, y1 = frame
+    if len(xs) != len(axes["xlines"]) or len(ys) != len(axes["ylines"]):
+        raise RuntimeError("expected %d x %d grid lines, found %d x %d" % (len(axes["xlines"]), len(axes["ylines"]), len(xs), len(ys)))
+    (fa, fb), (ra, rb) = axes["x"], axes["y"]
+    px, vx = [x0] + xs + [x1], np.log10([fa, *axes["xlines"], fb])
+    py, vy = [y0] + ys + [y1], np.log10([rb, *axes["ylines"], ra])
+    ideal_x, ideal_y = calib(frame, axes)
+    off = max(np.abs(np.log10(ideal_x(np.array(px))) - vx).max(), np.abs(np.log10(ideal_y(np.array(py))) - vy).max())
+    return (lambda q: 10 ** np.interp(q, px, vx)), (lambda q: 10 ** np.interp(q, py, vy)), (len(xs) + len(ys), len(xs) + len(ys), float(off))
+
+
 # ---------------------------------------------------------------------------------------------------------------- vector
 def vector_chart(pg, ch):
     title = pg.search_for("Modulation") + pg.search_for("MODULATION") + pg.search_for("MTF")
     drs = pg.get_drawings()
+    if "clip" in ch:                          # one of several charts on the page: only what is drawn inside this area
+        area = pymupdf.Rect(ch["clip"]) + (-1, -1, 1, 1)
+        drs = [dr for dr in drs if dr["rect"] in area]
     curves = []
     for dr in drs:
         if (dr.get("width") or 0) < 0.6:
@@ -125,7 +153,7 @@ def vector_chart(pg, ch):
             if len(run) < 8 or np.ptp(run[:, 0]) < 40 or np.ptp(run[:, 1]) < 3:
                 continue
             x, y = run[:, 0].min(), run[:, 1].min()
-            if any(t.y1 - 5 < y < t.y1 + 200 and t.x0 - 150 < x < t.x1 + 150 for t in title):
+            if "clip" in ch or any(t.y1 - 5 < y < t.y1 + 200 and t.x0 - 150 < x < t.x1 + 150 for t in title):
                 curves.append(run)
     if not curves:
         raise RuntimeError("no curves near the MTF title")
@@ -142,7 +170,7 @@ def vector_chart(pg, ch):
             continue
         P = np.array(P)
         r = (P[:, 0].min(), P[:, 1].min(), P[:, 0].max(), P[:, 1].max())
-        if r[2] - r[0] < 100 or r[3] - r[1] < 80:
+        if r[2] - r[0] < (80 if "clip" in ch else 100) or r[3] - r[1] < (60 if "clip" in ch else 80):
             continue
         if r[0] <= allp[:, 0].min() + 1 and r[2] >= allp[:, 0].max() - 1 and r[1] <= allp[:, 1].min() + 1 and r[3] >= allp[:, 1].max() - 1:
             if frame is None or (r[2] - r[0]) * (r[3] - r[1]) < (frame[2] - frame[0]) * (frame[3] - frame[1]):
@@ -158,7 +186,10 @@ def vector_chart(pg, ch):
                 vx.add(round(a.x, 2))
             if abs(a.y - b.y) < 0.2 and frame[1] + 0.5 < a.y < frame[3] - 0.5 and abs(a.x - b.x) > 0.5 * w:
                 hy.add(round(a.y, 2))
-    fx, fy, gerr = refine(frame, ch["axes"], sorted(vx), sorted(hy))
+    if "xlines" in ch["axes"]:
+        fx, fy, gerr = labelled(frame, ch["axes"], sorted(vx), sorted(hy))
+    else:
+        fx, fy, gerr = refine(frame, ch["axes"], sorted(vx), sorted(hy))
     # one run per curve: drop runs that repeat another (same path drawn twice)
     uniq = []
     for r in sorted(curves, key=lambda r: -len(r)):
@@ -203,6 +234,11 @@ def raster_image(doc, pg, ch):
         if pix.n - pix.alpha != 1:
             pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
         img = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width, pix.n)[:, :, 0]
+    if "ink" in ch:                           # lines darker than 'ink' on a tinted ground
+        img = np.where(img < ch["ink"], 0, 255).astype(np.uint8)
+    if ch.get("half"):                        # a large image: at half size its lines are as thin as the others'
+        H, W = img.shape[0] // 2 * 2, img.shape[1] // 2 * 2
+        img = img[:H, :W].reshape(H // 2, 2, W // 2, 2).mean((1, 3)).astype(np.uint8)
     return np.ascontiguousarray(img)
 
 
@@ -355,7 +391,7 @@ def main():
             else:
                 z = 4.0
                 fr = r["frame"]
-                clip = pymupdf.Rect(fr[0] - 30, fr[1] - 20, fr[2] + 30, fr[3] + 25)
+                clip = pymupdf.Rect(fr[0] - 30, fr[1] - 20, fr[2] + 30, fr[3] + 25) & pg.rect
                 pix = pg.get_pixmap(matrix=pymupdf.Matrix(z, z), clip=clip)
                 im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples); dr = ImageDraw.Draw(im)
                 for k, p in r["page_pts"].items():

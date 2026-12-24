@@ -25,6 +25,9 @@ def kodak_still(sid, name, url, file, char, sens, dyes, ref, page=3, sens_page=N
 
 
 F_DS = "https://www.fujifilm.com (data sheet; supplied as a PDF) "
+F_JP = "https://www.fujifilm.com/jp/ja/consumer/support/films/negative-and-reversal/datasheet "
+F_PDG = "https://www.fujifilm.com (FUJIFILM Professional Data Guide, Ref. No. AF3-207U)"
+F_PDG_FILE = "fuji_professional_data_guide_AF3-207U.pdf"
 F_MP = "https://www.fujifilm.com (FUJIFILM Motion Picture Film Manual, Ref. No. KB-0707E; supplied as a PDF)"
 
 I_TI = "https://www.ilfordphoto.com (technical information sheet; supplied as a PDF: the site blocks scripted downloads) "
@@ -50,7 +53,8 @@ SOURCES = [
                    xunit="logH", logHref=-1.5, map={95: "R", 93: "G", 94: "B"}, density="Status M (ECN-2)", illuminant="3200K",
                    note="21 steps over 5.0 log H (datasheet text) spanning the frame: x from the frame edges (-4.0 / +1.0); the "
                         "printed log-H labels are unevenly placed and the camera-stop scale below (16 stops) is not to scale; "
-                        "its 0 (normal exposure) sits at the scale's centre, log H -1.5"),
+                        "its 0 (normal exposure) sits at the scale's centre, log H -1.5; this PDF is no longer on kodak.com: the current edition "
+                        "(VISION3_5219_7219_Technical-data.pdf, 3-22) has the same curves as images, checked against the stored ones"),
          sens=dict(page=3, plot=(353, 518, 553, 670), xband=(345, 671, 562, 683), yband=(335, 512, 349, 675),
                    map={110: "B", 111: "G", 112: "R"}, note="Effective exposure 1/25 s, ECN-2, Status M, D = 0.2 above D-min"),
          dyes=dict(page=4, plot=(82, 160, 266, 340), xband=(70, 344, 275, 353), yband=(60, 150, 78, 345),
@@ -69,20 +73,21 @@ SOURCES = [
                    density="Equivalent neutral density (END)", illuminant="printer (tungsten)",
                    note="H-61B typical curves; the datasheet shifted yellow by -0.05 and cyan by +0.05 log H for clarity: undone"),
          sens=dict(raster=True, file="KODAK-VISION-Color-Print-Film-2383-3383-data-sheet.pdf", xref=23,
-                   xcal=((58.6, 250), (392.5, 750)), ycal=((39.5, 1.0), (292.0, -3.0)), ymin=41, ymax=290, tol=5, reject=0.12,
+                   xcal=((58.6, 250), (392.5, 750)), ycal=((39.5, 1.0), (292.0, -3.0)), ymin=41, ymax=290, tol=4, reject=0.1,
                    mask_rows=(39.5, 103, 166, 229.5, 292), mask_cols=(92, 125.5, 158.5, 192, 225.5, 259, 292.5, 325.5, 359),
-                   guides={"B": [(360, .03), (370, -.02), (380, -.1), (390, -.25), (400, -.36), (410, -.3), (420, -.15), (430, .08), (440, .17), (450, .33), (460, .57), (468, .63), (475, .5), (480, .1), (485, -.3), (490, -.7), (495, -1.05), (500, -1.5), (505, -2.2), (510, -2.95)],
-                           "G": [(451, -1.75), (460, -1.62), (470, -1.5), (480, -1.4), (490, -1.27), (500, -1.05), (510, -.95), (520, -.93), (530, -.85), (540, -.6), (545, -.35), (550, -.17), (555, -.4), (560, -.75), (570, -1.1), (575, -1.35), (580, -1.6), (584, -2.0), (588, -2.95)],
+                   guides={"B": [(360, .03), (370, -.02), (380, -.1), (390, -.25), (400, -.36), (410, -.3), (420, -.15), (430, .08), (440, .17), (450, .33), (460, .57), (468, .63), (475, .39), (480, .03), (485, -.4), (490, -.8), (495, -1.24), (500, -1.77), (505, -2.28), (510, -2.95)],
+                           "G": [(451, -1.75), (460, -1.62), (470, -1.5), (480, -1.33), (487, -1.22), (490, -1.16), (495, -1.06), (500, -1.01), (510, -.94), (520, -.93), (530, -.85), (540, -.6), (545, -.37), (548, -.2), (550, -.16), (552, -.22), (555, -.4), (560, -.75), (570, -1.1), (575, -1.35), (580, -1.6), (584, -2.0), (588, -2.95)],
                            "R": [(590, -2.45), (600, -2.35), (610, -2.2), (620, -2.0), (630, -1.85), (640, -1.78), (650, -1.75), (660, -1.65), (670, -1.45), (680, -1.25), (690, -1.1), (695, -1.08), (700, -1.12), (710, -1.35), (720, -1.75), (725, -2.4), (729, -2.95)]},
-                   manual={"G": [(550, -0.16)]},
+                   manual={"G": [(549, -0.18), (550, -0.16), (551, -0.18), (552, -0.22)]},
                    note="raster chart (no vector data in the current datasheet): snap-to-line digitizing; x from the grid lines; "
                         "the short UV branches of the magenta / cyan layers below 400 nm are left out"),
          dyes=dict(raster=True, file="KODAK-VISION-Color-Print-Film-2383-3383-data-sheet.pdf", xref=24,
-                   xcal=((63.5, 250), (370.5, 750)), ycal=((339.0, 0.0), (36.0, 1.4)), ymin=37, ymax=341, tol=6, reject=0.04,
-                   guides={"Y": [(350, .25), (362, .21), (375, .175), (385, .2), (395, .28), (410, .45), (420, .58), (430, .72), (445, .805), (460, .75), (470, .65), (480, .52), (490, .37), (500, .25), (510, .16), (520, .11), (540, .05), (560, .03), (600, .01), (650, 0), (750, 0)],
-                           "M": [(350, .24), (370, .26), (395, .28), (410, .24), (425, .15), (440, .09), (450, .07), (460, .1), (470, .17), (480, .26), (490, .37), (500, .48), (510, .6), (520, .72), (530, .82), (540, .87), (550, .84), (560, .72), (570, .6), (580, .48), (590, .38), (600, .27), (610, .18), (630, .08), (660, .02), (700, 0), (750, 0)],
-                           "C": [(350, .06), (380, .025), (410, .05), (430, .075), (450, .05), (480, .02), (500, .015), (520, .03), (540, .07), (560, .15), (575, .25), (590, .38), (600, .5), (610, .62), (620, .75), (630, .87), (640, .97), (650, 1.05), (660, 1.085), (670, 1.07), (680, 1.0), (700, .8), (720, .55), (750, .31)],
-                           "N": [(350, 1.15), (384, .74), (430, 1.09), (490, .86), (545, 1.12), (593, .88), (661, 1.2), (700, .95), (750, .38)]},
+                   xcal=((63.5, 250), (370.5, 750)), ycal=((343.1, 0.0), (35.6, 1.4)), ymin=37, ymax=342, tol=4, reject=0.03,
+                   guides={"Y": [(350, .265), (362, .22), (373, .182), (385, .21), (392, .285), (398, .37), (410, .53), (420, .655), (430, .76), (440, .81), (447, .82), (455, .805), (460, .78), (470, .68), (480, .54), (490, .395), (500, .27), (510, .185), (520, .125), (530, .085), (540, .055), (550, .04), (570, .025), (600, .012), (650, .008), (700, .008), (750, .008)],
+                           "M": [(350, .275), (357, .265), (370, .285), (385, .305), (395, .305), (403, .285), (415, .23), (430, .145), (440, .095), (448, .07), (455, .09), (465, .13), (475, .2), (484, .28), (491, .392), (500, .53), (509, .672), (517, .758), (524, .819), (535, .875), (542, .89), (550, .87), (556, .82), (562, .743), (571, .621), (578, .499), (586, .377), (593, .286), (600, .204), (611, .123), (622, .082), (636, .052), (650, .035), (672, .019), (700, .011), (750, .006)],
+                           "C": [(350, .08), (365, .05), (380, .04), (390, .045), (400, .06), (415, .075), (425, .09), (430, .093), (440, .07), (450, .06), (465, .038), (480, .032), (495, .032), (510, .038), (525, .06), (540, .11), (549, .15), (565, .255), (575, .331), (583, .397), (590, .5), (600, .626), (614, .789), (629, .916), (638, 1.01), (644, 1.038), (650, 1.066), (662, 1.088), (671, 1.078), (680, 1.043), (687, .997), (700, .88), (712, .753), (727, .59), (750, .331)],
+                           "N": [(350, 1.15), (360, .956), (368, .865), (375, .783), (384, .733), (393, .778), (400, .85), (415, .985), (430, 1.09), (434, 1.095), (445, 1.07), (460, 1.0), (475, .9), (483, .87), (490, .865), (500, .89), (520, 1.0), (535, 1.1), (545, 1.127), (550, 1.126), (562, 1.078), (571, .987), (582, .91), (593, .883), (600, .9), (614, .987), (631, 1.109), (649, 1.192), (658, 1.206), (669, 1.195), (680, 1.149), (691, 1.068), (702, .956), (712, .84), (727, .672), (750, .402)]},
+                   manual={"C": [(w, round(1.01 + (w - 638) * .0047, 4)) for w in range(639, 648)]},   # the label touches the curve
                    note="raster chart; dyes normalized to a visual neutral of 1.0 for a xenon-arc viewing illuminant; x from the "
                         "axis tick marks (the printed labels are unevenly placed)")),
     kodak_still("kodak_portra160", "Kodak Portra 160", K_AR + "e4051_Portra_160.pdf", "ka_e4051_portra_160.pdf", ref=-1.051,
@@ -122,11 +127,11 @@ SOURCES = [
                    note="peak-normalized C / M / Y, D-mins subtracted")),
     # black-and-white (diffuse visual density; one curve: the recommended development)
     dict(id="kodak_trix400", name="Kodak Tri-X 400", url=K_AR + "f4017_TriX.pdf", file="ka_f4017_trix_320400.pdf",
-         char=dict(page=7, frame=(81.4, 66.5, 265.8, 251.0), xr=(-4.0, 1.0), yr=(4.0, 0.0), xunit="logH", iso=400, mono=True,
+         char=dict(page=7, frame=(81.4, 63.5, 265.8, 248.0), xr=(-4.0, 1.0), yr=(4.0, 0.0), xunit="logH", iso=400, mono=True,
                    map={22: "N"}, density="diffuse visual", illuminant="daylight",
                    note="400TX 35 mm, D-76 large tank 8 min (recommended 7 3/4 min at 20 C); x labels printed without minus "
                         "signs; grey at Log H = log10(14.5 / 400) as on Kodak's colour sheets"),
-         sens=dict(page=6, frame=(86.9, 291.7, 287.4, 443.0), xr=(250, 750), yr=(4.0, 0.0), mono=True, map={73: "N"},
+         sens=dict(page=6, frame=(86.9, 291.7, 287.4, 443.0), xr=(250, 750), yr=(4.0, 0.0), mono=True, map={69: "N"},
                    note="D = 0.3 above gross fog")),
     dict(id="kodak_tmax100", name="Kodak T-Max 100", url=K_AR + "f4016_TMax_100.pdf", file="ka_f4016_TMax_100.pdf",
          char=dict(page=7, frame=(355.6, 57.0, 540.0, 241.5), xr=(-4.0, 1.0), yr=(4.0, 0.0), xunit="logH", iso=100, mono=True,
@@ -219,7 +224,10 @@ SOURCES = [
                      note="wedge spectrogram to tungsten light (2850 K); x from the tick marks below the frame")),
     ilford("ilford_delta3200", "ILFORD Delta 3200 Professional", "ILFORD_DELTA_3200.pdf", "Jun 2025",
            char=dict(page=4, xref=47, frame_px=(7, 11, 498, 334), xcal=((114, 1.0), (443, 4.0)), ycal=((334, 0.0), (118, 2.0)),
-                     seed_x=400, seeds=[84.5, 102.0, 130.5, 152.5], pick=2, xlim=(0.0, 4.2), maxrun=30,
+                     thick=7, tol=1.5, fill=True,
+                     paths=[[(0, .295), (.3, .3), (.45, .312), (.51, .322), (.56, .332), (.62, .35), (.67, .366), (.73, .393), (.78, .42),
+                             (.84, .449), (.89, .48), (.95, .51), (1.05, .579), (1.16, .653), (1.27, .727), (1.42, .825), (1.6, .949),
+                             (1.78, 1.065), (2, 1.198), (2.24, 1.324), (2.7, 1.548), (3, 1.673), (3.3, 1.783), (3.6, 1.884), (3.9, 1.95), (4.2, 2.015)]], xlim=(0.0, 4.2),
                      mask_rows=(11, 64, 118, 172, 226, 280, 334),
                      note="ILFOTEC DD-X 1+4, the 9 min curve of 7 / 9 / 12 / 16 min (EI 3200 is 9 1/2 min); the curve's "
                           "speed point is taken as EI 3200 (Ilford: ISO 1000 in ID-11; EI 3200 with extended development)"),
@@ -239,7 +247,10 @@ SOURCES = [
                                            "Plus sheet")),
     ilford("ilford_ortho", "ILFORD Ortho Plus", "ILFORD_ORTHO_PLUS.pdf", "undated",
            char=dict(page=2, xref=8, frame_px=(98, 22, 521, 323), xcal=((98.5, 0.0), (520.5, 4.0)), ycal=((322.5, 0.0), (22.5, 3.5)),
-                     thr=100, seed_x=380, seeds=[243.5, 256.0], pick=1, xlim=(0.0, 4.0),
+                     thr=100, thick=7, tol=1.5, fill=True,
+                     paths=[[(0, .076), (.5, .076), (1, .087), (1.2, .099), (1.4, .122), (1.5, .15), (1.6, .18), (1.7, .233), (1.8, .273),
+                             (1.9, .322), (2, .37), (2.1, .426), (2.2, .489), (2.3, .542), (2.4, .612), (2.5, .668), (2.75, .832), (3, 1.003),
+                             (3.25, 1.175), (3.5, 1.33), (3.75, 1.424), (4, 1.493)]], xlim=(0.0, 4.0),
                      note="pictorial contrast: ID-11 stock 8 min at 20 C (G-bar 0.62; the 10 min / 0.70 curve not used); "
                           "grey grid lines left out by the darkness threshold"),
            sens=dict(page=0, xref=544, frame_px=(10, 8, 506, 220), xcal=((82.5, 400), (366.5, 600)), ycal=((73, 1.0), (150, 0.5)),
@@ -285,7 +296,8 @@ SOURCES = [
                    xcal=((220, -3.0), (967, 1.0)), ycal=((781.5, 0.0), (37, 4.0)), monotone="down", xunit="logH", logHref=-1.0,
                    extend={"G": ["R"], "B": ["R", "G"]}, density="Status A (E-6)", illuminant="daylight",
                    note="raster chart drawn as one 1-bit mask per colour (the curves are dashed: gaps interpolated); G and B are "
-                        "drawn only down to D 1.85 / 2.6, where they merge with R: continued along R; grey at log10(10 / ISO)"),
+                        "drawn only down to D 1.85 / 2.6, where they merge with R (one line there also on the Professional Data Guide's chart): "
+                        "continued along R; grey at log10(10 / ISO)"),
          sens=dict(page=5, frame=(338.2, 172.0, 538.3, 348.9), xcal=((349.63, 400), (527.86, 700)), ycal=((263.13, 0.0), (203.74, 1.0)),
                    map={25: "B", 24: "G", 23: "R"}, min_items=4, note="log sensitivity from the grid lines; Status A, D = 1.0 above D-min"),
          dyes=dict(raster=True, mode="mask", page=5, masks={56: "Y", 57: "M", 58: "C"}, frame_px=(113, 12, 951, 628),
@@ -344,4 +356,79 @@ SOURCES = [
                    tol=5, reject=0.12, mask_rows=(164, 280, 397), mask_cols=(103, 165, 227, 288, 350, 412, 473, 535, 597, 658, 719),
                    guides={"N": [(400, 2.0), (410, 2.05), (425, 2.08), (440, 2.05), (450, 2.0), (470, 1.85), (490, 1.68), (500, 1.58), (510, 1.52), (520, 1.52), (540, 1.58), (560, 1.65), (575, 1.67), (590, 1.62), (600, 1.58), (610, 1.58), (620, 1.6), (628, 1.55), (635, 1.4), (640, 1.15), (650, 0.6), (660, 0.05), (668, -0.5)]},
                    note="D = 0.3 above gross fog (the upper curve); raster chart: snap-to-line digitizing")),
+    # ---- 1.5.1: stocks that had preset curves until now (sheets in Japanese from fujifilm.com, and FUJIFILM Professional Data Guide)
+    dict(id="fuji_astia100f", name="Fujichrome Astia 100F (RAP F)", url=F_JP + "(163AR094B)", file="astia.pdf",
+         char=dict(page=7, frame=(90.6, 119.8, 286.5, 292.9), xcal=((112.11, -3.0), (286.39, 1.0)), ycal=((292.86, 0.0), (119.83, 4.0)),
+                   map={15: "R", 17: "G", 16: "B"}, min_items=4, monotone="down", xunit="logH", logHref=-1.0, density="Status A (E-6)",
+                   illuminant="daylight", note="reversal; x / y from the grid lines (0.5 log H, 0.5 D); grey at log10(10 / ISO) as for "
+                                               "the other Fujichrome sheets"),
+         sens=dict(page=7, frame=(330.7, 119.8, 531.8, 295.6), xcal=((342.4, 400), (519.59, 700)), ycal=((209.15, 0.0), (151.03, 1.0)),
+                   draws=[21], split_runs=True, min_items=4, min_span=20, note="log sensitivity from the grid lines; Status A, D = 1.0 above D-min"),
+         dyes=dict(page=7, frame=(330.8, 390.9, 531.9, 538.3), xcal=((342.52, 400), (519.71, 700)), ycal=((538.28, 0.0), (419.25, 1.0)),
+                   draws=[24], split_runs=True, single_dyes=True, min_items=4, min_span=50, note="separated dyes, peak-normalized")),
+    dict(id="fuji_pro160ns", name="Fujicolor Pro 160NS", url=F_JP + "(163AR109A)", file="pro160ns.pdf",
+         char=dict(page=7, frame=(88.4, 117.7, 287.5, 295.9), xcal=((88.39, -4.0), (266.09, 0.0)), ycal=((295.86, 0.0), (117.7, 4.0)),
+                   draws=[90], split_runs=True, min_items=4, min_span=1.0, xunit="logH", iso=160, density="Status M (CN-16)",
+                   illuminant="daylight", note="grey at log10(14.5 / ISO) (no reference on the sheet)"),
+         sens=dict(page=7, frame=(332.5, 117.5, 532.8, 294.2), xcal=((343.94, 400), (520.29, 700)), ycal=((235.29, 0.0), (176.41, 1.0)),
+                   draws=[115], split_runs=True, min_items=4, min_span=20,
+                   note="relative log sensitivity (the sheet's 1.0 bar); Status M, D = 1.0 above D-min; the fourth (cyan-sensitive) "
+                        "layer, dashed, is not modelled (it works through the interimage effect)"),
+         dyes=dict(page=7, frame=(332.2, 384.5, 532.1, 548.9), xcal=((332.23, 400), (519.89, 700)), ycal=((548.89, 0.0), (417.71, 2.0)),
+                   draws=[65], split_runs=True, min_items=4, min_span=50, note="mid-scale neutral and D-min only")),
+    dict(id="fuji_reala100", name="Fujicolor Superia Reala (CS)", url=F_PDG, file=F_PDG_FILE,
+         char=dict(page=30, frame=(341.9, 250.9, 482.9, 363.4), xcal=((341.9, -4.0), (482.9, 1.0)), ycal=((363.38, 0.0), (250.93, 4.0)),
+                   draws=[51], split_runs=True, min_items=4, min_span=1.0, xunit="logH", iso=100, density="Status M (C-41 / CN-16)",
+                   illuminant="daylight", note="grey at log10(14.5 / ISO) (no reference on the sheet)"),
+         sens=dict(page=30, frame=(338.7, 89.1, 434.3, 172.6), xcal=((345.5, 400), (427.95, 700)), ycal=((144.62, 0.0), (116.62, 1.0)),
+                   draws=[35], split_runs=True, min_items=4, min_span=20,
+                   note="relative log sensitivity (the guide's 1.0 bar); Status M, D = 1.0 above D-min; the fourth (cyan-sensitive) "
+                        "layer, dashed, is not modelled"),
+         dyes=dict(page=30, frame=(468.1, 89.0, 566.1, 171.5), xcal=((473.55, 400), (559.55, 700)), ycal=((171.54, 0.0), (94.04, 2.0)),
+                   draws=[45], split_runs=True, min_items=4, min_span=50, note="mid-scale neutral and D-min only")),
+    dict(id="fuji_c200", name="Fujicolor C200", url="https://www.fujifilm.com (AF3-0249E, 2017)", file="c200.pdf",
+         char=dict(raster=True, mode="parallel", page=5, xref=689, frame_px=(211.5, 31.5, 1835.5, 1468.5), xcal=((211.5, -4.0), (1654.0, 0.0)),
+                   ycal=((1468.5, 0.0), (31.5, 4.0)), thr=100, thick=14, tol=14,
+                   paths=[[(-3.63, 0.73), (-3.0, 0.765), (-2.75, 0.82), (-2.5, 0.9), (-2.0, 1.18), (-1.5, 1.52), (-1.0, 1.85), (-0.5, 2.17), (0.0, 2.51), (0.24, 2.67)],
+                          [(-3.62, 0.43), (-3.0, 0.45), (-2.7, 0.5), (-2.5, 0.585), (-2.0, 0.86), (-1.5, 1.15), (-1.0, 1.48), (-0.5, 1.8), (0.0, 2.135), (0.365, 2.39)],
+                          [(-3.62, 0.135), (-3.0, 0.17), (-2.5, 0.3), (-2.0, 0.535), (-1.5, 0.79), (-1.0, 1.1), (-0.5, 1.42), (0.0, 1.715), (0.305, 1.89)]],
+                   mask_rows=(31.5, 210, 390, 571, 752.5, 931, 1114.5, 1293), xunit="logH", iso=200, density="Status M (CN-16)",
+                   illuminant="daylight", note="raster chart; grey at log10(14.5 / ISO) (no reference on the sheet)"),
+         sens=dict(raster=True, page=5, render=(306, 112, 530, 287, 8), xcal=((343.0, 400), (515.44, 700)), ycal=((228.2, 0.0), (170.56, 1.0)),
+                   ymin=114, ymax=284, tol=8, thick=10, reject=0.2, thr=100, mask_rows=(170.56, 228.2), mask_cols=(343, 400.8, 458.25), mask_w=3,
+                   guides={"B": [(399.9, 1.26), (418.2, 1.35), (430.8, 1.38), (447.4, 1.40), (459.9, 1.47), (471.4, 1.58), (479.8, 1.51), (487.1, 1.29), (491.6, 1.00), (495.0, 0.73), (500.0, 0.27), (506.9, 0.00)],
+                           "G": [(461.0, -0.25), (466.6, 0.00), (478.7, 0.38), (487.1, 0.58), (495.4, 0.74), (503.7, 0.83), (520.0, 1.01), (535.0, 1.25), (547.5, 1.41), (559.0, 1.47), (568.4, 1.43), (573.6, 1.29), (578.2, 1.00), (581.9, 0.71), (586.1, 0.33), (589.6, 0.00), (593.4, -0.19), (598.0, -0.27)],
+                           "R": [(565.2, 0.00), (572.5, 0.36), (580.9, 0.73), (591.3, 1.00), (600.1, 1.13), (608.0, 1.20), (624.7, 1.24), (640.3, 1.27), (647.6, 1.23), (653.9, 1.00), (660.1, 0.58), (666.4, 0.25), (672.2, 0.00), (674.7, -0.08)]},
+                   note="raster chart in strips, traced on the rendered page; relative log sensitivity (the sheet's 1.0 bar); Status M, "
+                        "D = 1.0 above D-min")),
+    dict(id="fuji_neopan400", name="Fujifilm Neopan 400 Presto", url=F_JP + "(163AR0120A)", file="neopan400.pdf",
+         char=dict(page=3, frame=(88.0, 269.1, 265.8, 375.8), xcal=((105.74, -3.0), (247.97, 1.0)), ycal=((375.76, 0.0), (269.07, 3.0)),
+                   draws=[33], pick_run=1, min_items=4, mono=True, xunit="logH", iso=400, density="diffuse visual", illuminant="daylight",
+                   note="D-76 20 C small tank, the 8 3/4 min curve (G-bar 0.65) of 7 1/2 / 8 3/4 / 12 min"),
+         sens=dict(page=3, frame=(87.1, 442.2, 256.4, 588.0), xcal=((98.93, 400), (245.39, 700)), ycal=((539.51, 0.0), (490.9, 1.0)),
+                   draws=[52], mono=True, min_items=4, source_K=5400.0,
+                   note="spectrogram to daylight (5400 K): read as log sensitivity (the sheet's 1.0 bar), the source divided out as a "
+                        "5400 K blackbody (an estimate of the sheet's light), as for Acros II")),
+    dict(id="kodak_p3200", name="Kodak T-Max P3200", url="https://imaging.kodakalaris.com (F-4001)", file="p3200.pdf",
+         char=dict(raster=True, mode="parallel", page=7, xref=31, frame_px=(82, 22, 555, 496), xcal=((82, -4.0), (555, 1.0)),
+                   ycal=((496, 0.0), (22, 4.0)), mono=True, blend=(0, 1, 0.5), xunit="logH",
+                   paths=[[(-3.76, 0.37), (-3.4, 0.44), (-3.2, 0.53), (-3.0, 0.67), (-2.5, 1.08), (-2.0, 1.45), (-1.5, 1.83), (-1.2, 2.03), (-1.0, 2.13), (-0.5, 2.4), (0.04, 2.68)],
+                          [(-3.76, 0.345), (-3.5, 0.37), (-3.2, 0.455), (-3.0, 0.57), (-2.5, 0.9), (-2.0, 1.22), (-1.5, 1.55), (-1.0, 1.85), (-0.5, 2.1), (0.04, 2.34)]],
+                   iso=3200, density="diffuse visual", illuminant="daylight",
+                   note="T-MAX Developer 20 C small tank: 12 min (the sheet's time for EI 3200), halfway between the charted 11 and 13 min "
+                        "curves; grey at log10(14.5 / 3200), EI 3200"),
+         sens=dict(page=6, frame=(363.5, 315.6, 564.1, 467.1), xr=(250, 750), yr=(3.0, -1.0), mono=True, map={86: "N"},
+                   note="D = 0.3 above D-min")),
+    dict(id="foma_400", name="Fomapan 400 Action", url="https://www.foma.cz (Fomapan 400 Action, 04/23)", file="foma400.pdf",
+         char=dict(raster=True, mode="parallel", page=0, render=(330, 375, 510, 545, 8), frame_px=(333.7, 381.1, 505.8, 542.0),
+                   xcal=((344.43, -3.0), (451.92, -1.0)), ycal=((542.03, 0.0), (381.18, 3.0)), seed_x=410, seeds=[436.4, 456.3, 480.1], blend=(2, 1, 0.5),
+                   mono=True, maxrun=40, xlim=(-3.17, -0.4), mask_rows=(435.53, 488.2), xunit="logH_rel", density="diffuse visual",
+                   illuminant="daylight", note="Microphen stock 20 C, 8 min (recommended 8 - 9 min), halfway between the charted 7 and 9 min curves; relative "
+                                               "exposure: grey from the curve's speed point (sources.ilford); lines drawn as outlines: traced on the rendered page"),
+         sens=dict(raster=True, page=0, render=(320, 265, 520, 340, 8), xcal=((330.9, 400), (474.8, 700)), ycal=((329.7, 0.0), (281.7, 1.5)),
+                   ymin=283, ymax=329, tol=8, thick=12, reject=0.12, mask_cols=(354.95, 379, 403, 426.9, 450.9, 474.8), mask_w=4, source_K=2850.0,
+                   guides={"N": [(401.0, 0.356), (419.0, 0.481), (439.8, 0.550), (462.8, 0.594), (479.4, 0.556), (500.3, 0.700), (523.2, 0.825), (550.3, 0.750), (564.9, 0.825), (578.3, 0.912), (590.8, 0.869), (623.3, 1.006), (650.4, 1.113), (665.0, 1.163), (680.9, 1.175), (685.0, 1.056), (690.0, 0.650), (695.9, 0.056)]},
+                   note="the sheet's axis has no scale and no light source (only 'S lambda'): read as an Ilford wedge spectrogram "
+                        "(tungsten 2850 K, 1.5 log over the frame, source divided out), the reading that gives the blue-high shape of the "
+                        "other conventional panchromatic films (a linear one would put the blue 0.5 log under the red): an estimate")),
 ]

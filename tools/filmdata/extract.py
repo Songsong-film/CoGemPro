@@ -185,9 +185,12 @@ def sens_curve(runs):
     return np.column_stack([wl[ok], v[ok]])
 
 
+FADE = 0.3                                                     # log H (data units) a continued curve takes to join the others
+
+
 def extend_curve(xy, others):
     """A curve drawn only where it stands apart (a reversal's B curve ends where it merges with the others): beyond its drawn x
-    range the mean of the other curves (data units) continues it, offset to meet it at its end."""
+    range the mean of the other curves (data units) continues it, offset to meet it at its end; the offset fades out within FADE."""
     c = vecdig.clean_curve(np.asarray(xy, float))
     o = [vecdig.clean_curve(np.asarray(v, float)) for v in others]
     lo = max(v[0, 0] for v in o); hi = min(v[-1, 0] for v in o)
@@ -198,7 +201,7 @@ def extend_curve(xy, others):
         sel = grid < x_end if side < 0 else grid > x_end
         if sel.any():
             off = (c[0, 1] if side < 0 else c[-1, 1]) - float(np.interp(x_end, grid, mean))
-            add.append(np.column_stack([grid[sel], mean[sel] + off]))
+            add.append(np.column_stack([grid[sel], mean[sel] + off * np.clip(1.0 - np.abs(grid[sel] - x_end) / FADE, 0.0, 1.0)]))
     return np.vstack([c] + add) if add else c
 
 
@@ -236,6 +239,8 @@ def extract_vector(src, folder):
             runs = join_pieces(runs, min_span=ch.get("min_span", 0.0))
             if "chains" in ch:                                 # pick / name chains after joining
                 runs = {i: runs[i] for i in ch["chains"]}
+        if "pick_run" in ch:                                   # one of several curves drawn as subpaths of one drawing
+            runs = {i: [rr[ch["pick_run"]]] for i, rr in runs.items()}
         if "chain_map" in ch:                                  # joined chains -> channels (a layer may have several)
             curves = {}
             for i, k in ch["chain_map"].items():
@@ -260,13 +265,46 @@ def extract_vector(src, folder):
                 c[:, 0] += ch.get("xshift_ch", {}).get(k, 0.0)
                 res[k] = c.tolist()
             elif part == "sens":
-                res[k] = sens_curve(xy).tolist()
+                c = sens_curve(xy)
+                if "source_K" in ch:                           # a spectrogram to a light source: divide it out (equal-energy)
+                    c[:, 1] -= np.log10(blackbody(c[:, 0], ch["source_K"]) / blackbody(560.0, ch["source_K"]))
+                res[k] = c.tolist()
             else:
                 res[k] = vecdig.clean_curve(xy).tolist()
         out[part] = res
         out[part + "_meta"] = {kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "iso", "note", "density", "illuminant")}
         out[part + "_meta"]["calibration_residual"] = [float(cal[0]), float(cal[1])]
     return out
+
+
+def rendered(doc, ch):
+    """A chart to trace as an image although it is not one image (split into strips, or its lines drawn as filled outlines): the
+    page rectangle ch['render'] = (x0, y0, x1, y1, zoom) as grey pixels, and ch with its positions (given in page units)
+    converted to those pixels."""
+    x0, y0, x1, y1, z = ch["render"]
+    pix = doc[ch["page"]].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=pymupdf.Rect(x0, y0, x1, y1), colorspace=pymupdf.csGRAY)
+    img = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].astype(float)
+    X, Y = (lambda v: (v - x0) * z), (lambda v: (v - y0) * z)
+    c = dict(ch)
+    c["xcal"] = tuple((X(p), v) for p, v in ch["xcal"]); c["ycal"] = tuple((Y(p), v) for p, v in ch["ycal"])
+    for k, f in (("seeds", Y), ("mask_rows", Y), ("mask_cols", X)):
+        if k in ch:
+            c[k] = [f(v) for v in ch[k]]
+    for k, f in (("ymin", Y), ("ymax", Y), ("seed_x", X)):
+        if k in ch:
+            c[k] = int(round(f(ch[k])))
+    if "frame_px" in ch:
+        a, b, cc, d = ch["frame_px"]
+        c["frame_px"] = (X(a), Y(b), X(cc), Y(d))
+    return img, c
+
+
+def fill_path(pts, gx, gy, gap=3):
+    """Traced points (pixels) completed with the rough path (gx, gy) in the columns more than 'gap' away from any of them."""
+    x = np.arange(np.ceil(gx.min()), np.floor(gx.max()) + 1)
+    t = np.array([p[0] for p in pts], float)
+    far = np.array([np.min(np.abs(t - v)) > gap for v in x])
+    return sorted([tuple(p) for p in pts] + list(zip(x[far], np.interp(x[far], gx, gy))))
 
 
 def extract_raster(src, folder, part, out):
@@ -299,10 +337,13 @@ def extract_raster(src, folder, part, out):
         out[part + "_meta"] = {"raster": True, "note": ch.get("note", ""),
                                **{kk: vv for kk, vv in ch.items() if kk in ("xunit", "logHref", "iso", "density", "illuminant")}}
         return
-    pix = pymupdf.Pixmap(doc, ch["xref"])
-    if pix.n > 3:
-        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-    img = np.asarray(Image.frombytes("RGB" if pix.n == 3 else "L", (pix.width, pix.height), pix.samples).convert("L")).astype(float)
+    if "render" in ch:
+        img, ch = rendered(doc, ch)
+    else:
+        pix = pymupdf.Pixmap(doc, ch["xref"])
+        if pix.n > 3:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        img = np.asarray(Image.frombytes("RGB" if pix.n == 3 else "L", (pix.width, pix.height), pix.samples).convert("L")).astype(float)
     (px0, wx0), (px1, wx1) = ch["xcal"]
     (py0, vy0), (py1, vy1) = ch["ycal"]
     X = lambda w: px0 + (np.asarray(w, float) - wx0) * (px1 - px0) / (wx1 - wx0)
@@ -313,11 +354,23 @@ def extract_raster(src, folder, part, out):
     if ch.get("mode") == "parallel":                           # negative characteristic curves: never cross
         fx0, fy0, fx1, fy1 = ch["frame_px"]
         seeds = ch.get("seeds")                                # rows in column seed_x, top to bottom (default: the lowest 3)
-        cs = rastrace.track_parallel(img, ch.get("seed_x", int(fx0) + 100), len(seeds) if seeds else 3, int(fx0) + 3, int(fx1) - 3,
+        # paths: a rough path per curve (data units) to snap to; seeds: rows of the curves in column seed_x, each followed both ways
+        cs = [rastrace.guided(img, lambda x, g=np.array(g, float): float(np.interp(Wf(x), g[:, 0], Y(g[:, 1]))), int(np.ceil(X(g[0][0]))),
+                              int(X(g[-1][0])), tol=ch.get("tol", 4), thr=ch.get("thr", 150), ymin=int(fy0) + 3, ymax=int(fy1) - 3,
+                              thick=ch.get("thick", 4), mask_rows=ch.get("mask_rows", ()))
+              for g in ch["paths"]] if "paths" in ch else rastrace.track_parallel(img, ch.get("seed_x", int(fx0) + 100), len(seeds) if seeds else 3, int(fx0) + 3, int(fx1) - 3,
                                      thr=ch.get("thr", 150), ymin=int(fy0) + 3, ymax=int(fy1) - 3, seeds=seeds,
                                      mask_rows=ch.get("mask_rows", ()), maxrun=ch.get("maxrun", 12))
+        if ch.get("fill"):                                     # where the curve is merged with another the path itself fills in
+            cs = [fill_path(c, X(np.array(g, float)[:, 0]), Y(np.array(g, float)[:, 1])) for c, g in zip(cs, ch["paths"])]
         if ch.get("mono"):                                     # black-and-white: one curve ('pick': which of the seeded ones)
-            cs = [cs[ch.get("pick", 0)]]
+            if "blend" in ch:                                  # between two charted development times: (curve, curve, weight)
+                i, j, w = ch["blend"]
+                a, b = (np.array(cs[q], float) for q in (i, j))
+                x = np.arange(max(a[0, 0], b[0, 0]), min(a[-1, 0], b[-1, 0]) + 1)
+                cs = [np.column_stack([x, (1.0 - w) * np.interp(x, a[:, 0], a[:, 1]) + w * np.interp(x, b[:, 0], b[:, 1])]).tolist()]
+            else:
+                cs = [cs[ch.get("pick", 0)]]
         if "xlim" in ch:                                       # the drawn curve's x extent (data units): past it the
             cs = [[(x, y) for x, y in c if ch["xlim"][0] <= Wf(x) <= ch["xlim"][1]] for c in cs]   # tracer would follow grid lines
         for k, c in zip("N" if ch.get("mono") else "BGR", cs):  # top (smallest row) = highest density = B
@@ -347,8 +400,9 @@ def extract_raster(src, folder, part, out):
         gx, gy = X(an[:, 0]), Y(an[:, 1])
         guide = lambda x, gx=gx, gy=gy: float(np.interp(x, gx, gy))
         pts = rastrace.guided(img, guide, int(np.ceil(gx.min())), int(np.floor(gx.max())), tol=ch.get("tol", 5),
-                              ymin=ch.get("ymin", 0), ymax=ch.get("ymax"), mask_rows=ch.get("mask_rows", ()))
-        pts = [(x, y) for x, y in pts if all(abs(x - g) > 1 for g in ch.get("mask_cols", ()))]
+                              ymin=ch.get("ymin", 0), ymax=ch.get("ymax"), mask_rows=ch.get("mask_rows", ()), thr=ch.get("thr", 140),
+                              thick=ch.get("thick", 4))
+        pts = [(x, y) for x, y in pts if all(abs(x - g) > ch.get("mask_w", 1) for g in ch.get("mask_cols", ()))]
         d = np.array([(Wf(x), Vf(y)) for x, y in pts])
         # a point far off the guide is another line at a crossing: drop it
         g = np.interp(d[:, 0], an[:, 0], an[:, 1])
