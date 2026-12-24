@@ -190,6 +190,7 @@ Film Engine이 **Physical density**일 때 쓰는 항목입니다. 네거티브 
 | Negative Contrast | 0.5 ~ 1.5 | 1 | 네거티브 대비. |
 | Printer Exposure (stops) | -3 ~ 3 | 0 | 프린트 노출. +면 프린터 빛이 많아져 화면이 어두워집니다. |
 | Print Contrast | 0.5 ~ 1.5 | 1 | 프린트 대비(2383 프린트에서만). |
+| Film Sharpness (MTF) | Off / Datasheet | Datasheet | 데이터시트의 MTF 차트대로 층(R/G/B)별 광산란과 현상 인접 효과를 넣습니다. 필름 위 크기(µm)로 정해져 화면에서의 크기는 Grain Gauge를 따릅니다(8mm는 많이 부드럽고 65mm는 거의 그대로). 차트가 없는 스톡은 같은 계열 값을 빌려 씁니다(추정). |
 | DIR Couplers | 0 ~ 1 | 0 | 층 사이의 현상 억제(인터이미지)를 스톡 고유 값에 더합니다(1에서 두 배). 무채색은 그대로 두고 색, 특히 중간톤의 채도를 올립니다. |
 | DIR Diffusion (um) | 0 ~ 150 | 25 | 억제제가 필름 위에서 퍼지는 거리(µm, 화면 크기는 Grain Gauge를 따름). 넓은 색 면보다 가는 색 디테일이 층간 효과를 덜 받습니다. |
 | Negative Bleach Bypass | 0 ~ 1 | 0 | 네거티브에 은을 남깁니다. 회색 밝기는 그대로, 대비는 올라가고 색은 빠집니다. |
@@ -239,6 +240,7 @@ Physical density 엔진에서 함께 쓰이는 Lab 항목:
 | Style | 50D / 250D / 500T | 250D | 그레인 종류. ISO가 높을수록 입자가 크고 셉니다. |
 | Gauge | 8mm / 16mm / 35mm / ff35mm / 65mm | 35mm | 필름 포맷. 작을수록 입자가 크고 셉니다. Style과 따로 고릅니다. |
 | Strength | 0 ~ 3 | 1 | 그레인 세기. |
+| Size | 0.25 ~ 4 | 1 | 입자 크기 배율. |
 | Saturation | 0 ~ 2 | 1 | 그레인의 색 양. 0은 흑백 입자, 2는 색 입자. |
 
 Grain 아래에는 접힌 하위 그룹이 있습니다.
@@ -265,7 +267,7 @@ Grain 아래에는 접힌 하위 그룹이 있습니다.
 
 **Film Damage**: Hair, Scratches(Off / Light / Normal / Heavy)와 Damage Gauge(흠집의 포맷, 작을수록 흠집이 크고 자주 생김).
 
-**Advanced**: Size(입자 크기 배율, 0.25 ~ 4), Grain Model(Exposure / Density), Automatic Time Offset, Time Offset.
+**Advanced**: Grain Model(Exposure / Density, 기본 Density), Automatic Time Offset, Time Offset. Grain Model은 Physical density 엔진에서만 쓰입니다. Density는 현상된 네거티브의 농도에 그레인을 넣으므로 노출과다 컬러 네거티브는 곱고, 일반 흑백 필름은 거칩니다(자세한 설명은 README 16장).
 
 **Style 메뉴가 바뀌는 경우**
 - Stock이 **Bleach Bypass**이면 Style 메뉴가 **Bleach Bypass 10% ~ Full**(10% 단위)로 바뀝니다. 이때 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스의 은 입자 그레인만 나옵니다.
@@ -421,7 +423,7 @@ Source 메뉴는 "감마 / 색공간" 형식이며 알파벳 순서로 나열됩
 - **키프레임은 슬라이더에만 걸 수 있습니다.** 메뉴, 체크박스, 경로 입력은 키프레임 대상이 아닙니다. 장면마다 스톡이나 룩을 바꾸려면 노드나 클립을 나누세요.
 - 룩을 고를 때 키프레임이 걸린 슬라이더는 건드리지 않습니다.
 - 그레인, 위브, 브리딩, 먼지는 프레임 번호를 기준으로 만들어져 같은 프레임은 항상 같은 결과가 나옵니다.
-- **이전 버전 프로젝트**: Source와 Stock 메뉴의 순서가 바뀌었지만, 저장된 선택은 그대로 같은 항목으로 열립니다. 메뉴에 키프레임을 걸어 둔 이전 프로젝트는 그 키프레임이 더 이상 반영되지 않을 수 있습니다.
+- **개발 중에는 저장된 프로젝트의 호환을 보장하지 않습니다.** 파라미터 이름과 메뉴 순서가 버전마다 바뀔 수 있으니, 새 버전을 설치한 뒤에는 노드를 다시 적용하세요.
 - 1.4.0부터 먼지, 머리카락, 스크래치의 양이 이전의 절반입니다.
 
 ## 16. 문제 해결
