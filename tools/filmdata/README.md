@@ -19,6 +19,7 @@ python3 -I tools/filmdata/gen.py                                                
 | `mtf.py` | MTF charts (log-log): which page / image, axis limits, curve names; vector or raster tracing -> `data/mtf.json` (`--png` writes overlays to check the reading) |
 | `overlay.py` | draws the stored curves and the calibrated axis values back over the datasheet charts: look at every new or changed source |
 | `gen.py` | tables, colour-mixing / print-correction / display fits, interimage estimate -> `src/FilmProfiles.h` |
+| `data/push.json` | the development-time curves of the stocks in `sources.py` PUSH (written by `extract.py`) |
 | `data/*.json` | the digitized curves (data units), committed so `gen.py` runs without the PDFs |
 
 The PDFs are not included. File names in `sources.py` are the ones used when they were downloaded; Kodak Alaris sheets

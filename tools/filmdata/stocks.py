@@ -73,7 +73,10 @@ STOCKS = [
 
 # print films, in the engine's print index order (never reorder: append). view: the viewing illuminant of the dye fit
 # status_a: the curves are Status A (2383: END), so the dye amounts are peak-normalized. dyes_from / sens_from: borrowed
-# (the 3513DI manual charts neither). lamp: the printer / enlarger light for the printing density (default 3200 K).
+# (the 3513DI manual charts neither). aim: Status A curves turned into dye amounts (gen.py dye_amounts), the layers - charted
+# apart, "to avoid overlapping" - lined up at the maker's aim densities for a neutral grey (3513DI: manual p. 51). clipped: a
+# curve that leaves the chart's frame (D 4.0) before its shoulder: it ends there (black: neutral with the others' D-max). fit: what
+# gen.py fit_print_neutral evens out along the grey scale ("lab": what is seen; default: the channels' ratios). lamp: the printer / enlarger light for the printing density (default 3200 K).
 PRINTS = {"kodak_2383": dict(data="kodak_2383", view="D65"),
-          "fuji_3513": dict(data="fuji_3513", view="D65", status_a=True, dyes_from="kodak_2383", sens_from="kodak_2383"),
+          "fuji_3513": dict(data="fuji_3513", view="D65", aim=(1.10, 1.05, 1.05), clipped="G", fit="lab", dyes_from="kodak_2383", sens_from="kodak_2383"),
           "kodak_endura": dict(data="kodak_endura", view="D50", status_a=True)}

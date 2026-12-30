@@ -18,7 +18,7 @@ import pymupdf
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vecdig  # noqa: E402
 import rastrace  # noqa: E402
-from sources import SOURCES  # noqa: E402
+from sources import SOURCES, PUSH  # noqa: E402
 
 LOG2_10 = 3.321928094887362
 
@@ -424,13 +424,42 @@ def extract_raster(src, folder, part, out):
     out[part + "_meta"] = {"raster": True, "note": ch.get("note", "")}
 
 
+def extract_push(src, how, folder):
+    """The characteristic curves of one stock at its other development times (sources.PUSH), x in stops from the same grey as
+    the stock's own curve (a sheet with relative exposure: its own curve's grey for all of them)."""
+    def read(over):
+        s = dict(src, char=dict(src["char"], **over))
+        s.pop("sens", None); s.pop("dyes", None)
+        if not s["char"].get("raster"):
+            return extract_vector(s, folder)
+        out = {}
+        extract_raster(s, folder, "char", out)
+        return out
+    ref = read({}).get("char_meta", {}).get("grey_logH_rel")
+    res = {}
+    for key, over in how.get("charts", how.get("frames")).items():
+        o = read(over)
+        dx = 0.0 if ref is None else (o["char_meta"]["grey_logH_rel"] - ref) * LOG2_10
+        res[key] = {k: [[x + dx, d] for x, d in v] for k, v in o["char"].items()}
+    stops = how.get("stops")
+    if stops is not None and not isinstance(stops, dict):
+        stops = {p: stops ** (p / 2.0) for p in (-2, -1, 1, 2)}
+    return {"kind": "frames" if "frames" in how else "times", "stops": stops, "note": how["note"], "curves": [[k, v] for k, v in sorted(res.items())]}
+
+
 def main():
     folder = sys.argv[1]
     want = set(sys.argv[2:])
     here = os.path.dirname(os.path.abspath(__file__))
+    push_file = os.path.join(here, "data", "push.json")
+    push = json.load(open(push_file)) if os.path.exists(push_file) else {}
     for src in SOURCES:
         if want and src["id"] not in want:
             continue
+        if src["id"] in PUSH:
+            push[src["id"]] = extract_push(src, PUSH[src["id"]], folder)
+            with open(push_file, "w") as f:
+                json.dump(push, f, indent=0)
         out = extract_vector(src, folder)
         for part in ("char", "sens", "dyes"):
             if src.get(part, {}).get("raster"):

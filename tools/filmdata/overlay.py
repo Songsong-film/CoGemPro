@@ -105,7 +105,7 @@ def main():
     for src in SOURCES:
         if want and src["id"] not in want:
             continue
-        with open(os.path.join(extract.HERE, "data", src["id"] + ".json")) as f:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", src["id"] + ".json")) as f:
             data = json.load(f)
         ims = []
         for part in ("char", "sens", "dyes"):

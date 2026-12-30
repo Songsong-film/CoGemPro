@@ -151,6 +151,10 @@ FILM_INLINE F physicalScanDensity(F lin, float ref, float slope) {
 struct PhysNeg {
     const MeasuredStock* meas;   // datasheet curves (nullptr: preset translation below)
     const float (*mcell)[kNegCells][4];   // the same as cubics (physicalCurveCells)
+    bool pushed;                 // push / pull with the sheet's own curves for it (physicalPushCurves): used instead of meas->curve
+    float pcurve[3][kMeasNegN], pcell[3][kNegCells][4];
+    const float* curve(int c) const { return pushed ? pcurve[c] : meas->curve[c]; }     // measured stocks only
+    const float (*cells(int c) const)[4] { return pushed ? pcell[c] : mcell[c]; }
     float dMin[3], dMax[3], mid[3], scale[3];   // preset translation: logistic curve per layer
     float rootPoly[18];          // Rec.709 scene-linear -> layer exposure: R . (r, g, b, sqrt rg, sqrt gb, sqrt rb) (measured;
                                  // the preset translation: the channels as they are)
@@ -176,7 +180,7 @@ inline float physicalExposureFloor(const PhysNeg& n, int c) { return n.toe[c] / 
 inline void physicalNegSetupToe(PhysNeg& n) {
     for (int c = 0; c < 3; ++c) {
         if (n.meas) {                 // last sample of the flat start of the curve (negative or reversal)
-            const float* t = n.meas->curve[c];
+            const float* t = n.curve(c);
             int i = 1; while (i < kMeasNegN - 1 && std::fabs(t[i] - t[0]) < 1.0e-4f) ++i;
             n.toe[c] = kMeasNegX0 + kMeasNegDX * (float)(i - 1) - 3.0f;
         } else {                      // logistic within 1 % of its range above D-min
@@ -201,12 +205,37 @@ FILM_INLINE void physicalRootPolyExposure(const float* R, const F* v, F* e) {
 }
 
 // Push / pull (Lab > Push/Pull, stops) as development: more development gives more density for the same exposure (speed),
-// a steeper curve and a little more fog; pulling the opposite.
+// a steeper curve and a little more fog; pulling the opposite. Generic: for the stocks whose datasheet charts one development.
 inline void physicalPush(float push, float& speed, float& gamma, float& fog) {
     push = physicalClamp(push, -2.0f, 2.0f);
     speed = 0.45f * push;
     gamma = 1.0f + 0.12f * push;
     fog = 0.015f * std::max(push, 0.0f);
+}
+
+// Stocks whose datasheet charts several development times (FilmProfiles.h kMeasuredPush): their own curves at -2, -1, +1 and
+// +2 stops, in between linear in density between the neighbouring steps (0: the stock's normal curve). Fills n.pcurve /
+// n.pcell; false (nothing done) for every other stock and without push / pull.
+inline bool physicalPushCurves(PhysNeg& n, float push) {
+    n.pushed = false;
+    std::memset(n.pcurve, 0, sizeof(n.pcurve)); std::memset(n.pcell, 0, sizeof(n.pcell));
+    if (!n.meas || !(push != 0.0f)) return false;
+    const MeasuredPush* q = nullptr;
+    for (int i = 0; i < kNumMeasuredPush; ++i) if (!std::strcmp(kMeasuredPush[i].source, n.meas->source)) q = &kMeasuredPush[i];
+    if (!q) return false;
+    push = physicalClamp(push, -2.0f, 2.0f);
+    int i = (int)std::floor(push); if (i > 1) i = 1;         // between the steps i and i + 1 (stops)
+    const float w = push - (float)i;
+    for (int c = 0; c < 3; ++c) {
+        const float* step[2];
+        for (int e = 0; e < 2; ++e) {
+            const int s = i + e;                              // rows: -2, -1, +1, +2 x channels
+            step[e] = s == 0 ? n.meas->curve[c] : q->curve[(s < 0 ? s + 2 : s + 1) * q->channels + (q->channels == 3 ? c : 0)];
+        }
+        for (int k = 0; k < kMeasNegN; ++k) n.pcurve[c][k] = step[0][k] * (1.0f - w) + step[1][k] * w;
+        physicalCurveCells(n.pcurve[c], kMeasNegN, n.pcell[c]);
+    }
+    return n.pushed = true;
 }
 
 inline void physicalNegSetupGrey(PhysNeg& n);
@@ -219,6 +248,7 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     n.meas = physicalMeasured(s.name);
     n.mcell = n.meas ? physicalCurveCellTables().neg[n.meas - kMeasuredStocks] : nullptr;
     float speed, gamma, fog; physicalPush(P.pushPull, speed, gamma, fog);
+    if (physicalPushCurves(n, P.pushPull)) { speed = 0.0f; gamma = 1.0f; fog = 0.0f; }     // all in the curves
     const float sat = physicalClamp(s.sat, 0.0f, 1.8f);
     for (int c = 0; c < 3; ++c) {
         n.dMin[c] = physicalClamp(0.035f + s.fog * 0.65f + std::max(0.0f, -s.cast[c]) * 0.025f, 0.0f, 0.18f) + fog;
@@ -244,8 +274,9 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
         n.exposure += m.speed;
         n.xt = 0.0f; n.sat = 1.0f;                   // no preset crosstalk: the interimage below (physicalNegCurves)
         for (int c = 0; c < 3; ++c) {
-            float lo = m.curve[c][0], hi = m.curve[c][0];
-            for (int i = 1; i < kMeasNegN; ++i) { lo = std::min(lo, m.curve[c][i]); hi = std::max(hi, m.curve[c][i]); }
+            const float* t = n.curve(c);
+            float lo = t[0], hi = t[0];
+            for (int i = 1; i < kMeasNegN; ++i) { lo = std::min(lo, t[i]); hi = std::max(hi, t[i]); }
             n.dMin[c] = lo + fog; n.dMax[c] = hi + fog;
         }
     }
@@ -264,8 +295,8 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     // times the print on and the scanner balances on
     for (int c = 0; c < 3; ++c) { n.greyD[c] = kPhysRefD; n.sref[c] = kPhysRefD; n.sslope[c] = kPhysRefSlope; }
     if (n.meas) {
-        PhysNeg g = n; g.exposure = n.meas->speed; g.contrast = 1.0f; g.fog = 0.0f; g.ii = 0.0f; g.bleach = 0.0f;
-        for (int c = 0; c < 3; ++c) g.dMin[c] = n.dMin[c] - fog;
+        PhysNeg g = n; g.exposure = n.meas->speed; g.contrast = 1.0f; g.fog = 0.0f; g.ii = 0.0f; g.bleach = 0.0f; g.pushed = false;
+        for (int c = 0; c < 3; ++c) g.dMin[c] = std::min(n.meas->curve[c][0], n.meas->curve[c][kMeasNegN - 1]);
         float d0[3] = {0.18f, 0.18f, 0.18f}, dm[3] = {0.18f * 0.7071068f, 0.18f * 0.7071068f, 0.18f * 0.7071068f};
         float dp[3] = {0.18f * 1.4142136f, 0.18f * 1.4142136f, 0.18f * 1.4142136f};
         physicalNegLayers(g, d0); physicalNegFinish(g, d0);
@@ -305,7 +336,7 @@ FILM_INLINE void physicalNegLog(const PhysNeg& n, F* v) {
 // the layer's developed density at log exposure x (its characteristic curve, with Negative Contrast and push fog)
 template <class F>
 FILM_INLINE F physicalNegCurve(const PhysNeg& n, int c, F x) {
-    if (n.meas) return physicalCurveAt(n.mcell[c], kNegCells, kMeasNegX0, 1.0f / kMeasNegDX, x * F(n.contrast)) + F(n.fog);
+    if (n.meas) return physicalCurveAt(n.cells(c), kNegCells, kMeasNegX0, 1.0f / kMeasNegDX, x * F(n.contrast)) + F(n.fog);
     const F z = vclamp((x * F(n.contrast) - F(n.mid[c])) * F(1.0f / std::max(0.25f, n.scale[c])), F(-18.0f), F(18.0f));
     return F(n.dMin[c]) + F(n.dMax[c] - n.dMin[c]) / (F(1.0f) + vexp(F(0.0f) - z));
 }
@@ -351,7 +382,7 @@ FILM_INLINE F physicalNegAdjacency(F d, F b, float k, float dMin) { return vmax(
 // 3) dyes: the stock's layer-to-dye matrix and saturation in density, then retained silver (bleach bypass: a neutral density
 // that follows the developed density, over less saturated dyes). The silver of a grey area is taken off again: a timed
 // print of a bleach-bypassed negative keeps its grey, gaining contrast. d: layer density in, final negative density out.
-// (Measured stocks: identity matrix, saturation 1 - their characteristic curves are the integral densities as charted.)
+// (Measured stocks: identity matrix, saturation 1 - their curves are the charted densities; a reversal stock's are its dye amounts, gen.py.)
 template <class F>
 FILM_INLINE F physicalNegSilver(const PhysNeg& n, const F* o) {
     return F(n.bleach * 0.45f) * vmax((o[0] - F(n.dMin[0]) + o[1] - F(n.dMin[1]) + o[2] - F(n.dMin[2])) * F(1.0f / 3.0f), F(0.0f));

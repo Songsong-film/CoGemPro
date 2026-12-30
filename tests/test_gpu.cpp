@@ -142,6 +142,11 @@ int main() {
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.granuleBright = 0.4f; p.granuleDark = -0.5f; p.grainRough = -0.7f; p.grainToneStyle = 1; p.grainStreaks = 0.4f;
       p.dustStyle = 3; p.dustStrength = 0.5f; p.dustDark = 1.0f; p.scratchStyle = 2; p.instanceSeed = 131; p.time = 6; add("1.6.0 grain: same, density grain", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.grainSat = 0.9f; p.instanceSeed = 122; add("density grain, silver B&W", p); }
+    // after 1.5.0: push / pull from the datasheet's own development-time curves (between and at the charted steps), slides, 3513DI
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Tri-X 400"); p.pushPull = 1.4f; p.grainBleach = 0.3f; p.instanceSeed = 140; add("measured push +1.4, Tri-X", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Portra 800"); p.pushPull = -0.6f; p.physicalPrintStock = 4; p.instanceSeed = 141; add("measured pull -0.6, Portra 800, 3513DI", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Portra 800"); p.pushPull = 2.0f; p.mode = film::MODE_NEG_ONLY; p.physicalNegContrast = 1.1f; p.instanceSeed = 142; add("measured push +2, Portra 800, Negative mode", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Fuji Velvia 50"); p.pushPull = 0.7f; p.physicalPrintStock = 0; p.instanceSeed = 143; add("Velvia 50 (dye amounts), generic push", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Ilford XP2 Super 400"); p.instanceSeed = 123; p.mode = film::MODE_NEG_ONLY; add("density grain, XP2 (dye B&W), Negative mode", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Kodak Portra 400"); p.physicalPrintStock = 1; p.grainGauge = 0; p.instanceSeed = 124; add("density grain, Portra 400, scan, 8mm", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainBleach = 1.0f; p.physicalDir = 0.6f; p.physicalNegBleach = 0.5f; p.instanceSeed = 125; add("density grain, Bleach Bypass + DIR", p); }

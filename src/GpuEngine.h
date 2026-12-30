@@ -109,7 +109,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
         for (int k = 0; k < 18; ++k) B[PI_PHY_RPOLY + k] = n.rootPoly[k];
         for (int k = 0; k < 9; ++k) B[PI_PHY_NMIX + k] = n.mix[k];
-        if (n.meas) for (int c = 0; c < 3; ++c) std::memcpy(&B[PI_PHY_NCURVE + c * 4 * kNegCells], n.mcell[c], sizeof(n.mcell[c]));
+        if (n.meas) for (int c = 0; c < 3; ++c) std::memcpy(&B[PI_PHY_NCURVE + c * 4 * kNegCells], n.cells(c), sizeof(n.pcell[c]));
         // print: correction, timing, lights, preflash, silver (Look-based engine: its print-film output on the reference negative)
         const PhysPrint pp = usesPhysicalFilm(P) ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
         B[PI_OUT_KIND] = (float)pp.kind; B[PI_LOOK_OUT] = (float)lookOutKind(P.printSystem);
