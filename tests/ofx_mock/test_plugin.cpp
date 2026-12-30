@@ -93,6 +93,24 @@ static void testLooks() {
     }
     report("Custom: only a change of Stock turns the Look menu to Custom, and it changes nothing else", ok);
 
+    // every value a Look leaves behind goes back to its default, except what the user changed by hand (or keyed)
+    ok = true;
+    for (int a = 1; a < film::kNumLooks && ok; ++a) for (int b = 1; b < film::kNumLooks && ok; ++b) {
+        if (a == b) continue;
+        ok &= create() && (userSet("lookPreset", a), userSet("lookPreset", b), hasLook(b));
+        for (size_t i = 0; i < film::kNumDefs && ok; ++i) {
+            const film::ParamDef& d = film::kDefs[i]; if (!isValue(d) || !std::strcmp(d.name, "lookPreset")) continue;
+            bool inLook = false; for (const film::LookSet* s = film::kLooks[b]; s->name; ++s) inLook |= !std::strcmp(film::lookParamName(s->name), d.name);
+            if (!inLook && !near(value(d.name), d.def)) { std::printf("  Look %d -> %d left %s = %g\n", a, b, d.name, value(d.name)); ok = false; }
+        }
+    }
+    ok &= create(); userSet("lookPreset", 19); userSet("camExposure", 0.7); param("bloomStrength").keys = 2;     // Golden Haze, then Portra 400
+    const double bloom = value("bloomStrength"); userSet("lookPreset", 6);
+    ok &= value("camExposure") == 0.7 && value("bloomStrength") == bloom && value("camTemperature") == 0 && value("bloomEnable") == 0;
+    ok &= create(); userSet("lookPreset", 19); userSet("stockMenu", 20); userSet("lookPreset", 6); ok &= hasLook(6) && value("camTemperature") == 0;   // also by way of Custom
+    ok &= create({{"camExposure", 0.7}}); userSet("lookPreset", 6); userSet("lookPreset", 7); ok &= value("camExposure") == 0.7;                      // film Looks keep the user's exposure
+    report("Look menu: nothing of the previous Look stays, the user's own changes do", ok);
+
     ok = create(); userSet("lookPreset", film::kNumLooks - 1); userPush("lookNext"); ok &= hasLook(1);
     userPush("lookPrev"); ok &= hasLook(film::kNumLooks - 1); userPush("lookPrev"); ok &= hasLook(film::kNumLooks - 2);
     userSet("stockMenu", 4); ok &= value("lookPreset") == 0; userPush("lookNext"); ok &= hasLook(1);

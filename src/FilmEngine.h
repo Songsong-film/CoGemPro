@@ -943,6 +943,17 @@ inline void writeOutput(const Params& P, const M3& toDisp, int kind, const float
     writeDisplay(P, toDisp, y, d);
 }
 
+// Box radius (whole part + fraction) of the Fine Detail blur along an axis of len pixels, in a frame W wide. sigma = 0.8 px at 1920
+// and Fine Size 1, which rounds to a whole radius of 0: with whole radii the control did nothing on HD. The fraction is the one that
+// gives the 3 box passes exactly the variance sigma^2.
+inline void fineDetailRadius(float fineSize, int W, int len, int& r, float& f) {
+    const float s = 0.8f * fineSize * (float)W / 1920.0f, s2 = s * s;
+    r = (int)std::floor((std::sqrt(4.0f * s2 + 1.0f) - 1.0f) * 0.5f);
+    const float r1 = (float)(r + 1), w = (float)(2 * r + 1);
+    f = clampf((s2 * w - (float)r * r1 * w) / (6.0f * r1 * r1 - 2.0f * s2), 0.0f, 1.0f);   // box variance r (r + 1) / 3 per pass
+    if (r > len - 1) { r = len - 1; f = 0.0f; }
+}
+
 // ------------------------------------------------------------------ camcorder stage (after decode + Camera)
 inline void renderCamcorder(const Params& P, Plane& R, Plane& G, Plane& B, const Plane& A, Plane& T, float* dst, int W, int H) {
     const size_t N = (size_t)W * H;
@@ -1088,7 +1099,11 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
                 Lg[i] = std::log2(std::max(luma3(c3), 1e-5f));
             }
             });
-            if (P.fineDetail != 0.0f) { Bf.resize(N); gaussBlur(Lg.data(), Bf.data(), T.data(), W, H, 0.8f * P.fineSize * scale, 0.8f * P.fineSize * scale); }
+            if (P.fineDetail != 0.0f) {
+                int rx, ry; float fx, fy;
+                fineDetailRadius(P.fineSize, W, W, rx, fx); fineDetailRadius(P.fineSize, W, H, ry, fy);
+                Bf.resize(N); boxPasses(Lg.data(), Bf.data(), T.data(), W, H, rx, fx, ry, fy);
+            }
             if (P.coarseDetail != 0.0f) { Bc.resize(N); gaussBlurFast(Lg.data(), Bc.data(), T.data(), W, H, 8.0f * P.coarseSize * scale, 8.0f * P.coarseSize * scale); }
             const float limF = lerpf(0.12f, 4.0f, P.fineEdge), limC = lerpf(0.12f, 4.0f, P.coarseEdge);
             parallelFor(N, [&](size_t i0_, size_t i1_) {

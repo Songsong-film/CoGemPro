@@ -202,6 +202,30 @@ int main(int argc, char** argv) {
         film::setThreadCount(0);
     }
 
+    // 7a) Fine Detail acts at every frame size (its blur has a fractional radius; a whole one was 0 at 1920) and grows with its slider
+    {
+        bool ok = true;
+        const int widths[] = {960, 1280, 1920, 2560, 3840};
+        for (int w : widths) for (float size : {0.5f, 1.0f, 2.0f, 4.0f}) {
+            int r; float f; film::fineDetailRadius(size, w, w, r, f);
+            const double s = 0.8 * size * w / 1920.0, n = 2 * r + 1 + 2 * f;
+            double var = 2.0 * f * (r + 1) * (r + 1); for (int k = 1; k <= r; ++k) var += 2.0 * k * k;
+            if (!(r > 0 || f > 0.0f) || std::fabs(3.0 * var / n - s * s) > 1e-3 * s * s + 1e-6) { std::printf("  width %d, Fine Size %.1f: radius %d + %.3f, variance %.4f, want %.4f\n", w, size, r, f, 3.0 * var / n, s * s); ok = false; }
+        }
+        const int w = 1920, h = 24;
+        std::vector<float> im((size_t)w * h * 4, 1.0f), o0(im.size()), o1(im.size()), o2(im.size());
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { float* p = &im[((size_t)y * w + x) * 4]; p[0] = p[1] = p[2] = (x / 2) & 1 ? 0.5f : 0.4f; }
+        Params p; p.srcSpace = SRC_REC709; p.grainEnable = false; p.halEnable = false;
+        renderFrame(p, im.data(), o0.data(), w, h);
+        p.fineDetail = 1.0f; renderFrame(p, im.data(), o1.data(), w, h);
+        p.fineDetail = -1.0f; renderFrame(p, im.data(), o2.data(), w, h);
+        auto contrast = [&](const std::vector<float>& v) { float lo = 1e9f, hi = -1e9f; for (int x = 900; x < 908; ++x) { const float c = v[((size_t)12 * w + x) * 4 + 1]; lo = std::min(lo, c); hi = std::max(hi, c); } return hi - lo; };
+        const float c0 = contrast(o0), c1 = contrast(o1), c2 = contrast(o2);
+        ok &= c1 > 1.1f * c0 && c2 < 0.95f * c0;
+        std::printf("Fine Detail at 1920: texture contrast %.4f, +1 %.4f, -1 %.4f: %s\n", c0, c1, c2, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+
     // 7b) camera log curves: known 18 % grey code values, round trip, monotonic / continuous
     {
         struct Anchor { int space; const char* name; float grey; };
