@@ -743,18 +743,86 @@ int main(int argc, char** argv) {
         }
         ok &= worst < 0.25f && black < 0.045f;
         // Fujifilm 3513DI and Kodak Endura (Status A charts): the black a clear negative prints to is neutral (each was
-        // strongly coloured: 3513DI red, R 6.8x G in display light; Endura purple)
-        float worstBlack = 0.0f;
+        // strongly coloured: 3513DI red, R 6.8x G in display light; Endura purple). 3513DI: a clear negative does not quite reach
+        // its D-max, where its curves differ: within 1/100 of the display range (it was 0.034 then)
+        float worstBlack = 0.0f, black3513 = 0.0f;
         for (int pr : {4, 5}) {
             film::Params q = p; q.negStock = 16; q.physicalPrintStock = pr; std::vector<float> o; ramp(q, o);
-            for (int k = 0; k < 3; k += 2) worstBlack = std::max(worstBlack, std::fabs(std::pow(o[k] / o[1], 2.4f) - 1.0f));
+            for (int k = 0; k < 3; k += 2) {
+                if (pr == 4) black3513 = std::max(black3513, std::fabs(o[k] - o[1]));
+                else worstBlack = std::max(worstBlack, std::fabs(std::pow(o[k] / o[1], 2.4f) - 1.0f));
+            }
         }
-        ok &= worstBlack < 0.2f;
+        ok &= worstBlack < 0.2f && black3513 < 0.01f;
         film::Params lp = p; lp.engineMode = 0; lp.negStock = 0; lp.printSystem = 4; std::vector<float> l; ramp(lp, l);
         for (int x = 1; x < W; ++x) ok &= l[4 * x + 1] > l[4 * (x - 1) + 1];   // Look-based on 2383: rises all the way, no clip
         std::printf("Low-light 2383: neutral grey scale (worst channel ratio %.0f %%), 500T black %.3f, Look-based 2383 toe %.3f .. %.3f, "
-                    "3513DI / Endura black channel ratio %.0f %% %s\n", worst * 100.0f, black, l[1], l[4 * 28 + 1], worstBlack * 100.0f, ok ? "OK" : "FAIL");
+                    "Endura black channel ratio %.0f %%, 3513DI black channels within %.4f %s\n", worst * 100.0f, black, l[1], l[4 * 28 + 1], worstBlack * 100.0f, black3513, ok ? "OK" : "FAIL");
         fails += ok ? 0 : 1;
+    }
+    // Status A charts read as dye amounts (after 1.5.0). Slides: the grey and the projector's white (clear base) are both neutral (the
+    // base was tinted: Velvia 50 R +27 % of G, Ektachrome E100 B -16 %). 3513DI: its charted layers differ in shape (B has the softer
+    // toe), so a grey scale keeps some crossover; the display channels stay within 0.045 of each other from -3 to +4 stops (was 0.064).
+    {
+        bool ok = true;
+        float slideWhite = 0.0f, slideGrey = 0.0f, print3513 = 0.0f;
+        auto pixel = [](int stock, int print, float stops, float* v) {
+            film::Params p; p.engineMode = 1; p.negStock = stock; p.physicalPrintStock = print;
+            const PhysPrint pp = physicalPrintSetup(p, film::kStocks[stock]);
+            PhysNeg n = physicalNegSetup(p, film::kStocks[stock]); physicalNegSetupGrey(n);
+            for (int c = 0; c < 3; ++c) v[c] = 0.18f * std::exp2(stops);
+            physicalNegLayers(n, v); physicalNegFinish(n, v); physicalPrintDensity(pp, v);
+        };
+        auto cast = [](const float* v) {               // largest of R / G, B / G in display light against 1
+            return std::max(std::fabs(std::pow(v[0] / v[1], 2.4f) - 1.0f), std::fabs(std::pow(v[2] / v[1], 2.4f) - 1.0f));
+        };
+        for (int s = 0; s < film::kNumStocks; ++s) {
+            const film::MeasuredStock* m = film::physicalMeasured(film::kStocks[s].name);
+            if (!m || film::kStocks[s].mono) continue;
+            float v[3];
+            if (m->reversal) {
+                pixel(s, 0, 8.0f, v); slideWhite = std::max(slideWhite, cast(v)); ok &= v[1] > 0.97f;
+                pixel(s, 0, 0.0f, v); slideGrey = std::max(slideGrey, cast(v));
+            } else {
+                for (float x = -3.0f; x <= 4.0f; x += 0.25f) { pixel(s, 4, x, v); print3513 = std::max(print3513, std::max({v[0], v[1], v[2]}) - std::min({v[0], v[1], v[2]})); }
+            }
+        }
+        ok &= slideWhite < 0.02f && slideGrey < 0.01f && print3513 < 0.045f;
+        std::printf("Status A charts: slides white within %.1f %%, grey %.1f %%; colour negatives on 3513DI, grey scale channels within %.3f display code %s\n",
+                    slideWhite * 100.0f, slideGrey * 100.0f, print3513, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Push / pull from the datasheets' own curves (after 1.5.0): the stocks with several development times charted use them at whole
+    // stops, change without a jump in between and around 0, and more development never gives less density.
+    {
+        bool ok = true; int stocks = 0; float jump = 0.0f, off = 0.0f;
+        for (int s = 0; s < film::kNumStocks; ++s) {
+            const film::MeasuredStock* m = film::physicalMeasured(film::kStocks[s].name);
+            const film::MeasuredPush* q = nullptr;
+            for (int i = 0; m && i < film::kNumMeasuredPush; ++i) if (!std::strcmp(film::kMeasuredPush[i].source, m->source)) q = &film::kMeasuredPush[i];
+            film::Params p; p.engineMode = 1; p.negStock = s;
+            { p.pushPull = 1.0f; const PhysNeg n = physicalNegSetup(p, film::kStocks[s]); ok &= n.pushed == (q != nullptr); }
+            if (!q) continue;
+            ++stocks;
+            for (int e = 0; e < 4; ++e) {
+                static const float at[4] = {-2.0f, -1.0f, 1.0f, 2.0f};
+                p.pushPull = at[e]; const PhysNeg n = physicalNegSetup(p, film::kStocks[s]);
+                for (int c = 0; c < 3; ++c) for (int k = 0; k < film::kMeasNegN; ++k)
+                    off = std::max(off, std::fabs(physicalNegCurve(n, c, film::kMeasNegX0 + film::kMeasNegDX * (float)k) - q->curve[e * q->channels + (q->channels == 3 ? c : 0)][k]));
+            }
+            float last[3] = {-1.0f, -1.0f, -1.0f};
+            for (int i = -200; i <= 200; ++i) {
+                p.pushPull = 0.01f * (float)i; const PhysNeg n = physicalNegSetup(p, film::kStocks[s]);
+                for (int c = 0; c < 3; ++c) {
+                    const float d = physicalNegCurve(n, c, 0.0f);
+                    if (last[c] >= 0.0f) { ok &= d >= last[c] - 1e-5f; jump = std::max(jump, d - last[c]); }
+                    last[c] = d;
+                }
+            }
+        }
+        ok &= stocks == film::kNumMeasuredPush && stocks == 7 && off < 1e-4f && jump < 0.005f;
+        std::printf("Push / pull from datasheet curves: %d stocks, curves met within %.1e, largest step per 0.01 stop %.4f D %s\n", stocks, off, jump, ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
     }
     // Physical Film Engine (1.4.0): push / pull, DIR couplers, bleach bypass, preflash
     {
