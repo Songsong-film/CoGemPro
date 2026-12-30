@@ -7,6 +7,8 @@
 // The print is a measured print film (Kodak 2383 by default) for every stock; or a scan, scene-linear or Cineon log output.
 // Film sharpness: each layer's MTF from its datasheet chart (tools/filmdata/mtf.py, gen.py): light scatter blurs the layer's
 // exposure before development, the adjacency effect of development sharpens its density after (see physicalNegAdjacency).
+// The per-pixel stages (exposure, development, dyes, print) are templates over the number type: one float (setup, single pixels) or
+// F4, four pixels at a time (Simd.h), with the fast log2 / exp2 of FastMath.h.
 // The GPU kernels (k_phys_expose / k_phys_develop (or k_phys_log + k_phys_curves) / k_phys_adj / k_phys_finish, the physical branches of
 // k_output) use the same equations; the
 // per-stock constants are computed here once per frame (physicalNegSetup / physicalPrintSetup) and handed to both.
@@ -20,6 +22,8 @@
 #include <algorithm>
 #include "Params.h"
 #include "FilmProfiles.h"
+#include "Color.h"
+#include "Simd.h"
 
 namespace film {
 
@@ -59,9 +63,7 @@ inline float physicalTableSlope(const float* t, int n, int i) {
 // Table position clamped to 0..hi. A NaN (a NaN pixel handed over by the host) gives 0: before, the NaN went through the clamp
 // and was cast to an index far outside the table, which crashed the plug-in (and DaVinci Resolve with it). Same in film_kernels.cl.
 inline float physicalTableIndex(float v, float hi) { return v > 0.0f ? (v < hi ? v : hi) : 0.0f; }
-// sl: the curve's slopes (physicalTableSlope of every sample) when they are already worked out (physicalCurveSlopes), else
-// nullptr. Either way the same numbers go into the same sum: same result.
-inline float physicalTable(const float* t, int n, float x0, float dx, float x, const float* sl = nullptr) {
+inline float physicalTable(const float* t, int n, float x0, float dx, float x) {
     float f = physicalTableIndex((x - x0) / dx, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
@@ -70,23 +72,42 @@ inline float physicalTable(const float* t, int n, float x0, float dx, float x, c
     const float h10 = f3 - 2.0f * f2 + f;
     const float h01 = -2.0f * f3 + 3.0f * f2;
     const float h11 = f3 - f2;
-    const float s0 = sl ? sl[i] : physicalTableSlope(t, n, i), s1 = sl ? sl[i + 1] : physicalTableSlope(t, n, i + 1);
-    return h00 * t[i] + h10 * s0 +
-           h01 * t[i + 1] + h11 * s1;
+    return h00 * t[i] + h10 * physicalTableSlope(t, n, i) +
+           h01 * t[i + 1] + h11 * physicalTableSlope(t, n, i + 1);
 }
-// Slopes of every datasheet curve (negative / reversal and print), worked out once per process: the per-pixel curve lookups
-// used to compute the two slopes (with a division each) on every call.
-struct PhysCurveSlopes {
-    float neg[kNumMeasuredStocks][3][kMeasNegN];
-    float print[kNumMeasuredPrints][3][kMeasPrintN];
+// The same curve as one cubic per interval, c0 + f (c1 + f (c2 + f c3)): multiplied out once, so a pixel's lookup needs neither the
+// slopes (a division each) nor the four Hermite weights. The GPU gets the same coefficients (GpuEngine.h buildBlock, physTab).
+inline void physicalCurveCells(const float* t, int n, float (*cell)[4]) {
+    for (int i = 0; i < n - 1; ++i) {
+        const double a = t[i], d = (double)t[i + 1] - a, s0 = physicalTableSlope(t, n, i), s1 = physicalTableSlope(t, n, i + 1);
+        cell[i][0] = (float)a; cell[i][1] = (float)s0; cell[i][2] = (float)(3.0 * d - 2.0 * s0 - s1); cell[i][3] = (float)(s0 + s1 - 2.0 * d);
+    }
+}
+static const int kNegCells = kMeasNegN - 1, kPrintCells = kMeasPrintN - 1;
+inline float physicalCurveAt(const float (*cell)[4], int cells, float x0, float invDx, float x) {
+    float f = physicalTableIndex((x - x0) * invDx, (float)cells);
+    int i = (int)f; if (i > cells - 1) i = cells - 1;
+    f -= (float)i;
+    const float* c = cell[i];
+    return c[0] + f * (c[1] + f * (c[2] + f * c[3]));
+}
+FILM_INLINE F4 physicalCurveAt(const float (*cell)[4], int cells, float x0, float invDx, F4 x) {
+    const F4 p = vclamp((x - F4(x0)) * F4(invDx), F4(0.0f), F4((float)cells));      // (NaN -> 0)
+    int32_t i[4]; F4 f; index4(vmin(p, F4((float)(cells - 1))), i, f);
+    f = f + (p - vmin(p, F4((float)(cells - 1))));                                  // the last sample: f = 1 in the last cell
+    F4 c0, c1, c2, c3; transpose4(cell[i[0]], cell[i[1]], cell[i[2]], cell[i[3]], c0, c1, c2, c3);
+    return c0 + f * (c1 + f * (c2 + f * c3));
+}
+// Cells of every datasheet curve (negative / reversal and print), worked out once per process.
+struct PhysCurveCells {
+    float neg[kNumMeasuredStocks][3][kNegCells][4];
+    float print[kNumMeasuredPrints][3][kPrintCells][4];
 };
-inline const PhysCurveSlopes& physicalCurveSlopes() {
-    static const PhysCurveSlopes* s = [] {
-        PhysCurveSlopes* t = new PhysCurveSlopes;        // ~40 KB, kept for the life of the process
-        for (int m = 0; m < kNumMeasuredStocks; ++m)
-            for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) t->neg[m][c][i] = physicalTableSlope(kMeasuredStocks[m].curve[c], kMeasNegN, i);
-        for (int m = 0; m < kNumMeasuredPrints; ++m)
-            for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) t->print[m][c][i] = physicalTableSlope(kMeasuredPrints[m].curve[c], kMeasPrintN, i);
+inline const PhysCurveCells& physicalCurveCellTables() {
+    static const PhysCurveCells* s = [] {
+        PhysCurveCells* t = new PhysCurveCells;          // ~190 KB, kept for the life of the process
+        for (int m = 0; m < kNumMeasuredStocks; ++m) for (int c = 0; c < 3; ++c) physicalCurveCells(kMeasuredStocks[m].curve[c], kMeasNegN, t->neg[m][c]);
+        for (int m = 0; m < kNumMeasuredPrints; ++m) for (int c = 0; c < 3; ++c) physicalCurveCells(kMeasuredPrints[m].curve[c], kMeasPrintN, t->print[m][c]);
         return t;
     }();
     return *s;
@@ -115,23 +136,25 @@ inline void physicalLights(const Params& P, float l[3]) {
 
 // Positive scan: inverts the negative around its grey density (ref) with its slope there (density per stop; negative for a
 // reversal stock), so the grey returns to 0.18 and the straight line to contrast 1. Scene-referred linear.
-inline float physicalScanLinear(float negD, float light, float ref, float slope) {
-    return 0.18f * std::exp2(physicalClamp((negD - ref) / slope - light, -30.0f, 30.0f));
+template <class F>
+FILM_INLINE F physicalScanLinear(F negD, float light, float ref, float slope) {
+    return F(0.18f) * vexp2(vclamp((negD - F(ref)) * F(1.0f / slope) - F(light), F(-30.0f), F(30.0f)));
 }
 // its inverse without lights: a scan (the Negative mode's output) back to negative density (input of the Print mode)
-inline float physicalScanDensity(float lin, float ref, float slope) {
-    return physicalSafeDensity(ref + slope * std::log2(std::max(lin, 1.0e-9f) / 0.18f));
+template <class F>
+FILM_INLINE F physicalScanDensity(F lin, float ref, float slope) {
+    return vclamp(F(ref) + F(slope) * (vlog2(vmax(lin, F(1.0e-9f))) + F(2.47393119f)), F(0.0f), F(4.5f));
 }
 
 // ---- negative ------------------------------------------------------------------------------------------------------
 // Per-frame constants of the negative: per-layer characteristic curve (from the stock and push / pull) and the dye stage.
 struct PhysNeg {
     const MeasuredStock* meas;   // datasheet curves (nullptr: preset translation below)
-    const float (*mslope)[kMeasNegN];   // their slopes (physicalCurveSlopes)
+    const float (*mcell)[kNegCells][4];   // the same as cubics (physicalCurveCells)
     bool pushed;                 // push / pull with the sheet's own curves for it (physicalPushCurves): used instead of meas->curve
-    float pcurve[3][kMeasNegN], pslope[3][kMeasNegN];
+    float pcurve[3][kMeasNegN], pcell[3][kNegCells][4];
     const float* curve(int c) const { return pushed ? pcurve[c] : meas->curve[c]; }     // measured stocks only
-    const float* slope(int c) const { return pushed ? pslope[c] : mslope[c]; }
+    const float (*cells(int c) const)[4] { return pushed ? pcell[c] : mcell[c]; }
     float dMin[3], dMax[3], mid[3], scale[3];   // preset translation: logistic curve per layer
     float rootPoly[18];          // Rec.709 scene-linear -> layer exposure: R . (r, g, b, sqrt rg, sqrt gb, sqrt rb) (measured;
                                  // the preset translation: the channels as they are)
@@ -171,12 +194,13 @@ inline void physicalNegSetupToe(PhysNeg& n) {
 // neutrals unchanged; twice the light, exactly twice the exposure), fitted by tools/filmdata/gen.py to the layer exposures of
 // real reflectances through the datasheet's spectral sensitivities (more accurate on reflectances left out of the fit than
 // a 3x3 matrix, and than smooth spectra solved per pixel). Same in film_kernels.cl.
-inline void physicalRootPolyExposure(const float* R, const float* v, float* e) {
-    const float r = std::max(v[0], 0.0f), g = std::max(v[1], 0.0f), b = std::max(v[2], 0.0f);
-    const float f[6] = {v[0], v[1], v[2], std::sqrt(r * g), std::sqrt(g * b), std::sqrt(r * b)};
+template <class F>
+FILM_INLINE void physicalRootPolyExposure(const float* R, const F* v, F* e) {
+    const F r = vmax(v[0], F(0.0f)), g = vmax(v[1], F(0.0f)), b = vmax(v[2], F(0.0f));
+    const F f[6] = {v[0], v[1], v[2], vsqrt(r * g), vsqrt(g * b), vsqrt(r * b)};
     for (int c = 0; c < 3; ++c) {
         const float* w = R + 6 * c;
-        e[c] = w[0] * f[0] + w[1] * f[1] + w[2] * f[2] + w[3] * f[3] + w[4] * f[4] + w[5] * f[5];
+        e[c] = F(w[0]) * f[0] + F(w[1]) * f[1] + F(w[2]) * f[2] + F(w[3]) * f[3] + F(w[4]) * f[4] + F(w[5]) * f[5];
     }
 }
 
@@ -191,10 +215,10 @@ inline void physicalPush(float push, float& speed, float& gamma, float& fog) {
 
 // Stocks whose datasheet charts several development times (FilmProfiles.h kMeasuredPush): their own curves at -2, -1, +1 and
 // +2 stops, in between linear in density between the neighbouring steps (0: the stock's normal curve). Fills n.pcurve /
-// n.pslope; false (nothing done) for every other stock and without push / pull.
+// n.pcell; false (nothing done) for every other stock and without push / pull.
 inline bool physicalPushCurves(PhysNeg& n, float push) {
     n.pushed = false;
-    std::memset(n.pcurve, 0, sizeof(n.pcurve)); std::memset(n.pslope, 0, sizeof(n.pslope));
+    std::memset(n.pcurve, 0, sizeof(n.pcurve)); std::memset(n.pcell, 0, sizeof(n.pcell));
     if (!n.meas || !(push != 0.0f)) return false;
     const MeasuredPush* q = nullptr;
     for (int i = 0; i < kNumMeasuredPush; ++i) if (!std::strcmp(kMeasuredPush[i].source, n.meas->source)) q = &kMeasuredPush[i];
@@ -209,20 +233,20 @@ inline bool physicalPushCurves(PhysNeg& n, float push) {
             step[e] = s == 0 ? n.meas->curve[c] : q->curve[(s < 0 ? s + 2 : s + 1) * q->channels + (q->channels == 3 ? c : 0)];
         }
         for (int k = 0; k < kMeasNegN; ++k) n.pcurve[c][k] = step[0][k] * (1.0f - w) + step[1][k] * w;
-        for (int k = 0; k < kMeasNegN; ++k) n.pslope[c][k] = physicalTableSlope(n.pcurve[c], kMeasNegN, k);
+        physicalCurveCells(n.pcurve[c], kMeasNegN, n.pcell[c]);
     }
     return n.pushed = true;
 }
 
 inline void physicalNegSetupGrey(PhysNeg& n);
-inline void physicalNegLayers(const PhysNeg& n, float* rgb);
-inline void physicalNegFinish(const PhysNeg& n, float* d);
+template <class F> void physicalNegLayers(const PhysNeg& n, F* rgb);
+template <class F> void physicalNegFinish(const PhysNeg& n, F* d);
 
 template <class StockT>
 inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
     PhysNeg n;
     n.meas = physicalMeasured(s.name);
-    n.mslope = n.meas ? physicalCurveSlopes().neg[n.meas - kMeasuredStocks] : nullptr;
+    n.mcell = n.meas ? physicalCurveCellTables().neg[n.meas - kMeasuredStocks] : nullptr;
     float speed, gamma, fog; physicalPush(P.pushPull, speed, gamma, fog);
     if (physicalPushCurves(n, P.pushPull)) { speed = 0.0f; gamma = 1.0f; fog = 0.0f; }     // all in the curves
     const float sat = physicalClamp(s.sat, 0.0f, 1.8f);
@@ -290,32 +314,39 @@ inline PhysNeg physicalNegSetup(const Params& P, const StockT& s) {
 // 1a) scene-linear light -> the exposure each emulsion layer receives (linear; the preset translation reads the channels as
 // they are), never below zero (no negative light: 1b reads it as "none" anyway, and the scatter blur must not spread a
 // negative camera value into its neighbours). Light scatter in the layers (film MTF) blurs these planes before 1b.
-inline void physicalNegExpose(const PhysNeg& n, float* rgb) {
-    float e[3] = {rgb[0], rgb[1], rgb[2]};
+template <class F>
+FILM_INLINE void physicalNegExpose(const PhysNeg& n, F* rgb) {
+    F e[3] = {rgb[0], rgb[1], rgb[2]};
     if (n.meas) physicalRootPolyExposure(n.rootPoly, rgb, e);
-    for (int c = 0; c < 3; ++c) rgb[c] = std::max(e[c], 0.0f);
+    for (int c = 0; c < 3; ++c) rgb[c] = vmax(e[c], F(0.0f));
 }
 // 1b) layer exposure -> developed density of each emulsion layer (before couplers / dyes), in three steps so that the
 // interimage inhibitor can diffuse between them (FilmEngine.h / GpuEngine.h blur the field; one pixel: no diffusion).
 // physicalNegLog: exposure -> the layer's log exposure (stops from the grey, exposure offset and push, floored; the preset
 // translation mixes its crosstalk in here).
-inline void physicalNegLog(const PhysNeg& n, float* v) {
-    float st[3];
-    for (int c = 0; c < 3; ++c) st[c] = std::max(std::log2(std::max(v[c], 1.0e-6f) / 0.18f) + n.exposure, physicalExposureFloor(n, c));
-    const float avg = (st[0] + st[1] + st[2]) / 3.0f;
-    for (int c = 0; c < 3; ++c) v[c] = st[c] * (1.0f - n.xt) + avg * n.xt;
+template <class F>
+FILM_INLINE void physicalNegLog(const PhysNeg& n, F* v) {
+    F st[3];
+    const float off = n.exposure + 2.47393119f;                  // log2(v / 0.18) + exposure
+    for (int c = 0; c < 3; ++c) st[c] = vmax(vlog2(vmax(v[c], F(1.0e-6f))) + F(off), F(physicalExposureFloor(n, c)));
+    if (n.xt == 0.0f) { for (int c = 0; c < 3; ++c) v[c] = st[c]; return; }
+    const F avg = (st[0] + st[1] + st[2]) * F(1.0f / 3.0f);
+    for (int c = 0; c < 3; ++c) v[c] = st[c] * F(1.0f - n.xt) + avg * F(n.xt);
 }
 // the layer's developed density at log exposure x (its characteristic curve, with Negative Contrast and push fog)
-inline float physicalNegCurve(const PhysNeg& n, int c, float x) {
-    if (n.meas) return physicalTable(n.curve(c), kMeasNegN, kMeasNegX0, kMeasNegDX, x * n.contrast, n.slope(c)) + n.fog;
-    return physicalCharacteristic(x, n.dMin[c], n.dMax[c], n.mid[c], n.scale[c], n.contrast);
+template <class F>
+FILM_INLINE F physicalNegCurve(const PhysNeg& n, int c, F x) {
+    if (n.meas) return physicalCurveAt(n.cells(c), kNegCells, kMeasNegX0, 1.0f / kMeasNegDX, x * F(n.contrast)) + F(n.fog);
+    const F z = vclamp((x * F(n.contrast) - F(n.mid[c])) * F(1.0f / std::max(0.25f, n.scale[c])), F(-18.0f), F(18.0f));
+    return F(n.dMin[c]) + F(n.dMax[c] - n.dMin[c]) / (F(1.0f) + vexp(F(0.0f) - z));
 }
 // Interimage field: how much more each layer develops than it would on a neutral of the same mean log exposure (its excess
 // density; zero on neutrals, small where the layer is in its toe or shoulder). Its inhibitor (DIR couplers) holds back the
 // other layers.
-inline void physicalNegField(const PhysNeg& n, const float* x, float* F) {
-    const float s = (x[0] + x[1] + x[2]) / 3.0f;
-    for (int c = 0; c < 3; ++c) F[c] = physicalNegCurve(n, c, x[c]) - physicalNegCurve(n, c, s);
+template <class F>
+FILM_INLINE void physicalNegField(const PhysNeg& n, const F* x, F* f) {
+    const F s = (x[0] + x[1] + x[2]) * F(1.0f / 3.0f);
+    for (int c = 0; c < 3; ++c) f[c] = physicalNegCurve(n, c, x[c]) - physicalNegCurve(n, c, s);
 }
 // Development with interimage: each layer's log exposure is held back by the other two layers' excess density (Fb: the field
 // after the inhibitor's diffusion), x_c' = x_c - ii sum_{j != c} Fb_j, then its curve. Datasheets chart neutral exposures
@@ -323,50 +354,59 @@ inline void physicalNegField(const PhysNeg& n, const float* x, float* F) {
 // neighbours is held back more (colour separation: the saturation the layers' spectral overlap takes away), strongest where
 // the curves are steep (mid-tones), weak in the toe and shoulder; with diffusion, fine colour detail gets less of it than
 // large areas. Strength: tools/filmdata/gen.py fit_interimage (an estimate). Same in film_kernels.cl.
-inline void physicalNegCurves(const PhysNeg& n, float* x, const float* Fb) {
-    const float sum = Fb[0] + Fb[1] + Fb[2];
-    for (int c = 0; c < 3; ++c) x[c] = physicalNegCurve(n, c, x[c] - n.ii * (sum - Fb[c]));
+template <class F>
+FILM_INLINE void physicalNegCurves(const PhysNeg& n, F* x, const F* fb) {
+    const F sum = fb[0] + fb[1] + fb[2];
+    for (int c = 0; c < 3; ++c) x[c] = physicalNegCurve(n, c, x[c] - F(n.ii) * (sum - fb[c]));
 }
 // all three in one pixel (no diffusion)
-inline void physicalNegDevelop(const PhysNeg& n, float* rgb) {
+template <class F>
+FILM_INLINE void physicalNegDevelop(const PhysNeg& n, F* rgb) {
     physicalNegLog(n, rgb);
-    float F[3] = {0.0f, 0.0f, 0.0f};
-    if (n.ii != 0.0f) physicalNegField(n, rgb, F);
-    physicalNegCurves(n, rgb, F);
+    F f[3] = {F(0.0f), F(0.0f), F(0.0f)};
+    if (n.ii != 0.0f) physicalNegField(n, rgb, f);
+    physicalNegCurves(n, rgb, f);
 }
 // 1) both: scene-linear in, layer density out (no film MTF: a uniform area, or Film Sharpness Off)
-inline void physicalNegLayers(const PhysNeg& n, float* rgb) { physicalNegExpose(n, rgb); physicalNegDevelop(n, rgb); }
+template <class F>
+inline void physicalNegLayers(const PhysNeg& n, F* rgb) { physicalNegExpose(n, rgb); physicalNegDevelop(n, rgb); }
 
 // 1c) adjacency (edge) effect of development, per layer: next to a dense area the developer is exhausted and its by-products
 // restrain development; next to a thin one fresh developer diffuses in. A layer's density gains k times its difference from
 // its own surroundings (b: the density blurred over the diffusion length s): d + k (d - b). Its frequency response,
 // 1 + k (1 - exp(-2 pi^2 s^2 f^2)), is the part of the datasheet MTF above 100 %. Uniform areas are unchanged; never below
 // D-min.
-inline float physicalNegAdjacency(float d, float b, float k, float dMin) { return std::max(dMin, d + k * (d - b)); }
+template <class F>
+FILM_INLINE F physicalNegAdjacency(F d, F b, float k, float dMin) { return vmax(d + F(k) * (d - b), F(dMin)); }
 
 // 3) dyes: the stock's layer-to-dye matrix and saturation in density, then retained silver (bleach bypass: a neutral density
 // that follows the developed density, over less saturated dyes). The silver of a grey area is taken off again: a timed
 // print of a bleach-bypassed negative keeps its grey, gaining contrast. d: layer density in, final negative density out.
 // (Measured stocks: identity matrix, saturation 1 - their curves are the charted densities; a reversal stock's are its dye amounts, gen.py.)
-inline float physicalNegSilver(const PhysNeg& n, const float* o) {
-    return n.bleach * 0.45f * std::max(0.0f, (o[0] - n.dMin[0] + o[1] - n.dMin[1] + o[2] - n.dMin[2]) / 3.0f);
+template <class F>
+FILM_INLINE F physicalNegSilver(const PhysNeg& n, const F* o) {
+    return F(n.bleach * 0.45f) * vmax((o[0] - F(n.dMin[0]) + o[1] - F(n.dMin[1]) + o[2] - F(n.dMin[2])) * F(1.0f / 3.0f), F(0.0f));
 }
-inline void physicalNegFinish(const PhysNeg& n, float* d) {
-    float o[3];
-    for (int c = 0; c < 3; ++c) o[c] = n.mix[c * 3] * d[0] + n.mix[c * 3 + 1] * d[1] + n.mix[c * 3 + 2] * d[2];
+template <class F>
+inline void physicalNegFinish(const PhysNeg& n, F* d) {
+    F o[3];
+    if (n.meas) { o[0] = d[0]; o[1] = d[1]; o[2] = d[2]; }        // (identity matrix)
+    else for (int c = 0; c < 3; ++c) o[c] = F(n.mix[c * 3]) * d[0] + F(n.mix[c * 3 + 1]) * d[1] + F(n.mix[c * 3 + 2]) * d[2];
     if (n.mono) {
-        const float m = n.monoW[0] * o[0] + n.monoW[1] * o[1] + n.monoW[2] * o[2];
+        const F m = F(n.monoW[0]) * o[0] + F(n.monoW[1]) * o[1] + F(n.monoW[2]) * o[2];
         o[0] = o[1] = o[2] = m;
     } else {
-        const float L = 0.2126f * o[0] + 0.7152f * o[1] + 0.0722f * o[2];
         const float sat = n.sat * (1.0f - 0.35f * n.bleach);
-        for (int c = 0; c < 3; ++c) o[c] = L + (o[c] - L) * sat;
+        if (sat != 1.0f) {
+            const F L = F(0.2126f) * o[0] + F(0.7152f) * o[1] + F(0.0722f) * o[2];
+            for (int c = 0; c < 3; ++c) o[c] = L + (o[c] - L) * F(sat);
+        }
     }
     if (n.bleach > 0.0f) {
-        const float silver = physicalNegSilver(n, o) - n.bleachRef;
-        for (int c = 0; c < 3; ++c) o[c] += silver;
+        const F silver = physicalNegSilver(n, o) - F(n.bleachRef);
+        for (int c = 0; c < 3; ++c) o[c] = o[c] + silver;
     }
-    for (int c = 0; c < 3; ++c) d[c] = std::max(n.dMin[c], physicalSafeDensity(o[c]));
+    for (int c = 0; c < 3; ++c) d[c] = vmax(vclamp(o[c], F(0.0f), F(4.5f)), F(n.dMin[c]));
 }
 
 inline void physicalNegSetupGrey(PhysNeg& n) {
@@ -416,10 +456,11 @@ inline int lookPrintIndex(int system) { return system == 5 ? 1 : (system == 6 ? 
 // light (the Look-based engine), and Cineon code values of printing density relative to the grey's (the physical engine:
 // 0.002 density per code; the grey at the curve's 0.18, code 467.84). Both / 1023.
 static const float kCineonGreyCode = 467.84f;
-inline float physicalCineonCode(float densityFromGrey) { return (kCineonGreyCode + densityFromGrey * 500.0f) * (1.0f / 1023.0f); }
-inline float lookCineonCode(float lin) {
+template <class F> FILM_INLINE F physicalCineonCode(F densityFromGrey) { return (F(kCineonGreyCode) + densityFromGrey * F(500.0f)) * F(1.0f / 1023.0f); }
+template <class F>
+FILM_INLINE F lookCineonCode(F lin) {
     const float b = 0.010797752f;                                         // 10^((95 - 685) / 300)
-    return (685.0f + 300.0f * std::log10(std::max(lin * (1.0f - b) + b, 1.0e-6f))) * (1.0f / 1023.0f);
+    return (F(685.0f) + F(300.0f * 0.30102999f) * vlog2(vmax(lin * F(1.0f - b) + F(b), F(1.0e-6f)))) * F(1.0f / 1023.0f);
 }
 
 // Print films (FilmProfiles.h kMeasuredPrints) from their datasheets: the negative's printing density (printMat: the
@@ -435,7 +476,7 @@ struct PhysPrint {
     bool reversal;
     bool mono;         // black-and-white stock: shown neutral (the print's green record for all three channels)
     const MeasuredPrint* pr;   // the print film (kind PRINT)
-    const float (*prSlope)[kMeasPrintN];   // its curves' slopes (physicalCurveSlopes)
+    const float (*prCell)[kPrintCells][4];   // its curves as cubics (physicalCurveCells)
     float lights[3];   // print: stops of printer exposure with timing and lights; reversal: display density offsets;
                        // scan / linear / Cineon: the printer lights as scan exposure (stops)
     float peGrey[3];   // print: the grey's printer exposure (Print Contrast pivots there); reversal: the grey's display density
@@ -449,33 +490,37 @@ struct PhysPrint {
 };
 static const float kPhysPeGrey = kPhysPrintRef - kPhysRefD * kPhysLog2of10;   // printer exposure of the reference grey
 
-inline float physicalPrintEnd(const PhysPrint& p, float pe, int c) {
-    if (p.flash[c] > 0.0f) pe = std::log2(std::exp2(pe) + p.flash[c]);
-    const float pc = (pe - p.peGrey[c]) * p.contrast + p.peGrey[c];
-    return physicalTable(p.pr->curve[c], kMeasPrintN, kMeasPrintX0, kMeasPrintDX, pc, p.prSlope[c]);
+template <class F>
+FILM_INLINE F physicalPrintEnd(const PhysPrint& p, F pe, int c) {
+    if (p.flash[c] > 0.0f) pe = vlog2(vexp2(pe) + F(p.flash[c]));
+    const F pc = (pe - F(p.peGrey[c])) * F(p.contrast) + F(p.peGrey[c]);
+    return physicalCurveAt(p.prCell[c], kPrintCells, kMeasPrintX0, 1.0f / kMeasPrintDX, pc);
 }
-inline float physicalPrintSilver(const PhysPrint& p, const float* e) {
-    return p.bleach * 0.35f * std::max(0.0f, (e[0] - p.dMin[0] + e[1] - p.dMin[1] + e[2] - p.dMin[2]) / 3.0f);
+template <class F>
+FILM_INLINE F physicalPrintSilver(const PhysPrint& p, const F* e) {
+    return F(p.bleach * 0.35f) * vmax((e[0] - F(p.dMin[0]) + e[1] - F(p.dMin[1]) + e[2] - F(p.dMin[2])) * F(1.0f / 3.0f), F(0.0f));
+}
+template <class F>
+FILM_INLINE void physicalMat3(const float* m, const F* a, F* v) {
+    for (int c = 0; c < 3; ++c) v[c] = F(m[c * 3]) * a[0] + F(m[c * 3 + 1]) * a[1] + F(m[c * 3 + 2]) * a[2];
 }
 // negative density -> display density of each channel (before viewRgb), print or reversal
-inline void physicalViewDensity(const PhysPrint& p, const float* d, float* v) {
-    float a[3];
+template <class F>
+FILM_INLINE void physicalViewDensity(const PhysPrint& p, const F* d, F* v) {
+    F a[3];
     if (p.reversal) {
-        for (int c = 0; c < 3; ++c) a[c] = d[c] - p.dMin[c];
-        for (int c = 0; c < 3; ++c) v[c] = p.Q[c * 3] * a[0] + p.Q[c * 3 + 1] * a[1] + p.Q[c * 3 + 2] * a[2];
-        for (int c = 0; c < 3; ++c) v[c] = (v[c] - p.peGrey[c]) * p.contrast + p.peGrey[c] + p.lights[c];
+        for (int c = 0; c < 3; ++c) a[c] = d[c] - F(p.dMin[c]);
+        physicalMat3(p.Q, a, v);
+        for (int c = 0; c < 3; ++c) v[c] = (v[c] - F(p.peGrey[c])) * F(p.contrast) + F(p.peGrey[c] + p.lights[c]);
         return;
     }
-    float e[3];
-    for (int c = 0; c < 3; ++c) {
-        const float pd = p.T[c * 3] * d[0] + p.T[c * 3 + 1] * d[1] + p.T[c * 3 + 2] * d[2];
-        e[c] = physicalPrintEnd(p, kPhysPrintRef - pd * kPhysLog2of10 + p.lights[c], c);
-    }
-    if (p.bleach > 0.0f) { const float s = physicalPrintSilver(p, e); for (int c = 0; c < 3; ++c) e[c] += s; }
-    for (int c = 0; c < 3; ++c) a[c] = e[c] - p.dMin[c];
-    for (int c = 0; c < 3; ++c) v[c] = p.Q[c * 3] * a[0] + p.Q[c * 3 + 1] * a[1] + p.Q[c * 3 + 2] * a[2];
+    F e[3], pd[3];
+    physicalMat3(p.T, d, pd);
+    for (int c = 0; c < 3; ++c) e[c] = physicalPrintEnd(p, F(kPhysPrintRef + p.lights[c]) - pd[c] * F(kPhysLog2of10), c);
+    if (p.bleach > 0.0f) { const F s = physicalPrintSilver(p, e); for (int c = 0; c < 3; ++c) e[c] = e[c] + s; }
+    for (int c = 0; c < 3; ++c) a[c] = e[c] - F(p.dMin[c]);
+    physicalMat3(p.Q, a, v);
 }
-
 // Print timing: the printer exposure each layer needs so the timed negative's grey (greyD) prints neutral at the display's
 // grey, plus the user's lights (stops) and preflash (percent), then the timing that keeps the grey with preflash / bleach.
 inline void physicalPrintTime(PhysPrint& p, const float greyD[3], const float user[3], float preflash) {
@@ -523,7 +568,7 @@ inline PhysPrint physicalPrintSetup(const Params& P, const StockT& s) {
     const MeasuredStock* m = n.meas;
     p.kind = physicalOutKind(P.physicalPrintStock);
     p.pr = &kMeasuredPrints[physicalPrintIndex(P.physicalPrintStock)];
-    p.prSlope = physicalCurveSlopes().print[physicalPrintIndex(P.physicalPrintStock)];
+    p.prCell = physicalCurveCellTables().print[physicalPrintIndex(P.physicalPrintStock)];
     p.reversal = m && m->reversal;
     p.mono = s.mono;
     p.contrast = P.physicalPrintContrast;
@@ -566,7 +611,7 @@ inline PhysPrint lookPrintSetup(const Params& P) {
     PhysPrint p;
     p.kind = PHYS_OUT_PRINT;
     p.pr = &kMeasuredPrints[lookPrintIndex(P.printSystem)];
-    p.prSlope = physicalCurveSlopes().print[lookPrintIndex(P.printSystem)];
+    p.prCell = physicalCurveCellTables().print[lookPrintIndex(P.printSystem)];
     p.reversal = false; p.mono = false; p.contrast = 1.0f; p.bleach = 0.0f;
     // the reference negative's printing density per print layer: scaled so its grey scale prints neutral on this film
     for (int k = 0; k < 9; ++k) { p.T[k] = (k % 4 == 0) ? p.pr->refScale[k / 4] : 0.0f; p.Q[k] = p.pr->viewMat[k]; p.M[k] = p.pr->viewRgb[k]; }
@@ -580,38 +625,40 @@ inline PhysPrint lookPrintSetup(const Params& P) {
 // the grey), whose toe runs down to D-min. Up to 1.5.0 the straight line went on below the grey and was clipped at density 0,
 // 2.9 stops under it: every darker tone printed as one flat black. Over the grey: the straight line, as before. Same in
 // film_kernels.cl.
-inline float lookRefDensity(float lin) {
-    const float x = std::log2(std::max(lin, 1.0e-6f) / 0.18f);
-    if (x < 0.0f) return 0.035f + 1.445f / (1.0f + std::exp(-std::max(x, -18.0f) / 1.38f));
-    return physicalSafeDensity(kPhysRefD + kPhysRefSlope * x);
+template <class F>
+FILM_INLINE F lookRefDensity(F lin) {
+    const F x = vlog2(vmax(lin, F(1.0e-6f))) + F(2.47393119f), z(0.0f);
+    return vselect(vgt(z, x), F(0.035f) + F(1.445f) / (F(1.0f) + vexp(vmax(x, F(-18.0f)) * F(-1.0f / 1.38f))),
+                   vclamp(F(kPhysRefD) + F(kPhysRefSlope) * x, z, F(4.5f)));
 }
 
 // Negative density -> output values. PRINT: the display density through viewRgb, white = the clear base; SCAN: the positive
 // scan with the display's 2.4 gamma (both Rec.709 display code values: writeDisplay() takes them). LINEAR: the positive scan,
 // scene-linear. CINEON: printing density from the timed grey's as Cineon code values (the printer lights shift it like
 // scan exposure).
-inline void physicalPrintDensity(const PhysPrint& p, float* d) {
+template <class F>
+inline void physicalPrintDensity(const PhysPrint& p, F* d) {
     if (p.kind == PHYS_OUT_SCAN || p.kind == PHYS_OUT_LINEAR) {
         for (int c = 0; c < 3; ++c) {
-            const float l = physicalScanLinear(d[c], p.lights[c], p.sref[c], p.sslope[c]);
-            d[c] = p.kind == PHYS_OUT_SCAN ? std::pow(std::max(l, 0.0f), 1.0f / 2.4f) : l;
+            const F l = physicalScanLinear(d[c], p.lights[c], p.sref[c], p.sslope[c]);
+            d[c] = p.kind == PHYS_OUT_SCAN ? g24_enc(l) : l;
         }
         return;
     }
     if (p.kind == PHYS_OUT_CINEON) {
-        float o[3];
-        for (int c = 0; c < 3; ++c) {
-            const float pd = p.T[c * 3] * d[0] + p.T[c * 3 + 1] * d[1] + p.T[c * 3 + 2] * d[2];
-            o[c] = physicalCineonCode((p.reversal ? -1.0f : 1.0f) * (pd - p.lights[c] * p.sslope[c] - p.cinGrey[c]));   // a slide's density falls with exposure: the code still rises
-        }
+        F o[3], pd[3];
+        physicalMat3(p.T, d, pd);
+        const float sgn = p.reversal ? -1.0f : 1.0f;             // a slide's density falls with exposure: the code still rises
+        for (int c = 0; c < 3; ++c) o[c] = physicalCineonCode(F(sgn) * (pd[c] - F(p.lights[c] * p.sslope[c]) - F(p.cinGrey[c])));
         for (int c = 0; c < 3; ++c) d[c] = p.mono ? o[1] : o[c];
         return;
     }
-    float v[3], t[3];
+    F v[3], t[3], l[3];
     physicalViewDensity(p, d, v);
-    for (int c = 0; c < 3; ++c) t[c] = std::pow(10.0f, -physicalClamp(v[c], -1.0f, 6.0f));
-    for (int c = 0; c < 3; ++c) d[c] = std::pow(std::max(p.M[c * 3] * t[0] + p.M[c * 3 + 1] * t[1] + p.M[c * 3 + 2] * t[2], 0.0f), 1.0f / 2.4f);
-    if (p.mono) { d[0] = d[1]; d[2] = d[1]; }      // a black-and-white negative printed neutral (no colour-print tint)
+    for (int c = 0; c < 3; ++c) t[c] = vexp2(vclamp(v[c], F(-1.0f), F(6.0f)) * F(-kPhysLog2of10));
+    physicalMat3(p.M, t, l);
+    if (p.mono) { d[0] = d[1] = d[2] = g24_enc(l[1]); return; }      // a black-and-white negative printed neutral (no colour-print tint)
+    for (int c = 0; c < 3; ++c) d[c] = g24_enc(l[c]);
 }
 // the same from negative transmission (one pixel; the engine sets up once per frame)
 template <class StockT>

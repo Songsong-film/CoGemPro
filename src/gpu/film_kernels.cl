@@ -321,32 +321,34 @@ __kernel void k_boxV(__global const float* in, __global float* out, int W, int H
     }
 }
 
-/* Direct box filter for small radii: one work-item per pixel sums the 2r+1 (+2 fractional) taps itself. Same window, edge
-   handling and weights as k_boxH / k_boxV, but fully parallel with neighbouring work-items reading neighbouring pixels: the
-   sliding-window kernels run only a few thousand long sequential loops per pass, which leaves most of a GPU idle (grain, its
-   edge boost and fine acutance use radii of a few pixels, i.e. most of the blur passes of a frame). */
-__kernel void k_boxHd(__global const float* in, __global float* out, int W, int H, int r, float fr) {
+/* The whole 3-pass box blur along one axis as one weighted sum per pixel, for small and medium radii (one work-item per pixel,
+   neighbours read neighbouring pixels). One pass over the plane instead of three: the taps read are the same number, but the plane
+   is written, and the kernel launched, once. w: the weight table of Blur.h makeBoxFir (row k: the pixel at distance k from the end
+   of the line, over the 2m + 1 pixels at that end; row m: every pixel further in), a gain included. Lines have at least 2m + 1 pixels. */
+__kernel void k_firH(__global const float* in, __global float* out, __constant float* w, int W, int H, int m) {
     int i = (int)get_global_id(0);
     if (i >= W * H) return;
-    int y = i / W, x = i - y * W;
-    __global const float* a = in + (size_t)y * (size_t)W;
+    int y = i / W, x = i - y * W, e = W - 1 - x, n = 2 * m + 1;
+    int nearest = x < e ? x : e, row = nearest < m ? nearest : m, first = x - m;
+    first = first < 0 ? 0 : (first > W - n ? W - n : first);
+    int step = e < x ? -1 : 1, t = row * n + (e < x ? n - 1 : 0);          /* the far end reads its weights backwards */
+    __global const float* a = in + (size_t)y * (size_t)W + (size_t)first;
     float s = 0.0f;
-    for (int k = -r; k <= r; ++k) { int xx = x + k; s += a[xx < 0 ? 0 : (xx >= W ? W - 1 : xx)]; }
-    if (fr > 0.0f) { int xl = x - r - 1, xr = x + r + 1; s += fr * (a[xl < 0 ? 0 : xl] + a[xr >= W ? W - 1 : xr]); }
-    out[i] = s * (1.0f / ((float)(2 * r + 1) + 2.0f * fr));
+    for (int k = 0; k < n; ++k) { s += w[t] * a[k]; t += step; }
+    out[i] = s;
 }
 
-__kernel void k_boxVd(__global const float* in, __global float* out, int W, int H, int r, float fr) {
+__kernel void k_firV(__global const float* in, __global float* out, __constant float* w, int W, int H, int m) {
     int i = (int)get_global_id(0);
     if (i >= W * H) return;
-    int y = i / W, x = i - y * W;
+    int y = i / W, x = i - y * W, e = H - 1 - y, n = 2 * m + 1;
+    int nearest = y < e ? y : e, row = nearest < m ? nearest : m, first = y - m;
+    first = first < 0 ? 0 : (first > H - n ? H - n : first);
+    int step = e < y ? -1 : 1, t = row * n + (e < y ? n - 1 : 0);
+    __global const float* a = in + (size_t)first * (size_t)W + (size_t)x;
     float s = 0.0f;
-    for (int k = -r; k <= r; ++k) { int yy = y + k; s += in[(size_t)(yy < 0 ? 0 : (yy >= H ? H - 1 : yy)) * (size_t)W + (size_t)x]; }
-    if (fr > 0.0f) {
-        int yl = y - r - 1, yh = y + r + 1;
-        s += fr * (in[(size_t)(yl < 0 ? 0 : yl) * (size_t)W + (size_t)x] + in[(size_t)(yh >= H ? H - 1 : yh) * (size_t)W + (size_t)x]);
-    }
-    out[i] = s * (1.0f / ((float)(2 * r + 1) + 2.0f * fr));
+    for (int k = 0; k < n; ++k) { s += w[t] * a[(size_t)k * (size_t)W]; t += step; }
+    out[i] = s;
 }
 
 /* reduced-resolution blur helpers: block-average down by f, bilinear up */
@@ -360,9 +362,10 @@ __kernel void k_down(__global const float* in, __global float* out, int W, int H
     out[i] = s / (float)((xb - xa) * (yb - ya));
 }
 
-__kernel void k_up(__global const float* in, __global float* out, int W, int H, int w, int h, int f) {
-    int i = (int)get_global_id(0);
-    int y = i / W, x = i - y * W;
+/* a plane at 1/f resolution (k_down) read at full-resolution pixel (x, y), bilinear; f = 1: the plane itself */
+static float upAt(__global const float* in, int x, int y, int W, int H, int f) {
+    if (f <= 1) return in[(size_t)y * (size_t)W + (size_t)x];
+    int w = (W + f - 1) / f, h = (H + f - 1) / f;
     float sy = ((float)y + 0.5f) / (float)f - 0.5f, sx = ((float)x + 0.5f) / (float)f - 0.5f;
     int ya0 = (int)floor(sy), xa0 = (int)floor(sx);
     float fy = sy - (float)ya0, fx = sx - (float)xa0;
@@ -370,7 +373,12 @@ __kernel void k_up(__global const float* in, __global float* out, int W, int H, 
     int xa = xa0 < 0 ? 0 : (xa0 > w - 1 ? w - 1 : xa0), xb = xa0 + 1 < 0 ? 0 : (xa0 + 1 > w - 1 ? w - 1 : xa0 + 1);
     float top = in[(size_t)ya * (size_t)w + (size_t)xa] + (in[(size_t)ya * (size_t)w + (size_t)xb] - in[(size_t)ya * (size_t)w + (size_t)xa]) * fx;
     float bot = in[(size_t)yb * (size_t)w + (size_t)xa] + (in[(size_t)yb * (size_t)w + (size_t)xb] - in[(size_t)yb * (size_t)w + (size_t)xa]) * fx;
-    out[i] = top + (bot - top) * fy;
+    return top + (bot - top) * fy;
+}
+__kernel void k_up(__global const float* in, __global float* out, int W, int H, int f) {
+    int i = (int)get_global_id(0);
+    int y = i / W;
+    out[i] = upAt(in, i - y * W, y, W, H, f);
 }
 
 __kernel void k_copy(__global float* dst, __global const float* src) {
@@ -425,17 +433,27 @@ __kernel void k_halbase_src(__global const float* R, __global const float* G, __
 
 static float hal_add(float v, float d) { return d < 0.0f ? fmin(v, fmax(v + d, 0.0f)) : v + d; }
 
-/* one halation layer: glow only where the blurred highlight is brighter than the highlight itself (around bright areas, not inside
-   them); wr, wg, wb are the layer's weights for the three channels (negative = takes light away, never below zero) */
-__kernel void k_hal_apply(__global float* R, __global float* G, __global float* B, __global const float* layer,
-                          __global const float* H0, float wr, float wg, float wb) {
+/* the four halation layers, one after the other: glow only where the blurred highlight is brighter than the highlight itself (around
+   bright areas, not inside them); the weights of a layer may be negative (takes light away, never below zero). The layers are read
+   at the resolution they were blurred at (P[PI_HAL_F]). */
+__kernel void k_hal_apply(__global float* R, __global float* G, __global float* B, __global const float* H0,
+                          __global const float* l0, __global const float* l1, __global const float* l2, __global const float* l3,
+                          __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float o = layer[i] - H0[i];
-    if (o > 0.0f) {
-        R[i] = hal_add(R[i], o * wr);
-        G[i] = hal_add(G[i], o * wg);
-        B[i] = hal_add(B[i], o * wb);
+    int W = (int)P[PI_W], H = (int)P[PI_H], y = (int)i / W, x = (int)i - y * W;
+    float h0 = H0[i], r = R[i], g = G[i], b = B[i], o[4];
+    o[0] = upAt(l0, x, y, W, H, (int)P[PI_HAL_F]) - h0;
+    o[1] = upAt(l1, x, y, W, H, (int)P[PI_HAL_F + 1]) - h0;
+    o[2] = upAt(l2, x, y, W, H, (int)P[PI_HAL_F + 2]) - h0;
+    o[3] = upAt(l3, x, y, W, H, (int)P[PI_HAL_F + 3]) - h0;
+    for (int j = 0; j < 4; ++j) {
+        if (o[j] > 0.0f) {
+            r = hal_add(r, o[j] * P[PI_HAL_W + 3 * j]);
+            g = hal_add(g, o[j] * P[PI_HAL_W + 3 * j + 1]);
+            b = hal_add(b, o[j] * P[PI_HAL_W + 3 * j + 2]);
+        }
     }
+    R[i] = r; G[i] = g; B[i] = b;
 }
 
 /* glow added with the strength at P[off] and the tint at P[off+1..3] (aura and bloom share this kernel) */
@@ -502,26 +520,14 @@ __kernel void k_negcolor(__global float* R, __global float* G, __global float* B
 /* ------------------------------------------------------------------ physical density-domain negative stage.
    Datasheet stocks (P[PI_PHY_MEAS]): exposure matrix + measured curve tables (FilmProfiles.h); the others: the preset
    translation (logistic layer curves). */
-/* Monotone cubic interpolation of sampled sensitometric curves. Keep arithmetic/order mirrored in PhysicalFilm.h. */
-static float physTabSlope(__constant float* P, int o, int n, int i) {
-    if (i <= 0) return P[o + 1] - P[o];
-    if (i >= n - 1) return P[o + n - 1] - P[o + n - 2];
-    float a = P[o + i] - P[o + i - 1], b = P[o + i + 1] - P[o + i];
-    if (a * b <= 0.0f) return 0.0f;
-    float sum = a + b;
-    return fabs(sum) > 1.0e-12f ? (2.0f * a * b / sum) : 0.0f;
-}
+/* Monotone cubic interpolation of sampled sensitometric curves: one cubic per interval, worked out on the host
+   (PhysicalFilm.h physicalCurveCells / physicalCurveAt). o: first coefficient in P, n: samples of the curve. */
 static float physTab(__constant float* P, int o, int n, float x0, float dx, float x) {
     float f = clampIdx((x - x0) / dx, (float)(n - 1));
     int i = (int)f; if (i > n - 2) i = n - 2;
     f -= (float)i;
-    float f2 = f * f, f3 = f2 * f;
-    float h00 = 2.0f * f3 - 3.0f * f2 + 1.0f;
-    float h10 = f3 - 2.0f * f2 + f;
-    float h01 = -2.0f * f3 + 3.0f * f2;
-    float h11 = f3 - f2;
-    return h00 * P[o + i] + h10 * physTabSlope(P, o, n, i) +
-           h01 * P[o + i + 1] + h11 * physTabSlope(P, o, n, i + 1);
+    o += 4 * i;
+    return P[o] + f * (P[o + 1] + f * (P[o + 2] + f * P[o + 3]));
 }
 /* physical density engine, negative (PhysicalFilm.h): 1a) layer exposure, [film MTF scatter: blurs on the host],
    1b) development with interimage (k_phys_develop per pixel, or k_phys_log -> the field blurred on the host -> k_phys_curves),
@@ -555,7 +561,7 @@ static void physNegLog(__constant float* P, float* v) {
 }
 static float physNegCurve(__constant float* P, int c, float x) {
     if (P[PI_PHY_MEAS] > 0.5f)
-        return physTab(P, PI_PHY_NCURVE + c * PHY_NEG_N, PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], x * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
+        return physTab(P, PI_PHY_NCURVE + c * 4 * (PHY_NEG_N - 1), PHY_NEG_N, P[PI_PHY_NX0], P[PI_PHY_NDX], x * P[PI_PHY_NEG_CONTRAST]) + P[PI_PHY_FOG];
     float z = clampf((x * P[PI_PHY_NEG_CONTRAST] - P[PI_PHY_NMID + c]) / fmax(0.25f, P[PI_PHY_NSCALE + c]), -18.0f, 18.0f);
     return P[PI_PHY_NDMIN + c] + (P[PI_PHY_NDMAX + c] - P[PI_PHY_NDMIN + c]) / (1.0f + exp(-z));
 }
@@ -838,7 +844,7 @@ static void physPrintView(__constant float* P, const float* d, int rev, float* o
             float pe = 2.20f - pd * 3.321928095f + P[PI_PHY_PLIGHT_R + k];
             if (P[PI_PHY_FLASH + k] > 0.0f) pe = log2(exp2(pe) + P[PI_PHY_FLASH + k]);
             float pc = (pe - P[PI_PHY_PEGREY + k]) * P[PI_PHY_PRINT_CONTRAST] + P[PI_PHY_PEGREY + k];
-            e[k] = physTab(P, PI_PHY_PCURVE + k * PHY_PRINT_N, PHY_PRINT_N, P[PI_PHY_PX0], P[PI_PHY_PDX], pc);
+            e[k] = physTab(P, PI_PHY_PCURVE + k * 4 * (PHY_PRINT_N - 1), PHY_PRINT_N, P[PI_PHY_PX0], P[PI_PHY_PDX], pc);
         }
         if (pb > 0.0f) {      /* retained silver */
             float silver = pb * 0.35f * fmax(0.0f, (e[0] - P[PI_PHY_PDMIN] + e[1] - P[PI_PHY_PDMIN + 1] + e[2] - P[PI_PHY_PDMIN + 2]) / 3.0f);

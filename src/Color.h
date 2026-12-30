@@ -1,7 +1,7 @@
 // CoGem Pro - colour spaces (matrices are derived from primaries, not hard-coded)
 #pragma once
 #include <cmath>
-#include "FastMath.h"
+#include "Simd.h"
 
 namespace film {
 
@@ -120,6 +120,10 @@ inline ColorMats makeColorMats() {
     return cm;
 }
 
+struct M3f { float a[9]; explicit M3f(const M3& m) { for (int i = 0; i < 9; ++i) a[i] = (float)m.a[i]; } };
+FILM_INLINE void apply(const M3f& m, const F4* in, F4* out) {
+    for (int c = 0; c < 3; ++c) out[c] = F4(m.a[c * 3]) * in[0] + F4(m.a[c * 3 + 1]) * in[1] + F4(m.a[c * 3 + 2]) * in[2];
+}
 inline void apply(const M3& m, const float* in, float* out) {
     out[0] = (float)(m.a[0] * in[0] + m.a[1] * in[1] + m.a[2] * in[2]);
     out[1] = (float)(m.a[3] * in[0] + m.a[4] * in[1] + m.a[5] * in[2]);
@@ -127,14 +131,15 @@ inline void apply(const M3& m, const float* in, float* out) {
 }
 
 // ---------------------------------------------------------------- transfer functions
-inline float di2lin(float v) { return v <= 0.02740668f ? v / 10.44426855f : fastExp2(v / 0.07329248f - 7.0f) - 0.0075f; }
-inline float lin2di(float l) { return l <= 0.00262409f ? l * 10.44426855f : (fastLog2(l + 0.0075f) + 7.0f) * 0.07329248f; }
+// (the common ones as templates: one float, or F4 for four pixels)
+template <class F> FILM_INLINE F di2lin(F v) { return vselect(vgt(v, F(0.02740668f)), vexp2(v * F(1.0f / 0.07329248f) - F(7.0f)) - F(0.0075f), v * F(1.0f / 10.44426855f)); }
+template <class F> FILM_INLINE F lin2di(F l) { return vselect(vgt(l, F(0.00262409f)), (vlog2(vmax(l, F(0.00262409f)) + F(0.0075f)) + F(7.0f)) * F(0.07329248f), l * F(10.44426855f)); }
 
-inline float logc3_dec(float v) {
-    return v > 0.149656f ? (fastExp2((v - 0.385537f) / 0.247190f * 3.32192809f) - 0.052272f) / 5.555556f : (v - 0.092809f) / 5.367655f;
+template <class F> FILM_INLINE F logc3_dec(F v) {
+    return vselect(vgt(v, F(0.149656f)), (vexp2((v - F(0.385537f)) * F(3.32192809f / 0.247190f)) - F(0.052272f)) * F(1.0f / 5.555556f), (v - F(0.092809f)) * F(1.0f / 5.367655f));
 }
-inline float logc3_enc(float l) {
-    return l > 0.010591f ? 0.247190f * 0.30102999f * fastLog2(5.555556f * l + 0.052272f) + 0.385537f : 5.367655f * l + 0.092809f;
+template <class F> FILM_INLINE F logc3_enc(F l) {
+    return vselect(vgt(l, F(0.010591f)), F(0.247190f * 0.30102999f) * vlog2(F(5.555556f) * vmax(l, F(0.0f)) + F(0.052272f)) + F(0.385537f), F(5.367655f) * l + F(0.092809f));
 }
 
 struct LogC4K {
@@ -156,13 +161,13 @@ inline float logc4_enc(float x) {
     return x >= t ? (fastLog2(a * x + 64.0f) - 6.0f) / 14.0f * b + c : (x - t) / s;
 }
 
-inline float slog3_dec(float v) {
-    return v >= 171.2102946929f / 1023.0f ? fastExp2((v * 1023.0f - 420.0f) / 261.5f * 3.32192809f) * 0.19f - 0.01f
-                                           : (v * 1023.0f - 95.0f) * 0.01125f / (171.2102946929f - 95.0f);
+template <class F> FILM_INLINE F slog3_dec(F v) {
+    return vselect(vgt(F(171.2102946929f / 1023.0f), v), (v * F(1023.0f) - F(95.0f)) * F(0.01125f / (171.2102946929f - 95.0f)),
+                   vexp2((v * F(1023.0f) - F(420.0f)) * F(3.32192809f / 261.5f)) * F(0.19f) - F(0.01f));
 }
-inline float slog3_enc(float l) {
-    return l >= 0.01125f ? (420.0f + fastLog2((l + 0.01f) / 0.19f) * 0.30102999f * 261.5f) / 1023.0f
-                         : (l * (171.2102946929f - 95.0f) / 0.01125f + 95.0f) / 1023.0f;
+template <class F> FILM_INLINE F slog3_enc(F l) {
+    return vselect(vgt(F(0.01125f), l), (l * F((171.2102946929f - 95.0f) / 0.01125f) + F(95.0f)) * F(1.0f / 1023.0f),
+                   (F(420.0f) + vlog2((vmax(l, F(0.0f)) + F(0.01f)) * F(1.0f / 0.19f)) * F(0.30102999f * 261.5f)) * F(1.0f / 1023.0f));
 }
 
 inline float l3g10_dec(float y) { return y < 0 ? y / 15.1927f - 0.01f : (fastExp2(y / 0.224282f * 3.32192809f) - 1.0f) / 155.975327f - 0.01f; }
@@ -171,8 +176,9 @@ inline float l3g10_enc(float l) { float x = l + 0.01f; return x < 0 ? x * 15.192
 inline float cct_dec(float v) { return v <= 0.155251141552511f ? (v - 0.0729055341958355f) / 10.5402377416545f : fastExp2(v * 17.52f - 9.72f); }
 inline float cct_enc(float l) { return l <= 0.0078125f ? 10.5402377416545f * l + 0.0729055341958355f : (fastLog2(l) + 9.72f) / 17.52f; }
 
-inline float g24_dec(float v) { return v > 1e-30f ? fastExp2(2.4f * fastLog2(v)) : 0.0f; }
-inline float g24_enc(float l) { return l > 1e-30f ? fastExp2(fastLog2(l) * (1.0f / 2.4f)) : 0.0f; }
+template <class F> FILM_INLINE F powPos(F v, float e) { return vselect(vgt(v, F(1e-30f)), vexp2(vlog2(vmax(v, F(1e-30f))) * F(e)), F(0.0f)); }   // v^e, 0 for v <= 0
+template <class F> FILM_INLINE F g24_dec(F v) { return powPos(v, 2.4f); }
+template <class F> FILM_INLINE F g24_enc(F l) { return powPos(l, 1.0f / 2.4f); }
 
 // ---- more camera log curves (constants from the manufacturers' published specifications)
 // Panasonic V-Log
@@ -322,11 +328,36 @@ inline float srcEncode(int s, float l) {
         default: return g24_enc(l);
     }
 }
+// four pixels: the most used sources together, the others one by one
+FILM_INLINE F4 srcDecode(int s, F4 v) {
+    switch (s) {
+        case SRC_DWG_DI: return di2lin(v);
+        case SRC_LOGC3: return logc3_dec(v);
+        case SRC_SLOG3: case SRC_SLOG3_SG3: return slog3_dec(v);
+        case SRC_REC709: return g24_dec(v);
+        case SRC_LINEAR709: case SRC_ACESCG: return v;
+        default: break;
+    }
+    float t[4]; store4(t, v); for (int i = 0; i < 4; ++i) t[i] = srcDecode(s, t[i]);
+    return load4(t);
+}
+FILM_INLINE F4 srcEncode(int s, F4 v) {
+    switch (s) {
+        case SRC_DWG_DI: return lin2di(v);
+        case SRC_LOGC3: return logc3_enc(v);
+        case SRC_SLOG3: case SRC_SLOG3_SG3: return slog3_enc(v);
+        case SRC_REC709: return g24_enc(v);
+        case SRC_LINEAR709: case SRC_ACESCG: return v;
+        default: break;
+    }
+    float t[4]; store4(t, v); for (int i = 0; i < 4; ++i) t[i] = srcEncode(s, t[i]);
+    return load4(t);
+}
 
 // ---------------------------------------------------------------- display encodings (input: display-linear, 1.0 = reference white)
-inline float srgb_enc(float l) {
-    l = l > 0 ? l : 0.0f;
-    return l <= 0.0031308f ? 12.92f * l : 1.055f * fastExp2(fastLog2(l) * (1.0f / 2.4f)) - 0.055f;
+template <class F> FILM_INLINE F srgb_enc(F l) {
+    l = vmax(l, F(0.0f));
+    return vselect(vgt(l, F(0.0031308f)), F(1.055f) * powPos(l, 1.0f / 2.4f) - F(0.055f), F(12.92f) * l);
 }
 inline float pq_enc(float nits) {
     const float m1 = 0.1593017578125f, m2 = 78.84375f, c1 = 0.8359375f, c2 = 18.8515625f, c3 = 18.6875f;

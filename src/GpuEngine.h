@@ -14,6 +14,7 @@
 
 namespace film { namespace gpu {
 
+static_assert(PI_HAL_F - PI_HAL_W == 3 * kHalLayers && kHalLayers == 4, "gpu/film_idx.h: halation layers");
 static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
 
 // ------------------------------------------------------------------ parameter block (see gpu/film_idx.h)
@@ -70,8 +71,13 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         const float bal[3] = {P.halR, P.halG, P.halB};
         const float at[3] = {1.0f, 0.10f + 0.5f * P.auraGreen, 0.03f};
         B[PI_HAL_LO] = lo; B[PI_HAL_HI] = lo + 3.0f;
-        float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul); (void)halRadMul;
+        float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
         B[PI_HAL_K] = kHalK * P.halStrength * gg.halStrength * pushHal * stockHalMul * halStrMul;
+        for (int j = 0; j < kHalLayers; ++j) {
+            const float s = kHalLayerMult[j] * (gg.halRadiusFrac * W * P.halRadius * halRadMul);
+            B[PI_HAL_F + j] = (float)blurDownFactor(s, s, W, H);
+            for (int c = 0; c < 3; ++c) B[PI_HAL_W + 3 * j + c] = B[PI_HAL_K] * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
+        }
         B[PI_AURA_K] = 0.10f * P.auraStrength * pushHal * stockHalMul;      // like the CPU engine: Remjet does not change the aura
         for (int c = 0; c < 3; ++c) {
             B[PI_AURA_T0 + c] = lerpf(1.0f, at[c], sat) * bal[c];
@@ -103,7 +109,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_MEAS] = n.meas ? 1.0f : 0.0f; B[PI_PHY_FOG] = n.fog; B[PI_PHY_NX0] = kMeasNegX0; B[PI_PHY_NDX] = kMeasNegDX;
         for (int k = 0; k < 18; ++k) B[PI_PHY_RPOLY + k] = n.rootPoly[k];
         for (int k = 0; k < 9; ++k) B[PI_PHY_NMIX + k] = n.mix[k];
-        if (n.meas) for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasNegN; ++i) B[PI_PHY_NCURVE + c * kMeasNegN + i] = n.curve(c)[i];
+        if (n.meas) for (int c = 0; c < 3; ++c) std::memcpy(&B[PI_PHY_NCURVE + c * 4 * kNegCells], n.cells(c), sizeof(n.pcell[c]));
         // print: correction, timing, lights, preflash, silver (Look-based engine: its print-film output on the reference negative)
         const PhysPrint pp = usesPhysicalFilm(P) ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
         B[PI_OUT_KIND] = (float)pp.kind; B[PI_LOOK_OUT] = (float)lookOutKind(P.printSystem);
@@ -116,7 +122,7 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         B[PI_PHY_PBLEACH] = pp.bleach; B[PI_PHY_REV] = pp.reversal ? 1.0f : 0.0f; B[PI_PHY_PMONO] = pp.mono ? 1.0f : 0.0f;
         for (int k = 0; k < 9; ++k) { B[PI_PHY_TMAT + k] = pp.T[k]; B[PI_PHY_Q + k] = pp.Q[k]; B[PI_PHY_M + k] = pp.M[k]; }
         B[PI_PHY_PX0] = kMeasPrintX0; B[PI_PHY_PDX] = kMeasPrintDX;
-        for (int c = 0; c < 3; ++c) for (int i = 0; i < kMeasPrintN; ++i) B[PI_PHY_PCURVE + c * kMeasPrintN + i] = pp.pr->curve[c][i];
+        for (int c = 0; c < 3; ++c) std::memcpy(&B[PI_PHY_PCURVE + c * 4 * kPrintCells], pp.prCell[c], sizeof(pp.prCell[c]));
     }
 
     {                                                                // grain
@@ -179,7 +185,10 @@ inline std::vector<float> makeDust(const Params& P, int W, int H) {
 class Renderer {
 public:
     explicit Renderer(Device& d) : dev_(d) {}
-    ~Renderer() { for (size_t i = 0; i < free_.size(); ++i) dev_.release(free_[i]); }
+    ~Renderer() {
+        for (size_t i = 0; i < free_.size(); ++i) dev_.release(free_[i]);
+        for (size_t i = 0; i < fir_.size(); ++i) dev_.release(fir_[i].b);
+    }
 
     // returns false if anything failed (caller falls back to the CPU engine)
     // CPU buffers in, CPU buffers out: upload, run on the device, download
@@ -276,16 +285,10 @@ public:
                 if (P.halStrength > 0.0f) {
                     float halRadMul, halStrMul; halationMods(P, halRadMul, halStrMul);
                     const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
-                    const float stkHal = P.mode == MODE_HG_ONLY ? 1.0f : stockRef.halMul;
-                    const float k = kHalK * P.halStrength * gg.halStrength * (1.0f + 0.25f * P.pushPull) * stkHal * halStrMul;
-                    const float sat = clampf(P.halSat, 0.0f, 2.0f), bal[3] = {P.halR, P.halG, P.halB};
-                    Lease layer(this, plane);
-                    for (int j = 0; j < kHalLayers; ++j) {
-                        blurFrom(H0.b, layer.b, kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr, W, H, true);
-                        float wj[3];
-                        for (int c = 0; c < 3; ++c) wj[c] = k * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
-                        K("k_hal_apply", N, {R.b, G.b, B.b, layer.b, H0.b, wj[0], wj[1], wj[2]});
-                    }
+                    Lease l0(this, 0), l1(this, 0), l2(this, 0), l3(this, 0);      // (weights and resolutions: buildBlock)
+                    Lease* layer[kHalLayers] = {&l0, &l1, &l2, &l3};
+                    for (int j = 0; j < kHalLayers; ++j) blurReduced(H0.b, *layer[j], kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr, W, H);
+                    K("k_hal_apply", N, {R.b, G.b, B.b, H0.b, l0.b, l1.b, l2.b, l3.b, mP.b});
                 }
                 if (P.auraStrength > 0.0f) {
                     const float Ra = 0.045f * W * P.auraSize;
@@ -438,7 +441,12 @@ private:
     // (the viewer switched resolution, a different timeline, a render finished) are given back to the GPU; before, every size
     // ever seen stayed allocated (about 1.5 GB per 8K size).
     static const unsigned kPoolFrames = 4;
-    void trimPool() { ++frame_; releaseIdle(kPoolFrames); }
+    void trimPool() {
+        ++frame_; releaseIdle(kPoolFrames);
+        size_t k = 0;                                 // weight tables not used for a while (a keyframed radius makes new ones)
+        for (size_t i = 0; i < fir_.size(); ++i) { if (frame_ - fir_[i].used > 60) dev_.release(fir_[i].b); else fir_[k++] = fir_[i]; }
+        fir_.resize(k);
+    }
     void releaseIdle(unsigned age) {
         size_t k = 0;
         for (size_t i = 0; i < free_.size(); ++i) {
@@ -464,39 +472,56 @@ private:
         return std::max(1, std::min(64, std::min(bySize, byPar)));
     }
 public:
-    // radii up to this use the direct per-pixel box kernels (k_boxHd / k_boxVd); larger ones the sliding window (tests lower it
-    // to check the sliding-window kernels on every blur)
-    static int& directBoxMax() { static int r = 12; return r; }
+    // radii up to this use one weighted sum per axis (k_firH / k_firV); larger ones three sliding-window passes (tests lower it
+    // to check the sliding-window kernels on every blur). On planes of reduced resolution, which have few pixels, up to twice this.
+    static int& firBoxMax() { static int r = 12; return r; }
 private:
 
-    // Box-blur passes src -> dst (same radius logic and pass order as boxPasses() on the CPU). The passes alternate between dst
-    // and tmp so the last one lands in dst; src is only read (it may also be dst). Radii may be fractional (fx, fy > 0): grain
-    // with the Size slider; everything else passes 0.
-    void blurCoreR(Buf src, Buf dst, Buf tmp, int rx, float fx, int ry, float fy, int W, int H) {
+    // Weight table of Blur.h makeBoxFir on the device. Uploaded when a radius is new and kept: the radii of a frame seldom change.
+    struct FirTable { int r; float f, gain; Buf b; unsigned used; };
+    Buf firTable(int r, float f, float gain) {
+        for (size_t i = 0; i < fir_.size(); ++i)
+            if (fir_[i].r == r && fir_[i].f == f && fir_[i].gain == gain) { fir_[i].used = frame_; return fir_[i].b; }
+        const BoxFir k = makeBoxFir(r, f, gain);
+        FirTable t; t.r = r; t.f = f; t.gain = gain; t.used = frame_;
+        t.b = dev_.alloc(k.w.size() * sizeof(float));
+        if (!t.b.h || !dev_.write(t.b, k.w.data(), k.w.size() * sizeof(float))) { if (t.b.h) dev_.release(t.b); fail_ = true; return Buf(); }
+        fir_.push_back(t);
+        return t.b;
+    }
+
+    // The 3-pass box blur of both axes times gain, src -> dst (the result of boxPasses() on the CPU). The passes alternate between
+    // dst and tmp so the last one lands in dst; src is only read (it may also be dst). Radii may be fractional (fx, fy > 0).
+    void blurCoreR(Buf src, Buf dst, Buf tmp, int rx, float fx, int ry, float fy, int W, int H, float gain = 1.0f, bool reduced = false) {
         const bool hx = rx > 0 || fx > 0.0f, hy = ry > 0 || fy > 0.0f;
-        const int k = 3 * ((hx ? 1 : 0) + (hy ? 1 : 0));
-        if (k == 0) { if (src.h != dst.h) K("k_copy", (size_t)W * H, {dst, src}); return; }
+        const int most = reduced ? 2 * firBoxMax() : firBoxMax();
+        const bool firX = hx && rx <= most && W >= 2 * boxFirReach(rx, fx) + 1, firY = hy && ry <= most && H >= 2 * boxFirReach(ry, fy) + 1;
+        const int nx = !hx ? 0 : (firX ? 1 : 3), ny = !hy ? 0 : (firY ? 1 : 3), k = nx + ny;
+        const size_t N = (size_t)W * H;
+        if (k == 0) { if (src.h != dst.h) K("k_copy", N, {dst, src}); if (gain != 1.0f) K("k_scale", N, {dst, gain}); return; }
         const bool copyBack = src.h == dst.h && (k & 1);      // in place, odd number of passes: finish in tmp and copy once
+        const float gx = firX ? gain : 1.0f, gy = firX ? 1.0f : gain;      // the gain is folded into a weight table
         Buf cur = src;
         for (int i = 1; i <= k; ++i) {
             const Buf out = copyBack ? ((i & 1) ? tmp : dst) : (((k - i) & 1) ? tmp : dst);
-            if (hx && (!hy || (i & 1))) {
-                if (rx <= directBoxMax()) K("k_boxHd", (size_t)W * H, {cur, out, W, H, rx, fx});
+            if (i <= nx) {
+                if (firX) K("k_firH", N, {cur, out, firTable(rx, fx, gx), W, H, boxFirReach(rx, fx)});
                 else { const int sg = pickSegs(W, H, rx); K("k_boxH", (size_t)H * sg, {cur, out, W, H, rx, fx, sg}); }
             } else {
-                if (ry <= directBoxMax()) K("k_boxVd", (size_t)W * H, {cur, out, W, H, ry, fy});
+                if (firY) K("k_firV", N, {cur, out, firTable(ry, fy, gy), W, H, boxFirReach(ry, fy)});
                 else { const int sg = pickSegs(H, W, ry); K("k_boxV", (size_t)W * sg, {cur, out, W, H, ry, fy, sg}); }
             }
             cur = out;
         }
-        if (copyBack) K("k_copy", (size_t)W * H, {dst, tmp});
+        if (copyBack) K("k_copy", N, {dst, tmp});
+        if (gain != 1.0f && !firX && !firY) K("k_scale", N, {dst, gain});
     }
 
-    void blurCore(Buf src, Buf dst, Buf tmp, float sx, float sy, int W, int H) {
+    void blurCore(Buf src, Buf dst, Buf tmp, float sx, float sy, int W, int H, float gain = 1.0f, bool reduced = false) {
         int rx = boxRadius(sx), ry = boxRadius(sy);
         if (rx > W - 1) rx = W - 1;
         if (ry > H - 1) ry = H - 1;
-        blurCoreR(src, dst, tmp, rx, 0.0f, ry, 0.0f, W, H);
+        blurCoreR(src, dst, tmp, rx, 0.0f, ry, 0.0f, W, H, gain, reduced);
     }
 
     // src -> dst (src may be dst; src is only read, so one source plane feeds several layers without being copied first).
@@ -509,22 +534,28 @@ private:
             blurCore(src, dst, t.b, sx, sy, W, H);
             return;
         }
-        const int w = (W + f - 1) / f, h = (H + f - 1) / f;
-        Lease sm(this, (size_t)w * h * sizeof(float)), sm2(this, (size_t)w * h * sizeof(float));
-        K("k_down", (size_t)w * h, {src, sm.b, W, H, w, h, f});
-        blurCore(sm.b, sm.b, sm2.b, sx / (float)f, sy / (float)f, w, h);
-        K("k_up", (size_t)W * H, {sm.b, dst, W, H, w, h, f});
+        Lease sm(this, 0);
+        blurReduced(src, sm, sx, sy, W, H);
+        K("k_up", (size_t)W * H, {sm.b, dst, W, H, f});
     }
-    void blur(Lease& a, float sx, float sy, int W, int H, bool allowDown = false) { blurFrom(a.b, a.b, sx, sy, W, H, allowDown); }
+    // the same, left at the reduced resolution blurDownFactor() picks (the CPU's gaussReduced): out gets a buffer of that size
+    void blurReduced(Buf src, Lease& out, float sx, float sy, int W, int H) {
+        const int f = blurDownFactor(sx, sy, W, H), w = (W + f - 1) / f, h = (H + f - 1) / f;
+        const size_t bytes = (size_t)w * h * sizeof(float);
+        out.reset(bytes);
+        Lease t(this, bytes);
+        if (f == 1) { blurCore(src, out.b, t.b, sx, sy, W, H); return; }
+        K("k_down", (size_t)w * h, {src, out.b, W, H, w, h, f});
+        blurCore(out.b, out.b, t.b, sx / (float)f, sy / (float)f, w, h, 1.0f, true);
+    }
 
     // white noise -> blur -> analytic gain back to unit variance (no read-back, so the GPU queue never stalls)
     void noise(Lease& out, uint32_t seedStatic, uint32_t seedFrame, float rough, float sx, float sy, int W, int H) {
         const size_t N = (size_t)W * H;
         const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
         K("k_noise", N, {out.b, (unsigned)seedStatic, (unsigned)seedFrame, a, b});
-        blur(out, sx, sy, W, H);
-        const float g = noiseGain(sx, sy, W, H);
-        if (g != 1.0f) K("k_scale", N, {out.b, g});
+        Lease t(this, N * sizeof(float));
+        blurCore(out.b, out.b, t.b, sx, sy, W, H, noiseGain(sx, sy, W, H));
     }
 
     // same as noise(), blurred with real-valued box radii (grain with the Size slider)
@@ -534,12 +565,10 @@ private:
         K("k_noise", N, {out.b, (unsigned)seedStatic, (unsigned)seedFrame, a, b});
         int rx, ry; float fx, fy;
         splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
-        if (rx > 0 || fx > 0.0f || ry > 0 || fy > 0.0f) {
+        {
             Lease t(this, N * sizeof(float));
-            blurCoreR(out.b, out.b, t.b, rx, fx, ry, fy, W, H);
+            blurCoreR(out.b, out.b, t.b, rx, fx, ry, fy, W, H, noiseGainF(rx, fx, ry, fy));
         }
-        const float g = noiseGainF(rx, fx, ry, fy);
-        if (g != 1.0f) K("k_scale", N, {out.b, g});
         if (shape > 0.0f) {      // edge boost: out = (out * (1 + shape) - shape * blur2(out)) * gain  (same order as the CPU)
             int sx, sy; float gx, gy;
             splitRadius(grainEdgeRadius(rrx), W, sx, gx); splitRadius(grainEdgeRadius(rry), H, sy, gy);
@@ -552,6 +581,7 @@ private:
 
     Device& dev_;
     std::vector<Buf> free_;
+    std::vector<FirTable> fir_;
     std::vector<unsigned> used_;   // frame_ at which each free buffer was last returned
     unsigned frame_ = 0;
     bool fail_ = false;

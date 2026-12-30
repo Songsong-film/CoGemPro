@@ -3,6 +3,12 @@
 #include <cstdint>
 #include <cstring>
 
+// No fused multiply-add behind our back: clang (macOS on Apple silicon) fuses a * b + c in plain float code but not across the
+// four-pixel operators of Simd.h, so one pixel at a time and four at a time would round differently.
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #if defined(_MSC_VER)
 #define FILM_INLINE __forceinline
 #elif defined(__GNUC__) || defined(__clang__)

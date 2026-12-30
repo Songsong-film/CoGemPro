@@ -175,13 +175,13 @@ int main() {
         if (!dev.hasKernel(film::gpu::kKernelNames[i])) { std::printf("kernel missing in emulation: %s\n", film::gpu::kKernelNames[i]); ++fails; }
 
     // small image: every case; larger image: first cases and the grain Size cases (multi-segment blur kernels, fractional box radius)
-    // third pass: the small image again with every blur on the sliding-window kernels (radii above directBoxMax() use them)
+    // third pass: the small image again with every blur on the sliding-window kernels (radii above firBoxMax() use them)
     const int sizes[3][2] = {{192, 108}, {1280, 720}, {192, 108}};
     for (int si = 0; si < 3; ++si)
     for (size_t ci = 0; ci < cases.size(); ++ci) {
         if (si == 1 && ci >= 4 && std::strncmp(cases[ci].name.c_str(), "grain S", 7) != 0 &&
             std::strncmp(cases[ci].name.c_str(), "Physical 1.4", 12) != 0) continue;   // large image: first cases, grain Size, physical 1.4.0
-        film::gpu::Renderer::directBoxMax() = si == 2 ? -1 : 12;
+        film::gpu::Renderer::firBoxMax() = si == 2 ? -1 : 12;
         const int W = sizes[si][0], H = sizes[si][1];
         Params p = cases[ci].p;
         std::vector<float> src, cpu((size_t)W * H * 4), gpuOut((size_t)W * H * 4, -9.f);
@@ -195,7 +195,7 @@ int main() {
         std::printf("%-40s %dx%d%s  max diff %.2e  mean %.2e  %s\n", cases[ci].name.c_str(), W, H, si == 2 ? " sliding" : "", maxd, sum / cpu.size(), good ? "OK" : "FAIL");
         if (!good) ++fails;
     }
-    film::gpu::Renderer::directBoxMax() = 12;
+    film::gpu::Renderer::firBoxMax() = 12;
     {   // NaN / infinite input pixels: the GPU cleans them like the CPU (no NaN streaks along the blurs, no table index out of range)
         bool ok = true; double maxd = 0;
         for (int v = 0; v < 4; ++v) {
