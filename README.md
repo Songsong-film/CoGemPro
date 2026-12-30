@@ -67,7 +67,9 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 
 **필름 데이터 다시 만들기(1.4.0)**: `src/FilmProfiles.h`는 손으로 고치지 않고 `tools/filmdata/`에서 만듭니다. 데이터시트 PDF(주소는 `tools/filmdata/sources.py`)를 한 폴더에 받은 뒤 `pip install pymupdf colour-science scipy pillow` → `python3 -I tools/filmdata/extract.py <PDF 폴더>`(곡선 추출, `tools/filmdata/data/*.json`) → `python3 -I tools/filmdata/gen.py`(행렬 계산과 헤더 생성). 새 스톡은 `sources.py`에 차트 위치를, `stocks.py`에 스톡 이름과 광원을 넣습니다.
 
-**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/UiState.h`(메뉴에 따른 컨트롤 활성·숨김 규칙), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tests/`, `installer/`, `docs/`.
+**사용자 설명서 PDF 다시 만들기**: `docs/USER_GUIDE.md`를 고친 뒤 `python3 tools/docs/build_guide.py`(`pip install markdown`과 Chromium 필요). 엔진이나 룩이 바뀌어 그림이 달라지면 먼저 `python3 tools/docs/figures.py`를 실행합니다.
+
+**주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/UiState.h`(메뉴에 따른 컨트롤 활성·숨김 규칙), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tools/docs/`(설명서 그림과 PDF), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
 ### 다음 버전
@@ -78,6 +80,7 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 - **실측 Push/Pull 7종**: Tri-X 400, T-Max 100, T-Max 400, T-Max P3200, Neopan 400, Fomapan 400, Portra 800은 Physical density 엔진의 Push/Pull이 모든 스톡에 같은 공식 대신 데이터시트의 현상 시간별 곡선을 따릅니다. 예를 들어 Portra 800의 +1은 회색을 0.46에서 0.68로 올립니다(공통 공식은 0.59). 나머지 스톡은 시트에 시간별 곡선이 없어 공통 공식을 그대로 씁니다.
   - 추정이 들어간 부분: T-Max 100의 현상 시간(PDF에서 숫자를 읽을 수 없어 곡선의 대비로 계산), Fomapan 400의 증감 시간(시트에 없어 Kodak 흑백의 중간값), P3200의 +2(차트 범위 밖), Neopan 400과 Portra 800의 Pull(Push 쪽 변화를 반대로 적용, Portra 800은 색이 생기지 않게 세 층의 평균 변화를 씀).
   - Portra 800을 Push하면 회색 근처의 어두운 톤에 약한 자주빛이 돕니다. Kodak의 Push 1과 Push 2 차트에서 초록 층의 농도가 빨강과 파랑 층보다 덜 늘기 때문이며, 필름의 특성으로 보고 남겼습니다.
+- **사용자 설명서 새로 정리**: `docs/USER_GUIDE.md`를 1부(처음 시작하기: 설치, Source / Output 고르기, 룩 비교 그림, 자주 쓰는 조절, 문제 해결)와 2부(모든 기능)로 나누고, PDF를 1.5.0 기준으로 다시 만들었습니다(1.4.1 PDF는 삭제). 메뉴와 맞지 않던 내용(룩 표의 위브와 먼지, Print Contrast가 켜지는 조건, 빠진 범위)을 `src/ParamTable.h`와 대조해 고쳤습니다. 그림과 PDF는 `tools/docs/`의 스크립트로 다시 만듭니다.
 - **데이터시트 스톡 7종 추가(35 → 42종)**: Fuji Astia 100F, Pro 160NS, C200, Reala 100, Neopan 400, Kodak T-Max P3200, Fomapan 400이 Physical density 엔진에서 프리셋 대신 제조사 시트의 감광곡선과 분광 감도를 씁니다. Velvia 100과 Superia 400의 MTF도 빌린 값 대신 자기 차트(Fujifilm Professional Data Guide AF3-207U)를 씁니다.
   - 추정이 들어간 부분: Fomapan 400의 분광 감도(시트의 축에 눈금이 없어 텅스텐 웨지 스펙트로그램으로 읽음), Neopan 400과 Fomapan 400의 MTF(차트가 없어 Tri-X에서 빌림), 컬러 네거티브 3종의 단일 염료 모양(다른 스톡처럼 5219에서 빌림).
 - **데이터시트 곡선 전수 점검과 수정**: 기존 35종과 프린트 3종의 저장된 곡선을 원본 차트 위에 겹쳐 확인하고(`tools/filmdata/overlay.py`), 회색 위치를 ISO 감도 정의와 비교했습니다. 잘못 읽은 곳을 고쳤습니다.
