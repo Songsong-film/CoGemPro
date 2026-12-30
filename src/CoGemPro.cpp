@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstring>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 
 #include "ofxsImageEffect.h"
@@ -85,7 +86,7 @@ public:
         dstClip_ = fetchClip(kOfxImageEffectOutputClipName);
         srcClip_ = fetchClip(kOfxImageEffectSimpleSourceClipName);
         params_.fetch(*this);
-        lastLook_ = params_.choice("lookPreset");                // the Look that is already applied (saved project / new instance)
+        lastLook_ = valuesLook_ = params_.choice("lookPreset");  // the Look that is already applied (saved project / new instance)
         if (lastLook_ == 0 && isNewInstance()) startOnDefaultLook();
         updateEnabled();
     }
@@ -216,6 +217,11 @@ public:
         if (idx <= 0 || idx >= film::kNumLooks) return;
         applyingLook_ = true;                                    // the host may report each value set here: update the controls once, at the end
         try {
+            film::forLookLeftovers(valuesLook_, idx, [&](const char* name, double was, double def) {   // only what the user left as the old Look set it
+                const ParamHandles::Item& it = params_.find(name);
+                if (it.param->getNumKeys() == 0 && std::fabs(it.get() - was) < 1e-6) it.set(def);
+            });
+            valuesLook_ = idx;
             for (const film::LookSet* s = film::kLooks[idx]; s && s->name; ++s) {
                 const ParamHandles::Item& it = params_.find(film::lookParamName(s->name));      // a Look names the stock / source by the engine's number
                 if (it.param->getNumKeys() == 0) it.set(film::lookParamValue(s->name, s->v));
@@ -317,6 +323,7 @@ private:
     std::vector<film::ParamUi> shown_;   // what updateEnabled() last wrote, in the order of params_.all()
     bool applyingLook_ = false;
     int lastLook_ = 0;                   // Look menu value that is currently applied
+    int valuesLook_ = 0;                 // the Look whose values were written last; stays when a new Stock turns the menu to Custom
 };
 
 // ---------------------------------------------------------------- factory

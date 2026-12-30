@@ -432,6 +432,22 @@ inline double lookParamValue(const char* name, double v) {
     return v;
 }
 
+// Going from Look `prev` to Look `next`: calls reset(parameter, value of prev, default) for every value that prev set and next does not
+// set. The film Looks set fewer controls than the original ones, so without this the exposure, colour temperature, bloom ... of the
+// Look that was left stayed on. The caller puts back the default only where the value is still the one prev wrote, so what the user
+// changed by hand is kept.
+template <class Reset> void forLookLeftovers(int prev, int next, Reset reset) {
+    if (prev <= 0 || prev >= kNumLooks || next <= 0 || next >= kNumLooks || prev == next) return;
+    for (const LookSet* s = kLooks[prev]; s->name; ++s) {
+        bool set = false;
+        for (const LookSet* n = kLooks[next]; n->name && !set; ++n) set = !std::strcmp(n->name, s->name);
+        if (set) continue;
+        const char* name = lookParamName(s->name);
+        for (size_t i = 0; i < kNumDefs; ++i)
+            if (!std::strcmp(kDefs[i].name, name)) { reset(name, lookParamValue(s->name, s->v), kDefs[i].def); break; }
+    }
+}
+
 // Does a user edit of this parameter turn the Look menu to Custom?
 // 1.4.1: only a change of the Negative Stock leaves the Look (the menu turns to Custom). Every other control is a fine-tune of the
 // chosen Look and keeps its name.

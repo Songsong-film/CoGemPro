@@ -267,7 +267,12 @@ public:
             if (P.fineDetail != 0.0f || P.coarseDetail != 0.0f) {
                 Lease Lg(this, plane), Bf(this, plane), Bc(this, plane);
                 K("k_logluma", N, {R.b, G.b, B.b, Lg.b});
-                if (P.fineDetail != 0.0f) blurFrom(Lg.b, Bf.b, 0.8f * P.fineSize * scale, 0.8f * P.fineSize * scale, W, H);
+                if (P.fineDetail != 0.0f) {
+                    int rx, ry; float fx, fy;
+                    fineDetailRadius(P.fineSize, W, W, rx, fx); fineDetailRadius(P.fineSize, W, H, ry, fy);
+                    Lease t(this, plane);
+                    blurCoreR(Lg.b, Bf.b, t.b, rx, fx, ry, fy, W, H);
+                }
                 if (P.coarseDetail != 0.0f) blurFrom(Lg.b, Bc.b, 8.0f * P.coarseSize * scale, 8.0f * P.coarseSize * scale, W, H, true);
                 K("k_acut_apply", N, {R.b, G.b, B.b, Lg.b, Bf.b, Bc.b, mP.b});
             }
