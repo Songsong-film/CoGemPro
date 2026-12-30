@@ -1192,7 +1192,8 @@ int main(int argc, char** argv) {
             if (!okp) std::printf("  Output / Use GPU not read (display %d, useGpu %d)\n", q.display, (int)q.useGpu);
             ok &= okp;
         }
-        // reference: the blur as it was (every pass copied back into the plane; clamped indices on every pixel)
+        // reference: the blur as defined (three box passes per axis, one after the other, clamped indices on every pixel). The engine
+        // computes the same sums in another order (one weighted sum or a cascade of running sums), so it may differ by rounding only.
         auto refBoxH = [](const float* in, float* out, int W, int H, int r, float fr) {
             const float inv = 1.0f / ((float)(2 * r + 1) + 2.0f * fr);
             for (int y = 0; y < H; ++y) {
@@ -1212,12 +1213,18 @@ int main(int argc, char** argv) {
             std::vector<float> t(a.size());
             for (int p = 0; p < 3; ++p) {
                 if (rx > 0 || fx > 0.0f) { refBoxH(a.data(), t.data(), W, H, rx, fx); a = t; }
-                if (ry > 0 || fy > 0.0f) { film::boxV(a.data(), t.data(), W, H, ry, fy); a = t; }
+                if (ry > 0 || fy > 0.0f) {
+                    std::vector<float> tr(a.size()), tb(a.size());
+                    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) tr[(size_t)x * H + y] = a[(size_t)y * W + x];
+                    refBoxH(tr.data(), tb.data(), H, W, ry, fy);
+                    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) a[(size_t)y * W + x] = tb[(size_t)x * H + y];
+                }
             }
         };
         struct BC { int W, H, rx; float fx; int ry; float fy; };
         const BC bcs[] = {{97, 61, 3, 0.0f, 2, 0.0f}, {97, 61, 4, 0.0f, 0, 0.0f}, {97, 61, 0, 0.0f, 5, 0.0f}, {64, 40, 2, 0.37f, 1, 0.81f},
-                          {64, 40, 0, 0.5f, 0, 0.0f}, {9, 7, 8, 0.0f, 6, 0.0f}, {9, 7, 3, 0.6f, 2, 0.2f}, {33, 20, 0, 0.0f, 0, 0.0f}, {200, 3, 40, 0.25f, 2, 0.0f}};
+                          {64, 40, 0, 0.5f, 0, 0.0f}, {9, 7, 8, 0.0f, 6, 0.0f}, {9, 7, 3, 0.6f, 2, 0.2f}, {33, 20, 0, 0.0f, 0, 0.0f}, {200, 3, 40, 0.25f, 2, 0.0f},
+                          {601, 90, 1, 0.0f, 4, 0.9f}, {601, 90, 20, 0.25f, 13, 0.0f}, {601, 90, 150, 0.0f, 60, 0.5f}, {13, 13, 4, 0.0f, 3, 0.99f}, {27, 25, 4, 0.0f, 4, 0.0f}};
         int bad = 0;
         for (const BC& c : bcs) {
             const size_t n = (size_t)c.W * c.H;
@@ -1227,8 +1234,10 @@ int main(int argc, char** argv) {
             inplace = src; film::boxPasses(inplace.data(), inplace.data(), tmp.data(), c.W, c.H, c.rx, c.fx, c.ry, c.fy);
             const std::vector<float> keep = src;
             film::boxPasses(src.data(), dstv.data(), tmp.data(), c.W, c.H, c.rx, c.fx, c.ry, c.fy);
-            if (std::memcmp(ref.data(), inplace.data(), n * 4) || std::memcmp(ref.data(), dstv.data(), n * 4) || std::memcmp(keep.data(), src.data(), n * 4)) {
-                ++bad; std::printf("  blur %dx%d r %d+%.2f / %d+%.2f differs from the old blur\n", c.W, c.H, c.rx, c.fx, c.ry, c.fy);
+            float worst = 0.0f;                                        // (samples up to about 9)
+            for (size_t i = 0; i < n; ++i) worst = std::max(worst, std::fabs(ref[i] - dstv[i]));
+            if (!(worst < 6e-6f) || std::memcmp(inplace.data(), dstv.data(), n * 4) || std::memcmp(keep.data(), src.data(), n * 4)) {
+                ++bad; std::printf("  blur %dx%d r %d+%.2f / %d+%.2f differs from three box passes by %.2e\n", c.W, c.H, c.rx, c.fx, c.ry, c.fy, worst);
             }
         }
         {   // the reduced-resolution blur read from a separate source = the old in-place version on a copy
@@ -1262,8 +1271,24 @@ int main(int argc, char** argv) {
                 if (std::memcmp(c, r, sizeof(c))) { ++bad; std::printf("  gamut compression differs (amount %.3f)\n", amt); break; }
             }
         }
+        {   // four pixels at a time = one pixel at a time, in every lane (row ends and thread bands must not show)
+            float wl = 0.0f, we = 0.0f; int lanes = 0;
+            for (int k = 0; k < 4000; ++k) {
+                float a[4], b[4], u[4];
+                for (int j = 0; j < 4; ++j) { a[j] = std::exp2(-24.0f + 40.0f * film::u01(film::hash32(k * 4u + j))); b[j] = -30.0f + 60.0f * film::u01(film::hash32(k * 4u + j + 90000u)); }
+                film::store4(u, film::vlog2(film::load4(a)));
+                for (int j = 0; j < 4; ++j) { const float v = film::vlog2(a[j]); lanes += std::memcmp(&v, &u[j], 4) != 0; wl = std::max(wl, std::fabs(v - std::log2(a[j]))); }
+                film::store4(u, film::vexp2(film::load4(b)));
+                for (int j = 0; j < 4; ++j) { const float v = film::vexp2(b[j]); lanes += std::memcmp(&v, &u[j], 4) != 0; we = std::max(we, std::fabs(v / std::exp2(b[j]) - 1.0f)); }
+                for (int o = 0; o < 6; ++o) {
+                    film::store4(u, film::srcEncode(o, film::load4(a)));
+                    for (int j = 0; j < 4; ++j) { const float v = film::srcEncode(o, a[j]); lanes += std::memcmp(&v, &u[j], 4) != 0; }
+                }
+            }
+            if (lanes || !(wl < 1e-5f) || !(we < 1e-5f)) { ++bad; std::printf("  four at a time: %d lanes differ, log2 error %.2e, exp2 error %.2e\n", lanes, wl, we); }
+        }
         ok &= bad == 0;
-        std::printf("review fixes: Output / Use GPU read, copy-free blur = old blur (%d cases), per-frame gamut scale identical %s\n",
+        std::printf("review fixes: Output / Use GPU read, blur = three box passes (%d cases), 4 pixels at a time = 1, per-frame gamut scale identical %s\n",
                     (int)(sizeof(bcs) / sizeof(bcs[0])) + 4, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }

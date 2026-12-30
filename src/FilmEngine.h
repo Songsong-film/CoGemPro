@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <new>
 #include <utility>
 #include "Params.h"
@@ -26,13 +27,14 @@ inline float smooth01(float a, float b, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-inline float luma3(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+template <class F> FILM_INLINE F luma3(const F* c) { return F(0.2126f) * c[0] + F(0.7152f) * c[1] + F(0.0722f) * c[2]; }
 // A decoded input value made safe for the blurs. A NaN or infinite pixel from the host (another node, a damaged file) used to
 // spread through the running sums of every blur after it (halation, bloom, grain, acutance): one bad pixel turned the rest of its
 // line segment into NaN, i.e. a black or white streak. NaN -> 0, +-Inf and anything beyond +-65504 -> +-65504. Same in film_kernels.cl.
 inline float finiteIn(float v) { return v == v ? (v < -65504.0f ? -65504.0f : (v > 65504.0f ? 65504.0f : v)) : 0.0f; }
-inline float stopsOf(float lin) { return fastLog2(lin > 1e-6f ? lin : 1e-6f) + 2.47393119f; }
-inline float fromStops(float x) { return 0.18f * fastExp2(x); }
+FILM_INLINE F4 finiteIn(F4 v) { return vselect(vgt(vabs(v), F4(-1.0f)), vclamp(v, F4(-65504.0f), F4(65504.0f)), F4(0.0f)); }   // (a comparison with NaN is false)
+template <class F> FILM_INLINE F stopsOf(F lin) { return vlog2(vmax(lin, F(1e-6f))) + F(2.47393119f); }
+template <class F> FILM_INLINE F fromStops(F x) { return F(0.18f) * vexp2(x); }
 
 // ------------------------------------------------------------------ random
 inline uint32_t hash32(uint32_t x) {
@@ -46,6 +48,16 @@ inline float gaussHash(uint32_t seed, uint32_t idx) {
     const uint32_t h2 = hash32(h1 + 0x9e3779b9u);
     const float s = (float)(h1 & 0xFFFFu) + (float)(h1 >> 16) + (float)(h2 & 0xFFFFu) + (float)(h2 >> 16);
     return (s * (1.0f / 65536.0f) - 2.0f) * 1.7320508f;
+}
+// the same for pixels idx .. idx + 3
+FILM_INLINE U4 hash32(U4 x) {
+    x = x ^ shr4(x, 16); x = x * U4(0x7feb352dU); x = x ^ shr4(x, 15); x = x * U4(0x846ca68bU); return x ^ shr4(x, 16);
+}
+FILM_INLINE F4 gaussHash4(uint32_t seed, uint32_t idx) {
+    const U4 h1 = hash32(U4(seed) ^ hash32(ramp4(idx) * U4(2654435761u) + U4(0x9e3779b9u)));
+    const U4 h2 = hash32(h1 + U4(0x9e3779b9u));
+    const F4 s = toFloat4(h1 & U4(0xFFFFu)) + toFloat4(shr4(h1, 16)) + toFloat4(h2 & U4(0xFFFFu)) + toFloat4(shr4(h2, 16));
+    return (s * F4(1.0f / 65536.0f) - F4(2.0f)) * F4(1.7320508f);
 }
 inline float hash1f(double n) { double s = std::sin(n) * 43758.5453; return (float)(s - std::floor(s)); }
 inline float vnoise(double t, double seed) {
@@ -146,22 +158,26 @@ static const Stock kStocks[] = {
 static const int kNumStocks = (int)(sizeof(kStocks) / sizeof(kStocks[0]));
 // Chroma scale for a stock's saturation compression: 1 for neutrals, falling as the colour gets more saturated (relative
 // saturation (max - min) / max, limited to 2 for out-of-gamut colours). Same formula in film_kernels.cl.
-inline float satCompFactor(float r, float g, float b, float k) {
-    const float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b));
-    const float s = std::min((mx - mn) / std::max(mx, 1e-4f), 2.0f);
-    return 1.0f / (1.0f + k * s);
+template <class F>
+FILM_INLINE F satCompFactor(F r, F g, F b, float k) {
+    const F mx = vmax(r, vmax(g, b)), mn = vmin(r, vmin(g, b));
+    const F s = vmin((mx - mn) / vmax(mx, F(1e-4f)), F(2.0f));
+    return F(1.0f) / (F(1.0f) + F(k) * s);
 }
 // Keeps every channel of the negative above a small fraction of the brightest one. A stock's saturation / colour matrix could push
 // a channel of a saturated colour below zero; the print then held that channel at black at any exposure, so bright saturated
 // colours never rolled off towards white (pure blue did not get brighter at all) and Negative mode wrote values down to -221.
 // Ratios above t are untouched; below, they ease smoothly (C1) to a floor of t * fl. Same formula in film_kernels.cl.
-inline void chromaFloor(float* c) {
-    const float m = std::max(c[0], std::max(c[1], c[2]));
-    if (!(m > 1e-8f)) return;
+template <class F>
+FILM_INLINE void chromaFloor(F* c) {
     const float t = 0.03f, fl = 0.3f;
+    const F m = vmax(c[0], vmax(c[1], c[2])), one(1.0f);
+    const F mt = vselect(vgt(m, F(1e-8f)), m * F(t), F(0.0f));       // 0: nothing is below it but black, which stays
+    if (!vany(vgt(mt, vmin(c[0], vmin(c[1], c[2]))))) return;
+    const F im = one / vmax(mt, F(1e-12f));
     for (int k = 0; k < 3; ++k) {
-        const float u = c[k] / (m * t);
-        if (u < 1.0f) c[k] = m * t * (fl + (1.0f - fl) * std::exp((u - 1.0f) / (1.0f - fl)));
+        const F low = mt * (F(fl) + F(1.0f - fl) * vexp((c[k] * im - one) * F(1.0f / (1.0f - fl))));
+        c[k] = vselect(vgt(vmin(mt - c[k], mt), F(0.0f)), low, c[k]);
     }
 }
 // the physical print of one pixel's negative transmission, for the selected stock (P.negStock)
@@ -198,8 +214,14 @@ inline float halSource(float r, float g, float b, float lo) {
     const float l = kHalSrcW[0] * r + kHalSrcW[1] * g + kHalSrcW[2] * b;
     return l > 0.0f ? l * smooth01(lo, lo + 3.0f, stopsOf(l)) : 0.0f;
 }
+// four pixels: l * smooth01(lo, hi, stopsOf(l)), 0 for l <= 0
+FILM_INLINE F4 highlight4(F4 l, float lo, float hi) {
+    const F4 t = vclamp((stopsOf(l) - F4(lo)) * F4(1.0f / (hi - lo)), F4(0.0f), F4(1.0f));
+    return vmax(l, F4(0.0f)) * (t * t * (F4(3.0f) - F4(2.0f) * t));
+}
 // add d to v; a negative d never takes the value below zero
 inline float halAdd(float v, float d) { return d < 0.0f ? std::min(v, std::max(v + d, 0.0f)) : v + d; }
+FILM_INLINE F4 halAdd4(F4 v, F4 d, float sign) { return sign < 0.0f ? vmin(v, vmax(v + d, F4(0.0f))) : v + d; }   // sign: d's
 // halRadiusFrac: halation radius as a fraction of the image width
 static const Gauge kGauge[kNumGauges] = {   // 8mm, 16mm, Super 35, full-frame 35, 65mm
     {0.0054f, 1.60f, 0.34f, 2.4f},
@@ -492,61 +514,66 @@ template <class T> struct NoInitAlloc : std::allocator<T> {
 };
 typedef std::vector<float, NoInitAlloc<float> > Plane;
 
-// white noise -> blurred -> normalised to unit RMS
+// White noise -> blurred -> times gain, into out. Small radii: each row of noise is made, blurred and written in one go; the plane
+// is only written once. tmp: a plane of the same size.
+inline void noiseField(Plane& out, Plane& tmp, int W, int H, uint32_t seedStatic, uint32_t seedFrame, float rough,
+                       int rx, float fx, int ry, float fy, float gain) {
+    const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
+    auto noiseRow = [=](int y, float* o, float g) {
+        const uint32_t i0 = (uint32_t)((size_t)y * W);
+        const F4 ag(a * g), bg(b * g);
+        if (a == 0.0f) forFours(0, (size_t)W, [&](size_t x, int n) { storeN(o + x, bg * gaussHash4(seedFrame, i0 + (uint32_t)x), n); });
+        else forFours(0, (size_t)W, [&](size_t x, int n) { storeN(o + x, ag * gaussHash4(seedStatic, i0 + (uint32_t)x) + bg * gaussHash4(seedFrame, i0 + (uint32_t)x), n); });
+    };
+    if (boxUsesFir(rx, fx, W) && boxUsesFir(ry, fy, H)) {
+        const BoxFir kx = makeBoxFir(rx, fx, gain), ky = makeBoxFir(ry, fy);
+        const float g = kx.m > 0 ? 1.0f : gain;                  // the gain goes with the horizontal weights
+        firBlur([&](int y, float* buf) -> const float* { noiseRow(y, buf, g); return buf; }, out.data(), W, H, kx, ky);
+        return;
+    }
+    parallelFor((size_t)H, [&](size_t y0, size_t y1) { for (size_t y = y0; y < y1; ++y) noiseRow((int)y, &out[y * (size_t)W], gain); }, 16);
+    boxPasses(out.data(), out.data(), tmp.data(), W, H, rx, fx, ry, fy);
+}
+// unit-RMS noise blurred with the whole-number box radii of a sigma
 inline void makeNoise(Plane& out, Plane& tmp, int W, int H, uint32_t seedStatic, uint32_t seedFrame,
                       float rough, float sx, float sy) {
-    const size_t N = (size_t)W * H;
-    const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
-    parallelFor(N, [&](size_t i0, size_t i1) {
-        if (a == 0.0f) { for (size_t i = i0; i < i1; ++i) out[i] = b * gaussHash(seedFrame, (uint32_t)i); }
-        else for (size_t i = i0; i < i1; ++i) out[i] = a * gaussHash(seedStatic, (uint32_t)i) + b * gaussHash(seedFrame, (uint32_t)i);
-    });
-    gaussBlur(out.data(), tmp.data(), W, H, sx, sy);
-    const float g = noiseGain(sx, sy, W, H);
-    parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) out[i] *= g; });
+    noiseField(out, tmp, W, H, seedStatic, seedFrame, rough, std::min(boxRadius(sx), W - 1), 0.0f, std::min(boxRadius(sy), H - 1), 0.0f, noiseGain(sx, sy, W, H));
 }
 
 // same noise, but blurred with real-valued box radii (grain with the Size slider)
 inline void makeNoiseRad(Plane& out, Plane& tmp, int W, int H, uint32_t seedStatic, uint32_t seedFrame,
                          float rough, float rrx, float rry, float shape = 0.0f) {
     const size_t N = (size_t)W * H;
-    const float a = std::sqrt(clampf(1.0f - rough, 0.0f, 1.0f)), b = std::sqrt(clampf(rough, 0.0f, 1.0f));
-    parallelFor(N, [&](size_t i0, size_t i1) {
-        if (a == 0.0f) { for (size_t i = i0; i < i1; ++i) out[i] = b * gaussHash(seedFrame, (uint32_t)i); }
-        else for (size_t i = i0; i < i1; ++i) out[i] = a * gaussHash(seedStatic, (uint32_t)i) + b * gaussHash(seedFrame, (uint32_t)i);
-    });
     int rx, ry; float fx, fy;
     splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
-    boxPasses(out.data(), out.data(), tmp.data(), W, H, rx, fx, ry, fy);
-    const float g = noiseGainF(rx, fx, ry, fy);
-    parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) out[i] *= g; });
+    noiseField(out, tmp, W, H, seedStatic, seedFrame, rough, rx, fx, ry, fy, noiseGainF(rx, fx, ry, fy));
     if (shape > 0.0f) {      // edge boost: out = (out * (1 + shape) - shape * blur2(out)) * gain
         int sx, sy; float gx, gy;
         splitRadius(grainEdgeRadius(rrx), W, sx, gx); splitRadius(grainEdgeRadius(rry), H, sy, gy);
         Plane bl(N);
         boxPasses(out.data(), bl.data(), tmp.data(), W, H, sx, gx, sy, gy);
         const float g2 = edgeBoostGain(rx, fx, ry, fy, sx, gx, sy, gy, shape);
-        const float one = 1.0f + shape, mw = -shape;
-        parallelFor(N, [&](size_t i0, size_t i1) { for (size_t i = i0; i < i1; ++i) { float v = out[i] * one; v += bl[i] * mw; out[i] = v * g2; } });
+        const float one = (1.0f + shape) * g2, mw = -shape * g2;
+        parallelFor(N, [&](size_t i0, size_t i1) { forFours(i0, i1, [&](size_t i, int n) { storeN(&out[i], loadN(&out[i], n) * F4(one) + loadN(&bl[i], n) * F4(mw), n); }); });
     }
 }
 
 // grain strength by tone: shadows / mid-tones / highlights (piecewise linear over the display-referred tone proxy)
 // style 0 Simple: linear between the three tones; 1 Smooth: quadratic (Bernstein) blend, (1-v)^2 sh + 2v(1-v) mid + v^2 hi
-inline float toneGain3(float v, float sh, float mid, float hi, int style = 0) {
-    v = clampf(v, 0.0f, 1.0f);
-    if (style == 1) { const float u = 1.0f - v; return u * u * sh + 2.0f * u * v * mid + v * v * hi; }
-    return v < 0.5f ? lerpf(sh, mid, v / 0.5f) : lerpf(mid, hi, (v - 0.5f) / 0.5f);
+template <class F>
+FILM_INLINE F toneGain3(F v, float sh, float mid, float hi, int style = 0) {
+    v = vclamp(v, F(0.0f), F(1.0f));
+    if (style == 1) { const F u = F(1.0f) - v; return u * u * F(sh) + F(2.0f) * u * v * F(mid) + v * v * F(hi); }
+    return vselect(vgt(F(0.5f), v), F(sh) + F(mid - sh) * (v * F(2.0f)), F(mid) + F(hi - mid) * (v * F(2.0f) - F(1.0f)));
 }
 // Roughness: moves the luma grain's fine share w (0..1) toward the coarse field (r > 0: w x (1 - r)) or the fine one
 // (r < 0: w + (1 - w) x -r). The two fields are unit variance and independent, so the grain amount does not change.
-inline float grainRoughShare(float w, float r) { return r >= 0.0f ? w * (1.0f - r) : w + (1.0f - w) * (-r); }
+template <class F>
+FILM_INLINE F grainRoughShare(F w, float r) { return r >= 0.0f ? w * F(1.0f - r) : w + (F(1.0f) - w) * F(-r); }
 
 // display-referred tone proxy in [0,1] used for tone-dependent grain
-inline float toneProxy(float lin) {
-    float x = stopsOf(lin);
-    return 1.0f / (1.0f + fastExp(-(0.6f * x - 0.2f)));
-}
+template <class F>
+FILM_INLINE F toneProxy(F lin) { return F(1.0f) / (F(1.0f) + vexp(F(0.2f) - F(0.6f) * stopsOf(lin))); }
 
 // curve scale of the gamut compression: depends only on the amount, so it is worked out once per frame (gamutScale)
 inline float gamutScale(float amount) {
@@ -566,6 +593,15 @@ inline void gamutCompress(float* c, float amount, float s) {
             c[i] = m - d * m;
         }
     }
+}
+// four pixels: most have nothing to compress (no channel further than thr below the largest); the others one by one
+FILM_INLINE void gamutCompress4(F4* c, float amount, float s) {
+    const F4 m = vmax(c[0], vmax(c[1], c[2])), lo = vmin(c[0], vmin(c[1], c[2])), z(0.0f);
+    float over[4]; store4(over, vselect(vgt(m, F4(1e-6f)), vmax(m - lo - F4(1.0f - 0.2f * amount) * m, z), z));
+    if (!(over[0] > 0.0f || over[1] > 0.0f || over[2] > 0.0f || over[3] > 0.0f)) return;
+    float t[3][4]; for (int k = 0; k < 3; ++k) store4(t[k], c[k]);
+    for (int j = 0; j < 4; ++j) { float v[3] = {t[0][j], t[1][j], t[2][j]}; gamutCompress(v, amount, s); for (int k = 0; k < 3; ++k) t[k][j] = v[k]; }
+    for (int k = 0; k < 3; ++k) c[k] = load4(t[k]);
 }
 inline void gamutCompress(float* c, float amount) { if (amount > 0.0f) gamutCompress(c, amount, gamutScale(amount)); }
 
@@ -650,17 +686,18 @@ inline PrintCfg makePrint(const Params& P) {
     return c;
 }
 
-inline float printY(const PrintCfg& c, float x) {
+template <class F>
+FILM_INLINE F printY(const PrintCfg& c, F x) {
     float t01 = (c.tone + 1.0f) * 0.5f;
     float k0 = 1.05f - 0.25f * t01;
     float kt = k0 * (0.95f - 0.10f * t01);
     float ks = k0 * (0.95f - 0.20f * t01);
     if (c.tele) ks *= lerpf(1.4f, 0.55f, c.rolloff);
-    float t = smooth01(-1.0f, 1.0f, x);
-    float k = kt * (1.0f - t) + ks * t;
-    float y = 1.0f / (1.0f + fastExp(-(k * x - 0.2f)));
-    float bl = 0.02f * c.black;
-    return y * (1.0f - bl) + bl;
+    const F u = vclamp((x + F(1.0f)) * F(0.5f), F(0.0f), F(1.0f)), t = u * u * (F(3.0f) - F(2.0f) * u);      // smooth01(-1, 1, x)
+    const F k = F(kt) * (F(1.0f) - t) + F(ks) * t;
+    const F y = F(1.0f) / (F(1.0f) + vexp(F(0.2f) - k * x));
+    const float bl = 0.02f * c.black;
+    return y * F(1.0f - bl) + F(bl);
 }
 
 // ------------------------------------------------------------------ grain: mean-preserving exposure and texture (1.2.0)
@@ -731,13 +768,25 @@ struct GrainLut {
         const float a = m[0] + (m[1] - m[0]) * fx, b = m[NX] + (m[NX + 1] - m[NX]) * fx;
         return a + (b - a) * fs;
     }
+    FILM_INLINE F4 at(int k, F4 x, F4 sg) const {
+        const F4 px = vclamp((x - F4(x0)) * F4(1.0f / dx), F4(0.0f), F4((float)(NX - 1))), ps = vclamp(sg * F4(smax > 0.0f ? (NS - 1) / smax : 0.0f), F4(0.0f), F4((float)(NS - 1)));
+        const F4 ix = vmin(px, F4((float)(NX - 2))), is = vmin(ps, F4((float)(NS - 2)));
+        int32_t i[4], j[4]; F4 fx, fs; index4(ix, i, fx); index4(is, j, fs);
+        fx = fx + (px - ix); fs = fs + (ps - is);                // the last sample: 1 in the last cell
+        float t[4][4];
+        for (int l = 0; l < 4; ++l) { const float* m = &mu[((size_t)k * NS + (size_t)j[l]) * NX + (size_t)i[l]]; t[l][0] = m[0]; t[l][1] = m[1]; t[l][2] = m[NX]; t[l][3] = m[NX + 1]; }
+        F4 m0, m1, m2, m3; transpose4(t[0], t[1], t[2], t[3], m0, m1, m2, m3);
+        const F4 a = m0 + (m1 - m0) * fx, b = m2 + (m3 - m2) * fx;
+        return a + (b - a) * fs;
+    }
 };
 // shift for the linear outputs (Negative / H&G Only): closed form, the same for every exposure
-inline float grainMeanShiftLinear(float sp, float sm) {
-    if (!(sp > 1e-5f || sm > 1e-5f)) return 0.0f;
-    const float n1 = 0.269484f, n2 = 1.199609f, n3 = 2.545268f, w1 = 0.2516455f, w2 = 0.2236835f, w3 = 0.0246715f;
-    return -std::log2(w1 * (std::exp2(n1 * sp) + std::exp2(-n1 * sm)) + w2 * (std::exp2(n2 * sp) + std::exp2(-n2 * sm)) +
-                      w3 * (std::exp2(n3 * sp) + std::exp2(-n3 * sm)));
+template <class F>
+FILM_INLINE F grainMeanShiftLinear(F sp, F sm) {
+    const F n1(0.269484f), n2(1.199609f), n3(2.545268f), z(0.0f);
+    const F s = F(0.2516455f) * (vexp2(n1 * sp) + vexp2(z - n1 * sm)) + F(0.2236835f) * (vexp2(n2 * sp) + vexp2(z - n2 * sm)) +
+                F(0.0246715f) * (vexp2(n3 * sp) + vexp2(z - n3 * sm));
+    return vselect(vgt(vmax(sp, sm), F(1e-5f)), z - vlog2(s), z);
 }
 // largest grain sigma of the frame (the table's sigma range)
 inline float grainLutSmax(const Params& P, float baseAmp) {
@@ -802,10 +851,11 @@ inline std::shared_ptr<const GrainLut> grainLutCached(const Params& P, float bas
 // coverage u = 1 - 10^-D (D = negative density) the share of correlation that is lost at the half-overlap distance is
 // (q - 1) / (q + 1), q = (1 - u)^-1/2 = 10^(D/2), i.e. tanh(D ln10 / 4). The luma grain mixes a coarse and a fine field by that
 // share: thin negative (scene shadows) shows the grain clumps, dense negative (highlights) a finer texture.
-inline float grainFineShare(float lumaStops) {
-    const float dl = 0.67f + 0.18f * lumaStops;                       // colour negative: ~0.7 above base at mid grey, gamma ~0.6
-    const float D = 0.03f + 0.1f * std::log(1.0f + std::exp(dl / 0.1f));   // soft floor near base density
-    return std::tanh(0.5756463f * D);
+template <class F>
+FILM_INLINE F grainFineShare(F lumaStops) {
+    const F dl = F(0.67f) + F(0.18f) * lumaStops;                     // colour negative: ~0.7 above base at mid grey, gamma ~0.6
+    const F D = F(0.03f) + F(0.1f * 0.69314718f) * vlog2(F(1.0f) + vexp(dl * F(10.0f)));   // soft floor near base density
+    return vtanh(F(0.5756463f) * D);
 }
 static const float kGrainCoarse = 1.45f, kGrainFine = 0.6f;          // sizes of the two luma fields relative to the grain sigma
 
@@ -836,11 +886,12 @@ static const float kGrainFogDye = 0.02f;        // dye: fog floor (in coarse-clo
 // chromogenic: colour stocks and Ilford XP2 Super (dye image); the other black-and-white stocks are silver
 inline bool grainChromogenic(const Stock& s) { return !s.mono || std::strstr(s.name, "XP2") != nullptr; }
 // relative density variance at density I above D-min (F: fast emulsion's saturation density, Fm: the fine emulsions')
-inline float grainDensityVar(float I, bool dye, float F, float Fm) {
-    if (!dye) return I + kGrainFogSilver;
-    const float e = std::exp(-I / F), Ic = F * (1.0f - e);
-    const float If = std::max(I - Ic, 0.0f);
-    return kGrainCloudRatio * (Ic * e + kGrainFogDye) + If * std::max(1.0f - If / Fm, 0.0f);
+template <class T>
+FILM_INLINE T grainDensityVar(T I, bool dye, float F, float Fm) {
+    if (!dye) return I + T(kGrainFogSilver);
+    const T e = vexp(I * T(-1.0f / F)), Ic = T(F) * (T(1.0f) - e);
+    const T If = vmax(I - Ic, T(0.0f));
+    return T(kGrainCloudRatio) * (Ic * e + T(kGrainFogDye)) + If * vmax(T(1.0f) - If * T(1.0f / Fm), T(0.0f));
 }
 struct DensityGrain {
     float dMin[3], slope[3], F[3], Fm[3], vGrey[3], greyD1;
@@ -874,38 +925,42 @@ inline DensityGrain makeDensityGrain(const Params& P, const PhysNeg& n, const St
 }
 // Density to add so that the mean transmission stays when the grain k * st is added (st: noise in stops with spread sp above
 // and sm below zero; k: density per stop, negative for a reversal stock)
-inline float grainDensityShift(float k, float sp, float sm) {
-    const float a = std::fabs(k) * kPhysLog2of10;
-    return -grainMeanShiftLinear(a * (k > 0.0f ? sm : sp), a * (k > 0.0f ? sp : sm)) / kPhysLog2of10;
+// rising: k's sign, which is the stock's (its slope), the same for every pixel.
+template <class F>
+FILM_INLINE F grainDensityShift(F k, bool rising, F sp, F sm) {
+    const F a = vabs(k) * F(kPhysLog2of10);
+    return grainMeanShiftLinear(a * (rising ? sm : sp), a * (rising ? sp : sm)) * F(-1.0f / kPhysLog2of10);
 }
-// d: negative density (in and out); the noise samples of this pixel
-inline void grainDensity(const DensityGrain& g, float* d, float nL, float nF, float nR, float nG, float nB, float sL, float sC) {
+// d: negative density (in and out); the noise samples of this pixel (one float, or F4: four pixels)
+template <class F>
+FILM_INLINE void grainDensity(const DensityGrain& g, F* d, F nL, F nF, F nR, F nG, F nB, F sL, F sC) {
+    const F one(1.0f), zero(0.0f);
     // tone proxy: the exposure (stops from the grey) the green record's density stands for
-    const float lx = (d[1] - g.greyD1) / g.slope[1];
-    const float v = 1.0f / (1.0f + std::exp(-(0.6f * lx - 0.2f)));
-    const float zg = toneGain3(v, g.sh, g.mid, g.hi, g.toneStyle);
+    const F lx = (d[1] - F(g.greyD1)) * F(1.0f / g.slope[1]);
+    const F v = one / (one + vexp(F(0.2f) - F(0.6f) * lx));
+    const F zg = toneGain3(v, g.sh, g.mid, g.hi, g.toneStyle);
     // coarse / fine luma texture from the green record's density above D-min (grainFineShare, measured here)
-    const float w0 = std::tanh(0.5756463f * (std::max(d[1] - g.dMin[1], 0.0f) + 0.03f));
-    const float amp = g.baseAmp * zg * (1.0f + g.silv * w0);
-    const float w = grainRoughShare(w0 + g.sfine * (1.0f - w0), g.rough);
-    const float nl = std::sqrt(1.0f - w) * nL + std::sqrt(w) * nF;
-    float o[3];
+    const F w0 = vtanh(F(0.5756463f) * (vmax(d[1] - F(g.dMin[1]), zero) + F(0.03f)));
+    const F amp = F(g.baseAmp) * zg * (one + F(g.silv) * w0);
+    const F w = grainRoughShare(w0 + F(g.sfine) * (one - w0), g.rough);
+    const F nl = vsqrt(one - w) * nL + vsqrt(w) * nF;
+    F o[3];
     // black-and-white: the green record's grain for all three (worked out once and copied: every input is the same)
     const int k0 = g.mono ? 1 : 0, k1 = g.mono ? 2 : 3;
     for (int k = k0; k < k1; ++k) {
-        const float nc = k == 0 ? nR : (k == 1 ? nG : nB);
-        float n = (nl * (1.0f - g.sat) + nc * g.sat) * g.norm;
-        n = n > 0.0f ? n * (1.0f + g.gb) : n * (1.0f + g.gd);
-        const float sg = amp * g.chan[k];
-        float st = sg * n, ss = 0.0f;
+        const F nc = k == 0 ? nR : (k == 1 ? nG : nB);
+        F n = (nl * F(1.0f - g.sat) + nc * F(g.sat)) * F(g.norm);
+        n = n * vselect(vgt(n, zero), F(1.0f + g.gb), F(1.0f + g.gd));
+        const F sg = amp * F(g.chan[k]);
+        F st = sg * n, sp = vabs(sg * F(1.0f + g.gb)), sm = vabs(sg * F(1.0f + g.gd));
         if (g.streak) {
-            st += g.sa * sL + g.sa * 0.5f * sC * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
-            ss = g.sa * (k == 1 ? 1.0f : 1.118034f);
+            st = st + F(g.sa) * sL + F(g.sa * 0.5f * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f))) * sC;
+            const float ss = g.sa * (k == 1 ? 1.0f : 1.118034f);
+            sp = vsqrt(sp * sp + F(ss * ss)); sm = vsqrt(sm * sm + F(ss * ss));
         }
-        const float I = std::max(d[k] - g.dMin[k], 0.0f);
-        const float kd = g.slope[k] * std::sqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) / g.vGrey[k]);   // density per stop
-        const float sp = std::sqrt(sg * (1.0f + g.gb) * sg * (1.0f + g.gb) + ss * ss), sm = std::sqrt(sg * (1.0f + g.gd) * sg * (1.0f + g.gd) + ss * ss);
-        o[k] = physicalSafeDensity(d[k] + kd * st + grainDensityShift(kd, sp, sm));
+        const F I = vmax(d[k] - F(g.dMin[k]), zero);
+        const F kd = F(g.slope[k]) * vsqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) * F(1.0f / g.vGrey[k]));   // density per stop
+        o[k] = vclamp(d[k] + kd * st + grainDensityShift(kd, g.slope[k] > 0.0f, sp, sm), zero, F(4.5f));
     }
     if (g.mono) { d[0] = d[1] = d[2] = o[1]; return; }
     d[0] = o[0]; d[1] = o[1]; d[2] = o[2];
@@ -931,6 +986,20 @@ inline void writeDisplay(const Params& P, const M3& toDisp, const float y[3], fl
     }
 }
 
+// the same for four pixels
+FILM_INLINE void writeDisplay(const Params& P, const M3f& toDisp, F4* y) {
+    if (P.display == DISP_REC709) return;
+    F4 lin[3] = {g24_dec(y[0]), g24_dec(y[1]), g24_dec(y[2])}, o[3];
+    if (P.display == DISP_REC2020_PQ && P.hdrUnroll > 0.0f)
+        for (int k = 0; k < 3; ++k) { const F4 l2 = lin[k] * lin[k]; lin[k] = lin[k] * (F4(1.0f) + F4(P.hdrUnroll * 4.0f) * l2 * l2); }
+    apply(toDisp, lin, o);
+    for (int k = 0; k < 3; ++k) {
+        if (P.display == DISP_SRGB) y[k] = srgb_enc(o[k]);
+        else if (P.display == DISP_P3D65) y[k] = powPos(o[k], 1.0f / 2.6f);
+        else { float t[4]; store4(t, vmax(o[k], F4(0.0f))); for (int j = 0; j < 4; ++j) t[j] = pq_enc(t[j] * 203.0f); y[k] = load4(t); }   // (PQ's exponents need libm's pow)
+    }
+}
+
 // Output of the print stage by kind (PhysicalFilm.h PhysOutKind): display code values go through writeDisplay(); scene-linear
 // light only takes the Output's primaries (no transfer function, no HDR unroll); Cineon code values are written as they are.
 inline void writeOutput(const Params& P, const M3& toDisp, int kind, const float y[3], float* d) {
@@ -941,6 +1010,33 @@ inline void writeOutput(const Params& P, const M3& toDisp, int kind, const float
         return;
     }
     writeDisplay(P, toDisp, y, d);
+}
+FILM_INLINE void writeOutput(const Params& P, const M3f& toDisp, int kind, F4* y) {
+    if (kind == PHYS_OUT_CINEON) return;
+    if (kind == PHYS_OUT_LINEAR) { const F4 v[3] = {y[0], y[1], y[2]}; apply(toDisp, v, y); return; }
+    writeDisplay(P, toDisp, y);
+}
+// q (1 .. 4) pixels of the output frame
+FILM_INLINE void storePixels(float* d, const F4* c, F4 alpha, int q) {
+    if (q == 4) { storeRGBA(d, c[0], c[1], c[2], alpha); return; }
+    float t[16]; storeRGBA(t, c[0], c[1], c[2], alpha); std::memcpy(d, t, sizeof(float) * 4 * (size_t)q);
+}
+
+// adds the glow (one blurred plane, or the mix of n) times t per channel (aura, bloom)
+inline void addGlow(const ReducedPlane* l, int n, const float* mix, const float t[3], Plane& R, Plane& G, Plane& B, int W, int H) {
+    parallelFor((size_t)H, [&](size_t y0, size_t y1) {
+        std::vector<float> buf((size_t)W), tmp((size_t)W), sum((size_t)W);
+        for (size_t y = y0; y < y1; ++y) {
+            const float* a = l[0].row((int)y, buf.data(), tmp.data());
+            if (mix) {
+                for (int x = 0; x < W; ++x) sum[(size_t)x] = a[x] * mix[0];
+                for (int j = 1; j < n; ++j) { const float* b = l[j].row((int)y, buf.data(), tmp.data()); for (int x = 0; x < W; ++x) sum[(size_t)x] += b[x] * mix[j]; }
+                a = sum.data();
+            }
+            float* px[3] = {&R[y * (size_t)W], &G[y * (size_t)W], &B[y * (size_t)W]};
+            for (int c = 0; c < 3; ++c) { float* p = px[c]; const float q = t[c]; for (int x = 0; x < W; ++x) p[x] += a[x] * q; }
+        }
+    }, 8);
 }
 
 // ------------------------------------------------------------------ camcorder stage (after decode + Camera)
@@ -1007,23 +1103,28 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     float* ch[3] = {R.data(), G.data(), B.data()};
 
     // ---------------------------------------------------------- decode
+    {
+    const M3f toWork(CM.toWork[P.srcSpace]);
     parallelFor(N, [&](size_t i0_, size_t i1_) {
-    for (size_t i = i0_; i < i1_; ++i) {
-        const float* s = src + 4 * i;
-        A[i] = s[3];
-        if (P.mode == MODE_HG_ONLY) {
-            for (int c = 0; c < 3; ++c) ch[c][i] = srcDecode(P.srcSpace, s[c]);
-        } else if (P.mode == MODE_PRINT_ONLY) {
-            for (int c = 0; c < 3; ++c) ch[c][i] = di2lin(s[c]);
-        } else {
-            float v[3] = {srcDecode(P.srcSpace, s[0]), srcDecode(P.srcSpace, s[1]), srcDecode(P.srcSpace, s[2])};
-            float o[3];
-            apply(CM.toWork[P.srcSpace], v, o);
-            R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
-        }
-        R[i] = finiteIn(R[i]); G[i] = finiteIn(G[i]); B[i] = finiteIn(B[i]);
-    }
+        forFours(i0_, i1_, [&](size_t i, int q) {
+            float t[16] = {0.0f}; const float* s = src + 4 * i;
+            if (q < 4) { std::memcpy(t, s, sizeof(float) * 4 * (size_t)q); s = t; }
+            F4 v[3], a, o[3];
+            loadRGBA(s, v[0], v[1], v[2], a);
+            const F4 z(0.0f), ones(-1.0f);
+            if (P.mode == MODE_HG_ONLY || P.mode == MODE_PRINT_ONLY) {
+                for (int c = 0; c < 3; ++c) o[c] = vselect(vgt(vabs(v[c]), ones), P.mode == MODE_HG_ONLY ? srcDecode(P.srcSpace, v[c]) : di2lin(v[c]), z);
+            } else {
+                const M4 num = vgt(vabs(v[0]) + vabs(v[1]) + vabs(v[2]), ones);       // false: one of them is NaN
+                for (int c = 0; c < 3; ++c) v[c] = srcDecode(P.srcSpace, v[c]);
+                apply(toWork, v, o);
+                for (int c = 0; c < 3; ++c) o[c] = vselect(num, o[c], z);
+            }
+            for (int c = 0; c < 3; ++c) storeN(ch[c] + i, finiteIn(o[c]), q);
+            storeN(&A[i], a, q);
+        });
     });
+    }
 
     const int64_t frameI = (int64_t)std::floor(P.time);
 
@@ -1083,22 +1184,23 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
         if (P.fineDetail != 0.0f || P.coarseDetail != 0.0f) {
             Plane Lg(N), Bf, Bc;
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c3[3] = {R[i], G[i], B[i]};
-                Lg[i] = std::log2(std::max(luma3(c3), 1e-5f));
-            }
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    const F4 c3[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    storeN(&Lg[i], vlog2(vmax(luma3(c3), F4(1e-5f))), q);
+                });
             });
             if (P.fineDetail != 0.0f) { Bf.resize(N); gaussBlur(Lg.data(), Bf.data(), T.data(), W, H, 0.8f * P.fineSize * scale, 0.8f * P.fineSize * scale); }
             if (P.coarseDetail != 0.0f) { Bc.resize(N); gaussBlurFast(Lg.data(), Bc.data(), T.data(), W, H, 8.0f * P.coarseSize * scale, 8.0f * P.coarseSize * scale); }
             const float limF = lerpf(0.12f, 4.0f, P.fineEdge), limC = lerpf(0.12f, 4.0f, P.coarseEdge);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float delta = 0;
-                if (P.fineDetail != 0.0f) { float d = (Lg[i] - Bf[i]) * P.fineDetail * 0.8f; delta += limF * std::tanh(d / limF); }
-                if (P.coarseDetail != 0.0f) { float d = (Lg[i] - Bc[i]) * P.coarseDetail * 0.8f; delta += limC * std::tanh(d / limC); }
-                float g = std::exp2(delta);
-                R[i] *= g; G[i] *= g; B[i] *= g;
-            }
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    const F4 lg = loadN(&Lg[i], q);
+                    F4 delta(0.0f);
+                    if (P.fineDetail != 0.0f) { const F4 d = (lg - loadN(&Bf[i], q)) * F4(P.fineDetail * 0.8f); delta = delta + F4(limF) * vtanh(d / F4(limF)); }
+                    if (P.coarseDetail != 0.0f) { const F4 d = (lg - loadN(&Bc[i], q)) * F4(P.coarseDetail * 0.8f); delta = delta + F4(limC) * vtanh(d / F4(limC)); }
+                    const F4 g = vexp2(delta);
+                    storeN(&R[i], loadN(&R[i], q) * g, q); storeN(&G[i], loadN(&G[i], q) * g, q); storeN(&B[i], loadN(&B[i], q) * g, q);
+                });
             });
         }
 
@@ -1110,7 +1212,10 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             Plane H0(N);
             const float lo = 1.5f - 4.0f * (1.0f - P.halSharp);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) H0[i] = halSource(R[i], G[i], B[i], lo);
+                forFours(i0_, i1_, [&](size_t i, int q) {        // halSource()
+                    const F4 l = F4(kHalSrcW[0]) * loadN(&R[i], q) + F4(kHalSrcW[1]) * loadN(&G[i], q) + F4(kHalSrcW[2]) * loadN(&B[i], q);
+                    storeN(&H0[i], highlight4(l, lo, lo + 3.0f), q);
+                });
             });
             const float sat = clampf(P.halSat, 0.0f, 2.0f);
             const float bal[3] = {P.halR, P.halG, P.halB};
@@ -1118,55 +1223,57 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             if (P.halStrength > 0.0f) {
                 const float Rr = gg.halRadiusFrac * W * P.halRadius * halRadMul;
                 const float k = kHalK * P.halStrength * gg.halStrength * pushHal * stockHalMul * halStrMul;
-                Plane layer(N);
+                ReducedPlane layer[kHalLayers];
+                float w[kHalLayers][3];
                 for (int j = 0; j < kHalLayers; ++j) {
-                    gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr);
-                    float wj[3];
-                    for (int c = 0; c < 3; ++c) wj[c] = k * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
-                    parallelFor(N, [&](size_t i0_, size_t i1_) {
-                    for (size_t i = i0_; i < i1_; ++i) {
-                        // glow only where the blurred highlight is brighter than the highlight itself: around bright areas, not inside them
-                        const float o = layer[i] - H0[i];
-                        if (o > 0.0f) { R[i] = halAdd(R[i], o * wj[0]); G[i] = halAdd(G[i], o * wj[1]); B[i] = halAdd(B[i], o * wj[2]); }
-                    }
-                    });
+                    gaussReduced(H0.data(), layer[j], T.data(), W, H, kHalLayerMult[j] * Rr, kHalLayerMult[j] * Rr);
+                    for (int c = 0; c < 3; ++c) w[j][c] = k * lerpf(kHalLayerW[j][0], kHalLayerW[j][c], sat) * bal[c];
                 }
+                parallelFor((size_t)H, [&](size_t y0, size_t y1) {
+                std::vector<float> buf((size_t)W), tmp((size_t)W);
+                for (size_t y = y0; y < y1; ++y) {
+                    const size_t o0 = y * (size_t)W;
+                    float* px[3] = {&R[o0], &G[o0], &B[o0]};
+                    const float* h0 = &H0[o0];
+                    for (int j = 0; j < kHalLayers; ++j) {       // one layer after the other: each takes from / adds to the last
+                        const float* l = layer[j].row((int)y, buf.data(), tmp.data());
+                        forFours(0, (size_t)W, [&](size_t x, int n) {
+                            // glow only where the blurred highlight is brighter than the highlight itself: around bright areas, not inside them
+                            const F4 o = loadN(l + x, n) - loadN(h0 + x, n);
+                            const M4 on = vgt(o, F4(0.0f));
+                            for (int c = 0; c < 3; ++c) { const F4 v = loadN(px[c] + x, n); storeN(px[c] + x, vselect(on, halAdd4(v, o * F4(w[j][c]), w[j][c]), v), n); }
+                        });
+                    }
+                }
+                }, 8);
             }
             if (P.auraStrength > 0.0f) {
                 const float Ra = 0.045f * W * P.auraSize;
-                Plane layer(N);
-                gaussBlurFast(H0.data(), layer.data(), T.data(), W, H, Ra, Ra);   // the same source as the halation, taken before it
+                ReducedPlane layer;
+                gaussReduced(H0.data(), layer, T.data(), W, H, Ra, Ra);   // the same source as the halation, taken before it
                 const float at[3] = {1.0f, 0.10f + 0.5f * P.auraGreen, 0.03f};
                 const float k = 0.10f * P.auraStrength * pushHal * stockHalMul;
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float a = layer[i] * k;
-                    R[i] += a * lerpf(1.0f, at[0], sat) * bal[0];
-                    G[i] += a * lerpf(1.0f, at[1], sat) * bal[1];
-                    B[i] += a * lerpf(1.0f, at[2], sat) * bal[2];
-                }
-                });
+                float t[3]; for (int c = 0; c < 3; ++c) t[c] = k * lerpf(1.0f, at[c], sat) * bal[c];
+                addGlow(&layer, 1, nullptr, t, R, G, B, W, H);
             }
         }
 
         // ------------------------------------------------------ bloom (neutral optical glow, wider and softer than halation)
         if (P.bloomEnable && P.bloomStrength > 0.0f) {
             const BloomGauge& bg = kBloom[clampi(P.bloomGauge, 0, kNumGauges - 1)];
-            Plane H0(N), l1(N), l2(N);
+            Plane H0(N);
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c3[3] = {R[i], G[i], B[i]};
-                float l = luma3(c3);
-                H0[i] = l > 0 ? l * smooth01(kBloomLo, kBloomHi, stopsOf(l)) : 0.0f;
-            }
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    const F4 c3[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    storeN(&H0[i], highlight4(luma3(c3), kBloomLo, kBloomHi), q);
+                });
             });
             const float Rb = bg.radiusFrac * W * P.bloomRadius;
-            gaussBlurFast(H0.data(), l1.data(), T.data(), W, H, Rb, Rb);
-            gaussBlurFast(H0.data(), l2.data(), T.data(), W, H, 2.2f * Rb, 2.2f * Rb);
-            const float k = 0.06f * P.bloomStrength * bg.strength;
-            parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) { float a = (0.6f * l1[i] + 0.4f * l2[i]) * k; R[i] += a; G[i] += a; B[i] += a; }
-            });
+            ReducedPlane l[2];
+            gaussReduced(H0.data(), l[0], T.data(), W, H, Rb, Rb);
+            gaussReduced(H0.data(), l[1], T.data(), W, H, 2.2f * Rb, 2.2f * Rb);
+            const float k = 0.06f * P.bloomStrength * bg.strength, t[3] = {k, k, k}, mix[2] = {0.6f, 0.4f};
+            addGlow(l, 2, mix, t, R, G, B, W, H);
         }
 
         // ------------------------------------------------------ negative colour & tone (not in H&G Only)
@@ -1181,40 +1288,31 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const float fog = st.fog * (1.0f - P.defog);
             const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c[3] = {R[i], G[i], B[i]};
-                gamutCompress(c, gAmt, gS);
-                float tilt = fastTanh(stopsOf(luma3(c)) / 3.0f);
-                for (int k = 0; k < 3; ++k) {
-                    float x = stopsOf(c[k]) * st.slope[k] + st.cast[k] * tilt * nz;
-                    c[k] = fromStops(x) + fog * 0.18f;
-                }
-                float avg = (c[0] + c[1] + c[2]) * (1.0f / 3.0f);
-                for (int k = 0; k < 3; ++k) c[k] = c[k] * (1.0f - st.crosstalk) + avg * st.crosstalk;
-                {
-                    const float r0 = c[0], g0 = c[1], b0 = c[2];
-                    c[0] = st.mix[0] * r0 + st.mix[1] * g0 + st.mix[2] * b0;
-                    c[1] = st.mix[3] * r0 + st.mix[4] * g0 + st.mix[5] * b0;
-                    c[2] = st.mix[6] * r0 + st.mix[7] * g0 + st.mix[8] * b0;
-                }
-                if (st.mono) {
-                    const float Lm = st.monoW[0] * c[0] + st.monoW[1] * c[1] + st.monoW[2] * c[2];
-                    c[0] = c[1] = c[2] = Lm;
-                } else {
-                    float L = luma3(c);
-                    for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * st.sat;
-                    if (st.satComp > 0.0f) {
-                        const float f = satCompFactor(c[0], c[1], c[2], st.satComp);
-                        for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * f;
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    if (gAmt > 0.0f) gamutCompress4(c, gAmt, gS);
+                    const F4 tilt = vtanh(stopsOf(luma3(c)) * F4(1.0f / 3.0f));
+                    for (int k = 0; k < 3; ++k) c[k] = fromStops(stopsOf(c[k]) * F4(st.slope[k]) + tilt * F4(st.cast[k] * nz)) + F4(fog * 0.18f);
+                    const F4 avg = (c[0] + c[1] + c[2]) * F4(1.0f / 3.0f);
+                    F4 v[3]; for (int k = 0; k < 3; ++k) v[k] = c[k] * F4(1.0f - st.crosstalk) + avg * F4(st.crosstalk);
+                    physicalMat3(st.mix, v, c);
+                    if (st.mono) {
+                        c[0] = c[1] = c[2] = F4(st.monoW[0]) * c[0] + F4(st.monoW[1]) * c[1] + F4(st.monoW[2]) * c[2];
+                    } else {
+                        const F4 L = luma3(c);
+                        for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * F4(st.sat);
+                        if (st.satComp > 0.0f) {
+                            const F4 f = satCompFactor(c[0], c[1], c[2], st.satComp);
+                            for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * f;
+                        }
+                        chromaFloor(c);
+                        if (st.bleach > 0.0f) {
+                            const F4 Lb = fromStops(stopsOf(L) * F4(1.35f)), a(0.45f * st.bleach);
+                            for (int k = 0; k < 3; ++k) c[k] = c[k] + (Lb - c[k]) * a;
+                        }
                     }
-                    chromaFloor(c);
-                    if (st.bleach > 0.0f) {
-                        float Lb = fromStops(stopsOf(std::max(L, 1e-6f)) * 1.35f);
-                        for (int k = 0; k < 3; ++k) c[k] = lerpf(c[k], Lb, 0.45f * st.bleach);
-                    }
-                }
-                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-            }
+                    storeN(&R[i], c[0], q); storeN(&G[i], c[1], q); storeN(&B[i], c[2], q);
+                });
             });
             }
         }
@@ -1257,26 +1355,23 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             const std::shared_ptr<const GrainLut> glutP = grainLutCached(P, baseAmp * (1.0f + silv), sa);   // the table covers the silver gain
             const GrainLut& glut = *glutP;
             parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c[3] = {R[i], G[i], B[i]};
-                const float lx = stopsOf(luma3(c));
-                float v = toneProxy(luma3(c));
-                const float w0 = grainFineShare(lx);
-                float amp = baseAmp * toneGain3(v, P.gSh, P.gMid, P.gHi, P.grainToneStyle) * (1.0f + silv * w0);
-                const float w = grainRoughShare(w0 + sfine * (1.0f - w0), P.grainRough);
-                const float nl = std::sqrt(1.0f - w) * nL[i] + std::sqrt(w) * nF[i];
-                float sh[3];
-                for (int k = 0; k < 3; ++k) sh[k] = glut.at(k, stopsOf(c[k]), amp * P.chan[k]);
-                for (int k = 0; k < 3; ++k) {
-                    float nc = sat > 0.001f ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
-                    float n = (nl * (1.0f - sat) + nc * sat) * norm;
-                    n = n > 0 ? n * (1.0f + gb) : n * (1.0f + gd);
-                    float st = amp * P.chan[k] * n + sh[k];
-                    if (P.grainStreaks > 0.0f) st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
-                    c[k] *= fastExp2(st);
-                }
-                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-            }
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    const F4 one(1.0f), l = luma3(c), w0 = grainFineShare(stopsOf(l));
+                    const F4 amp = F4(baseAmp) * toneGain3(toneProxy(l), P.gSh, P.gMid, P.gHi, P.grainToneStyle) * (one + F4(silv) * w0);
+                    const F4 w = grainRoughShare(w0 + F4(sfine) * (one - w0), P.grainRough);
+                    const F4 nl = vsqrt(one - w) * loadN(&nL[i], q) + vsqrt(w) * loadN(&nF[i], q);
+                    const Plane* nC[3] = {&nR, &nG, &nB};
+                    for (int k = 0; k < 3; ++k) {
+                        const F4 nc = sat > 0.001f ? loadN(&(*nC[k])[i], q) : F4(0.0f), sg = amp * F4(P.chan[k]);
+                        F4 n = (nl * F4(1.0f - sat) + nc * F4(sat)) * F4(norm);
+                        n = n * vselect(vgt(n, F4(0.0f)), F4(1.0f + gb), F4(1.0f + gd));
+                        F4 st = sg * n + glut.at(k, stopsOf(c[k]), sg);
+                        if (P.grainStreaks > 0.0f) st = st + F4(sa) * loadN(&sL[i], q) + F4(sa * 0.5f * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f))) * loadN(&sC[i], q);
+                        c[k] = c[k] * vexp2(st);
+                    }
+                    storeN(&R[i], c[0], q); storeN(&G[i], c[1], q); storeN(&B[i], c[2], q);
+                });
             });
             }
         }
@@ -1305,87 +1400,86 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             // land outside Rec.709 with a negative channel, which the layers would read as "no light" (hard-clipped pure red)
             const float gAmt = P.gamutComp, gS = gAmt > 0.0f ? gamutScale(gAmt) : 0.0f;
             const PhysMtf mt = physicalMtfSetup(P, n, W, H);
-            parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c[3] = {R[i], G[i], B[i]};
-                gamutCompress(c, gAmt, gS);
-                if (mt.on || mt.dirOn) physicalNegExpose(n, c); else physicalNegLayers(n, c);
-                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-            }
+            const bool perPixel = !(mt.on || mt.dirOn);          // no blur between the exposure and the density
+            // f(c, i, n): four pixels of the three planes, in place
+            auto fours = [&](const std::function<void(size_t, size_t)>& range) { parallelFor(N, [&](size_t i0_, size_t i1_) { range(i0_, i1_); }); };
+            fours([&](size_t i0_, size_t i1_) {
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    if (gAmt > 0.0f) gamutCompress4(c, gAmt, gS);
+                    if (perPixel) physicalNegLayers(n, c); else physicalNegExpose(n, c);
+                    storeN(&R[i], c[0], q); storeN(&G[i], c[1], q); storeN(&B[i], c[2], q);
+                });
             });
-            float* lay[3] = {R.data(), G.data(), B.data()};
+            Plane* lay[3] = {&R, &G, &B};
             if (mt.on) {
                 // film MTF: light scatter in each layer blurs its exposure (w G1 + (1 - w) G2); development follows, then the
                 // adjacency effect sharpens each layer's density against its own surroundings (same order as the GPU)
-                Plane t1(N), tmp(N);
+                Plane t1(N), t2(N);
                 for (int k = 0; k < 3; ++k) {
-                    float* L = lay[k];
+                    Plane& L = *lay[k];
                     const MtfBox& b1 = mt.s1[k]; const MtfBox& b2 = mt.s2[k];
-                    boxPasses(L, t1.data(), tmp.data(), W, H, b1.rx, b1.fx, b1.ry, b1.fy);
-                    boxPasses(L, L, tmp.data(), W, H, b2.rx, b2.fx, b2.ry, b2.fy);
+                    boxPasses(L.data(), t1.data(), T.data(), W, H, b1.rx, b1.fx, b1.ry, b1.fy);
+                    boxPasses(L.data(), t2.data(), T.data(), W, H, b2.rx, b2.fx, b2.ry, b2.fy);
                     const float w = mt.w, w2 = 1.0f - mt.w;
-                    parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { L[i] *= w2; L[i] += t1[i] * w; } });
+                    fours([&](size_t i0_, size_t i1_) { forFours(i0_, i1_, [&](size_t i, int q) { storeN(&L[i], loadN(&t2[i], q) * F4(w2) + loadN(&t1[i], q) * F4(w), q); }); });
                 }
             }
             if (mt.dirOn) {
                 // development with the interimage inhibitor diffusing between the layers: log exposures and the field, the
                 // field blurred, then the curves
-                Plane fR(N), fG(N), fB(N), tmp(N);
-                float* f[3] = {fR.data(), fG.data(), fB.data()};
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float c[3] = {R[i], G[i], B[i]}, F[3];
-                    physicalNegLog(n, c); physicalNegField(n, c, F);
-                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2]; fR[i] = F[0]; fG[i] = F[1]; fB[i] = F[2];
-                }
+                Plane f0[3]; for (int k = 0; k < 3; ++k) f0[k].resize(N);
+                fours([&](size_t i0_, size_t i1_) {
+                    forFours(i0_, i1_, [&](size_t i, int q) {
+                        F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)}, f[3];
+                        physicalNegLog(n, c); physicalNegField(n, c, f);
+                        for (int k = 0; k < 3; ++k) { storeN(&(*lay[k])[i], c[k], q); storeN(&f0[k][i], f[k], q); }
+                    });
                 });
-                for (int k = 0; k < 3; ++k) boxPasses(f[k], f[k], tmp.data(), W, H, mt.dir.rx, mt.dir.fx, mt.dir.ry, mt.dir.fy);
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float c[3] = {R[i], G[i], B[i]}; const float F[3] = {fR[i], fG[i], fB[i]};
-                    physicalNegCurves(n, c, F);
-                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-                }
+                for (int k = 0; k < 3; ++k) { Plane o(N); boxPasses(f0[k].data(), o.data(), T.data(), W, H, mt.dir.rx, mt.dir.fx, mt.dir.ry, mt.dir.fy); f0[k].swap(o); }
+                fours([&](size_t i0_, size_t i1_) {
+                    forFours(i0_, i1_, [&](size_t i, int q) {
+                        F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                        const F4 f[3] = {loadN(&f0[0][i], q), loadN(&f0[1][i], q), loadN(&f0[2][i], q)};
+                        physicalNegCurves(n, c, f);
+                        for (int k = 0; k < 3; ++k) storeN(&(*lay[k])[i], c[k], q);
+                    });
                 });
             } else if (mt.on) {
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float c[3] = {R[i], G[i], B[i]};
-                    physicalNegDevelop(n, c);
-                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-                }
+                fours([&](size_t i0_, size_t i1_) {
+                    forFours(i0_, i1_, [&](size_t i, int q) {
+                        F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                        physicalNegDevelop(n, c);
+                        for (int k = 0; k < 3; ++k) storeN(&(*lay[k])[i], c[k], q);
+                    });
                 });
             }
             if (mt.on) {
-                Plane t1(N), tmp(N);
+                Plane t1(N);
                 for (int k = 0; k < 3; ++k) {
                     if (!(mt.k[k] > 0.0f)) continue;
-                    float* L = lay[k];
+                    Plane& L = *lay[k];
                     const MtfBox& bs = mt.adj[k];
-                    boxPasses(L, t1.data(), tmp.data(), W, H, bs.rx, bs.fx, bs.ry, bs.fy);
+                    boxPasses(L.data(), t1.data(), T.data(), W, H, bs.rx, bs.fx, bs.ry, bs.fy);
                     const float kk = mt.k[k], dm = n.dMin[k];
-                    parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) L[i] = physicalNegAdjacency(L[i], t1[i], kk, dm); });
+                    fours([&](size_t i0_, size_t i1_) { forFours(i0_, i1_, [&](size_t i, int q) { storeN(&L[i], physicalNegAdjacency(loadN(&L[i], q), loadN(&t1[i], q), kk, dm), q); }); });
                 }
             }
-            parallelFor(N, [&](size_t i0_, size_t i1_) {
-            for (size_t i = i0_; i < i1_; ++i) {
-                float c[3] = {R[i], G[i], B[i]};
-                physicalNegFinish(n, c);
-                R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-            }
-            });
-            if (densGrain) {                        // Grain Model = Density: grain on the developed negative (see grainDensity)
-                const DensityGrain dg = makeDensityGrain(P, n, stockRef, stockGrainMul);
-                const bool col = dg.sat > 0.001f, str = P.grainStreaks > 0.0f;
-                parallelFor(N, [&](size_t i0_, size_t i1_) {
-                for (size_t i = i0_; i < i1_; ++i) {
-                    float c[3] = {R[i], G[i], B[i]};
-                    grainDensity(dg, c, nL[i], nF[i], col ? nR[i] : 0.0f, col ? nG[i] : 0.0f, col ? nB[i] : 0.0f,
-                                 str ? sL[i] : 0.0f, str ? sC[i] : 0.0f);
-                    R[i] = c[0]; G[i] = c[1]; B[i] = c[2];
-                }
+            // dyes, then the grain on the developed negative (Grain Model = Density, see grainDensity)
+            const DensityGrain dg = makeDensityGrain(P, n, stockRef, stockGrainMul);
+            const bool col = dg.sat > 0.001f, str = P.grainStreaks > 0.0f;
+            fours([&](size_t i0_, size_t i1_) {
+                forFours(i0_, i1_, [&](size_t i, int q) {
+                    F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                    physicalNegFinish(n, c);
+                    if (densGrain) {
+                        const F4 z(0.0f);
+                        grainDensity(dg, c, loadN(&nL[i], q), loadN(&nF[i], q), col ? loadN(&nR[i], q) : z, col ? loadN(&nG[i], q) : z, col ? loadN(&nB[i], q) : z,
+                                     str ? loadN(&sL[i], q) : z, str ? loadN(&sC[i], q) : z);
+                    }
+                    for (int k = 0; k < 3; ++k) storeN(&(*lay[k])[i], c[k], q);
                 });
-            }
+            });
         }
 
         // ------------------------------------------------------ lab (Full / Negative Only)
@@ -1402,26 +1496,27 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     }
 
     // ---------------------------------------------------------- output stage
+    // f(c): four pixels, planes -> output values
+    auto output = [&](const std::function<void(size_t, size_t)>& range) { parallelFor(N, [&](size_t i0_, size_t i1_) { range(i0_, i1_); }); };
     if (P.mode == MODE_HG_ONLY) {
-        parallelFor(N, [&](size_t i0_, size_t i1_) {
-        for (size_t i = i0_; i < i1_; ++i) {
-            float* d = dst + 4 * i;
-            d[0] = srcEncode(P.srcSpace, R[i]); d[1] = srcEncode(P.srcSpace, G[i]); d[2] = srcEncode(P.srcSpace, B[i]);
-            d[3] = A[i];
-        }
+        output([&](size_t i0_, size_t i1_) {
+            forFours(i0_, i1_, [&](size_t i, int q) {
+                F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                for (int k = 0; k < 3; ++k) c[k] = srcEncode(P.srcSpace, c[k]);
+                storePixels(dst + 4 * i, c, loadN(&A[i], q), q);
+            });
         });
         return;
     }
     if (P.mode == MODE_NEG_ONLY) {
         const bool phys = usesPhysicalFilm(P);     // physical: a positive scan of the negative (Print mode reads it back)
         const PhysNeg sn = physicalNegSetup(P, stockRef);   // scan pivot: the stock's grey
-        parallelFor(N, [&](size_t i0_, size_t i1_) {
-        for (size_t i = i0_; i < i1_; ++i) {
-            float* d = dst + 4 * i;
-            float c[3] = {R[i], G[i], B[i]};
-            if (phys) for (int k = 0; k < 3; ++k) c[k] = physicalScanLinear(c[k], 0.0f, sn.sref[k], sn.sslope[k]);   // planes hold negative density
-            d[0] = lin2di(c[0]); d[1] = lin2di(c[1]); d[2] = lin2di(c[2]); d[3] = A[i];
-        }
+        output([&](size_t i0_, size_t i1_) {
+            forFours(i0_, i1_, [&](size_t i, int q) {
+                F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+                for (int k = 0; k < 3; ++k) c[k] = lin2di(phys ? physicalScanLinear(c[k], 0.0f, sn.sref[k], sn.sslope[k]) : c[k]);   // planes hold negative density
+                storePixels(dst + 4 * i, c, loadN(&A[i], q), q);
+            });
         });
         return;
     }
@@ -1430,48 +1525,37 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
     const PrintCfg pc = makePrint(P);
     const float tiltAmt = (1.0f - pc.color) * (1.0f - pc.neutral);
     const float printSat = 0.88f + 0.12f * pc.color - 0.06f * pc.printLike;
-    const M3& toDisp = CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
+    const M3f toDisp(CM.workToDisp[clampi(P.display, 0, DISP_COUNT - 1)]);
     const bool physOut = usesPhysicalFilm(P);
     const int lookOut = lookOutKind(P.printSystem);
     const PhysPrint php = physOut ? physicalPrintSetup(P, stockRef) : lookPrintSetup(P);
-    parallelFor(N, [&](size_t i0_, size_t i1_) {
-    for (size_t i = i0_; i < i1_; ++i) {
-        float c[3] = {R[i], G[i], B[i]};
-        if (physOut) {
-            if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative's density
-                for (int k = 0; k < 3; ++k) c[k] = physicalScanDensity(c[k], php.sref[k], php.sslope[k]);
-            physicalPrintDensity(php, c);
-            float* d = dst + 4 * i;
-            writeOutput(P, toDisp, php.kind, c, d);
-            d[3] = A[i];
-            continue;
-        }
-        if (lookOut != LOOK_OUT_CURVE) {            // Look-based: Linear, Cineon Film Log or a measured print film
-            float* d = dst + 4 * i;
-            if (lookOut == LOOK_OUT_PRINT) {
+    output([&](size_t i0_, size_t i1_) {
+        forFours(i0_, i1_, [&](size_t i, int q) {
+            F4 c[3] = {loadN(&R[i], q), loadN(&G[i], q), loadN(&B[i], q)};
+            if (physOut) {
+                if (P.mode == MODE_PRINT_ONLY)          // input: the Negative mode's scan -> back to the negative's density
+                    for (int k = 0; k < 3; ++k) c[k] = physicalScanDensity(c[k], php.sref[k], php.sslope[k]);
+                physicalPrintDensity(php, c);
+                writeOutput(P, toDisp, php.kind, c);
+            } else if (lookOut == LOOK_OUT_PRINT) {     // Look-based: a measured print film, Cineon Film Log or Linear
                 for (int k = 0; k < 3; ++k) c[k] = lookRefDensity(c[k]);
                 physicalPrintDensity(php, c);
-                writeOutput(P, toDisp, PHYS_OUT_PRINT, c, d);
+                writeOutput(P, toDisp, PHYS_OUT_PRINT, c);
             } else if (lookOut == LOOK_OUT_CINEON) {
                 for (int k = 0; k < 3; ++k) c[k] = lookCineonCode(c[k]);
-                writeOutput(P, toDisp, PHYS_OUT_CINEON, c, d);
-            } else {
-                writeOutput(P, toDisp, PHYS_OUT_LINEAR, c, d);
+                writeOutput(P, toDisp, PHYS_OUT_CINEON, c);
+            } else if (lookOut == LOOK_OUT_LINEAR) {
+                writeOutput(P, toDisp, PHYS_OUT_LINEAR, c);
+            } else {                                    // the parametric print curve
+                const F4 s = vtanh(stopsOf(luma3(c)) * F4(1.0f / 3.0f)) * F4(tiltAmt);
+                const F4 cast[3] = {F4(0.25f) * s, F4(0.06f) * vmax(s, F4(0.0f)), F4(-0.25f) * s};
+                for (int k = 0; k < 3; ++k) c[k] = printY(pc, stopsOf(c[k]) + cast[k]);
+                const F4 L = luma3(c);
+                for (int k = 0; k < 3; ++k) c[k] = L + (c[k] - L) * F4(printSat);
+                writeDisplay(P, toDisp, c);
             }
-            d[3] = A[i];
-            continue;
-        }
-        float s = fastTanh(stopsOf(luma3(c)) / 3.0f) * tiltAmt;
-        const float cast[3] = {0.25f * s, s > 0 ? 0.06f * s : 0.0f, -0.25f * s};
-        float y[3];
-        for (int k = 0; k < 3; ++k) y[k] = printY(pc, stopsOf(c[k]) + cast[k]);
-        float L = luma3(y);
-        for (int k = 0; k < 3; ++k) y[k] = L + (y[k] - L) * printSat;
-
-        float* d = dst + 4 * i;
-        writeDisplay(P, toDisp, y, d);
-        d[3] = A[i];
-    }
+            storePixels(dst + 4 * i, c, loadN(&A[i], q), q);
+        });
     });
 }
 
