@@ -460,6 +460,6 @@ PUSH = {
     "foma_400": dict(charts={7 / 8.0: dict(blend=(2, 2, 0.0)), 9 / 8.0: dict(blend=(1, 1, 0.0)), 11 / 8.0: dict(blend=(0, 0, 0.0))}, stops=1.27,
                      note="Microphen 20 C: 7 / 9 / 11 min; no push times on the sheet: the middle of Kodak's three (1.23 / 1.27 / 1.39 for "
                           "2 stops): an estimate"),
-    "kodak_portra800": dict(frames={1: dict(frame=(81.6, 314.2, 265.8, 498.6), map={23: "B", 24: "G", 25: "R"}),
-                                    2: dict(frame=(357.6, 70.9, 542.2, 255.6), map={38: "B", 39: "G", 40: "R"})},
+    "kodak_portra800": dict(frames={1: dict(frame=(81.13, 314.06, 265.63, 498.52), map={23: "B", 24: "G", 25: "R"}),
+                                    2: dict(frame=(357.64, 70.98, 542.19, 255.52), map={38: "B", 39: "G", 40: "R"})},
                             note="the sheet's own Push 1 (EI 1600) and Push 2 (EI 3200) charts, on the same log H axis")}

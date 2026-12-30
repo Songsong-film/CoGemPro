@@ -110,13 +110,15 @@ def push_curves(push, chans, base):
     times (data/push.json, sources.PUSH), on the negative grid; one array (channels x samples) per step. Between two charted
     times the density goes linearly with the logarithm of the time (also a little beyond the last one); the change against
     the normal time is added to the stock's own curve (base). Pushed films charted themselves (Portra 800): those curves.
-    No time or chart for pull: the mean change per stop over what is charted, the other way (an estimate)."""
+    No time or chart for pull: the mean change per stop over what is charted, the other way (an estimate); for a colour film
+    the mean of its layers, since nothing charted says how a pull would tint it."""
     charts = [(t, np.array([table(c[k], NEG_X0, NEG_DX, NEG_N) for k in chans])) for t, c in push["curves"]]
     base = np.array(base)
     if push["kind"] == "frames":
         by = dict(charts)
         d = {p: by[p] - base for p in by}
-        d[-1], d[-2] = -0.5 * d[2], -d[2]
+        m = np.broadcast_to(d[2].mean(0), d[2].shape)
+        d[-1], d[-2] = -0.5 * m, -m
     else:
         L = np.log([t for t, _ in charts])
 
