@@ -23,6 +23,10 @@ LUTs) is used; the digitizer, the fits and the runtime model are this project's 
    per channel at log2 exposure relative to the 18 % grey, -10 .. +12 stops in 1/4 stop steps, linear in between. Beyond
    the charted range: flat toe; the shoulder continues with its end slope fading over one stop. Exposure Offset, Negative
    Contrast (about the grey) and Push/Pull (speed, gamma, fog) act on the table's input / output as before.
+   After 1.5.0 the stocks whose sheet charts several development times (Tri-X, T-Max 100 / 400, P3200, Neopan 400, Fomapan 400,
+   Portra 800; `sources.py` PUSH, `data/push.json`) take their Push/Pull from those curves instead: `kMeasuredPush` holds the
+   density at -2, -1, 0, +1, +2 stops, interpolated in ln(development time) between the charted curves by gen.py and between
+   the whole stops by the engine (`physicalPushCurves`). Every other stock keeps the generic speed / gamma / fog.
 4. **DIR, dyes, bleach.** As in 1.4.0's development effects. For datasheet stocks the layer -> dye matrix is the identity and
    the saturation 1: the curves are the integral densities as charted.
 5. **Print correction (dye absorption).** `printMat` (3x3): negative density -> printing density of the 2383 layers. The
@@ -49,12 +53,16 @@ LUTs) is used; the digitizer, the fits and the runtime model are this project's 
    Status A charts (Fujifilm 3513DI, Kodak Endura, the reversal stocks' own dye models) used to take the peak-normalized dyes
    as the charted densities, which left their blacks strongly coloured (500T on 3513DI: R 6.8x G; Velvia 50 projected:
    R 9.8x G). They are now scaled the same way at density 1.0, then the red and blue dye amounts per unit of charted density
-   are scaled so that every layer at its charted D-max gives a neutral black (gen.py status_a_dmax), and the printMat
-   neutral fit above applies to every print film. A per-dye linearization alone
+   are scaled so that every layer at its charted D-max gives a neutral black (gen.py status_a_dmax; Endura only since the
+   next step), and the printMat neutral fit above applies to every print film.
+   Later (after 1.5.0) the 3513DI and reversal curves are turned from Status A (integral) densities into dye amounts first,
+   with the ISO 5-3 Status A responses and the dyes' own spectra (gen.py dye_amounts), then scaled so that the neutral aim and
+   the D-max are neutral (neutral_scale). 3513DI's layers are lined up at Fujifilm's neutral aim (Status A R 1.10, G 1.05,
+   B 1.05) and its printMat is fitted by least squares of CIELAB a*, b* (visible tones weigh as seen) instead of log ratios. A per-dye linearization alone
    is far off (the dyes' density varies across each band). Black-and-white stocks are shown neutral (the print's green record
    for all channels), as on a black-and-white print.
 8. **Reversal** (Velvia 100): not printed; shown through its own dye model (`viewMat`, `viewRgb`, same fit on its peak-
-   normalized dyes, Status A reading each dye near its peak), balanced on its grey. Printer Exposure / lights add display
+   normalized dyes; after 1.5.0 its curves are dye amounts scaled so that grey, clear base and D-max are neutral), balanced on its grey. Printer Exposure / lights add display
    density (+1 stop = 0.30), Print Contrast pivots on the grey.
 9. **Neutral positive scan** and the Negative / Print modes invert around the stock's own grey density and slope (per
    channel; negative for a reversal stock), so the grey returns to 18 % and Negative -> Print equals Full.

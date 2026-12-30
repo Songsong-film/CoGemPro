@@ -102,6 +102,38 @@ def table(curve, x0, dx, n, fade=1.0, direction=+1):
     return y
 
 
+PUSH_STEPS = (-2, -1, 1, 2)                       # kPushSteps (PhysicalFilm.h physicalPushCurves): stops of push / pull
+
+
+def push_curves(push, chans, base):
+    """The characteristic curves of a stock pushed / pulled by PUSH_STEPS stops, from the sheet's curves at several development
+    times (data/push.json, sources.PUSH), on the negative grid; one array (channels x samples) per step. Between two charted
+    times the density goes linearly with the logarithm of the time (also a little beyond the last one); the change against
+    the normal time is added to the stock's own curve (base). Pushed films charted themselves (Portra 800): those curves.
+    No time or chart for pull: the mean change per stop over what is charted, the other way (an estimate); for a colour film
+    the mean of its layers, since nothing charted says how a pull would tint it."""
+    charts = [(t, np.array([table(c[k], NEG_X0, NEG_DX, NEG_N) for k in chans])) for t, c in push["curves"]]
+    base = np.array(base)
+    if push["kind"] == "frames":
+        by = dict(charts)
+        d = {p: by[p] - base for p in by}
+        m = np.broadcast_to(d[2].mean(0), d[2].shape)
+        d[-1], d[-2] = -0.5 * m, -m
+    else:
+        L = np.log([t for t, _ in charts])
+
+        def at(l):
+            i = int(np.clip(np.searchsorted(L, l) - 1, 0, len(L) - 2))
+            w = (l - L[i]) / (L[i + 1] - L[i])
+            return charts[i][1] * (1.0 - w) + charts[i + 1][1] * w
+        stops = {int(p): np.log(t) for p, t in push["stops"].items()}
+        d = {p: at(l) - at(0.0) for p, l in stops.items()}
+        for p in (-1, -2):
+            if p not in d:                       # as many stops of time as the first push, along the whole charted range
+                d[p] = p * stops[1] * (charts[-1][1] - at(0.0)) / L[-1]
+    return [np.maximum.accumulate(np.maximum(base + d[p], 0.0), 1) for p in PUSH_STEPS]
+
+
 # --------------------------------------------------------------------------------------------------- spectral fits
 def layer_sens(src):
     """Linear spectral sensitivity per layer (R, G, B) on WL; zero outside the charted range."""
@@ -275,8 +307,7 @@ def view_fit(dyes, illum, amax=3.0, seed=1):
 
 def end_normalize(dyes, illum):
     """END (equivalent neutral density) curves: a print whose three dyes are each at END 1.0 is a neutral of visual density
-    1.0 - the definition of END (Status A charts, 3513DI and Endura, are taken the same way at density 1.0, where a visual
-    neutral's Status A densities are close to equal, then given a neutral D-max: status_a_dmax). The single-dye spectra as digitized from the datasheet do not quite add up to that (2383: the
+    1.0 - the definition of END (Status A charts: see dye_amounts and status_a_dmax). The single-dye spectra as digitized from the datasheet do not quite add up to that (2383: the
     three charted dyes at 1.0 view as density 0.867 under D65, the sheet's own neutral curve as 0.995: the dye charts lose
     density where the dyes overlap), and taken as they were they made every print density about 13 % too low (lifted blacks,
     less contrast). Each dye is scaled so that equal amounts of 1.0 project as the viewing white's chromaticity at visual
@@ -292,11 +323,11 @@ def end_normalize(dyes, illum):
 
 
 def status_a_dmax(Q, M, curves):
-    """Status A curves (print films 3513DI and Endura, reversal stocks): Status A reads each dye through a narrow band, so a visual neutral does not
-    have equal Status A densities everywhere; END curves (2383) do by definition. The dyes are scaled to END at density 1.0
-    (end_normalize); for a Status A chart the red and blue densities are then scaled (columns of Q) so that the print's
-    maximum black - every layer at its charted D-max - is a neutral, as print films, papers and reversal films are made to give. Returns Q
-    and the scales (R, G = 1, B)."""
+    """Status A curves taken as dye amounts (Endura paper only): scaled to END at density 1.0 (end_normalize), then the red and
+    blue densities (columns of Q) so that the print's maximum black - every layer at its charted D-max - is a neutral, as
+    papers are made to give. Endura stays with this reading: its grey scale already prints neutral within 3 % (R / G, B / G),
+    and turning its reflection densities into dye amounts (dye_amounts, below: 3513DI and the reversal films) with the sheet's
+    dye curves gives a coloured one. Returns Q and the scales (R, G = 1, B)."""
     a = np.array([c.max() - c.min() for c in curves])
 
     def res(lk):
@@ -306,6 +337,85 @@ def status_a_dmax(Q, M, curves):
     lk = least_squares(res, np.zeros(2)).x
     k = np.array([np.exp(lk[0]), 1.0, np.exp(lk[1])])
     return Q * k[None, :], k
+
+
+# ISO status A densitometer: log10 spectral products (lamp x response, 5.000 at the peak), every 10 nm from the first
+# wavelength, with the standard's slopes beyond (ANSI/ISO 5-3-1995 = ANSI/NAPM IT2.18-1996, table 3)
+STATUS_A = {"B": (420, [3.602, 4.819, 5.000, 4.912, 4.620, 4.040, 2.989, 1.566, 0.165], 0.380, -0.140),
+            "G": (500, [1.650, 3.822, 4.782, 5.000, 4.906, 4.644, 4.221, 3.609, 2.766, 1.579], 0.220, -0.170),
+            "R": (600, [2.568, 4.638, 5.000, 4.871, 4.604, 4.286, 3.900, 3.551, 3.165, 2.776, 2.383, 1.970, 1.551, 1.141, 0.741, 0.341],
+                  0.270, -0.040)}
+
+
+def status_a_density(a, eps):
+    """Status A densities R, G, B of the dye amounts a (C, M, Y; spectra eps)."""
+    out = []
+    for k in "RGB":
+        w0, v, up, down = STATUS_A[k]
+        w1 = w0 + 10.0 * (len(v) - 1)
+        y = np.interp(WL, w0 + 10.0 * np.arange(len(v)), v)
+        y = np.where(WL < w0, v[0] + up * (WL - w0), np.where(WL > w1, v[-1] + down * (WL - w1), y))
+        w = 10.0 ** (y - 5.0)
+        out.append(-np.log10((w * 10.0 ** (-(np.asarray(a) @ eps))).sum() / w.sum()))
+    return np.array(out)
+
+
+def dye_amounts(dyes, curves):
+    """Charted Status A densities -> amounts of the three dyes (END scale: end_normalize), the classic integral to analytical
+    density step. A Status A reading is an integral density: the red one, say, also holds the magenta dye's absorption near
+    600 nm. Up to 1.5.0 the charted densities were taken as dye amounts, and these absorptions were counted twice (once in the
+    chart, once in the view model): Fujifilm's own aim for a neutral grey on 3513DI (R 1.10, G 1.05, B 1.05) came out cyan
+    (CIELAB a* -5). Linear, through the derivatives of the densities at a neutral of density 1 (an exact solution at every
+    density breaks down in the blacks, where the dyes' digitized tails decide). Check of the table and the spectra: Kodak's
+    grey aim for 2383 (R 1.09, G 1.06, B 1.03 = visual neutral of density 1.0) gives a* -0.3, b* -1.9; Fujifilm's a* -1.5,
+    b* -0.6. curves: density above D-min per channel; returns the amounts of C, M, Y, one row each, never below 0 nor
+    reversing (the curves' order kept)."""
+    eps = np.stack([dyes["C"], dyes["M"], dyes["Y"]])
+    h, one = 1e-3, np.ones(3)
+    J = np.array([(status_a_density(one + h * e, eps) - status_a_density(one - h * e, eps)) / (2.0 * h) for e in np.eye(3)]).T
+    a = np.maximum(np.linalg.solve(J, np.asarray(curves)), 0.0)
+    if a[0, -1] >= a[0, 0]:
+        return np.maximum.accumulate(a, 1)
+    return np.maximum.accumulate(a[:, ::-1], 1)[:, ::-1]
+
+
+def neutral_scale(A, ag, Q):
+    """Dye amounts A (C, M, Y rows) on the scale where two points the film maker makes neutral show neutral through the view
+    model Q: the grey (amounts ag) and the maximum black. Per dye a' = a (p + q a), p and q from these two; what lies between
+    them is the charted curves' own. The green density is kept: it carries the tone scale. Returns the amounts and the scales
+    at the grey and the black."""
+    n = np.linalg.solve(Q, np.ones(3))                          # amounts that show equal display densities: a neutral
+    scale = lambda a: n * float((Q @ a)[1]) / a
+    am = A.max(1)
+    kg, km = scale(ag), scale(am)
+    q = (km - kg) / (am - ag)
+    B = A * ((kg - q * ag)[:, None] + q[:, None] * A)
+    step = np.diff(B, axis=1) * (1.0 if A[0, -1] > A[0, 0] else -1.0)
+    if (step < -1e-6).any():
+        raise SystemExit("neutral_scale: a curve reverses")
+    return B, kg, km
+
+
+def reversal_neutral(curves, dyes, Q, M):
+    """A reversal stock's Status A curves -> its dye amounts, on the scale where its own neutrals project neutral: the grey
+    and the maximum black (neutral_scale; what a slide film is made to give on the projector: the sheets state no aim).
+    Up to 1.5.0 only the black was made neutral this way, and the grey by an offset of the display densities - like a
+    coloured filter in the projector, which tinted the clear base and every highlight (Velvia 50: R +27 % of G, E100: B -16 %).
+    Now the grey needs no such offset and the base stays the projector's white. The grey is the one at the stock's speed
+    offset (reversal_speed), which depends on the curves: solved together. Returns the curves (amounts + D-min), the speed
+    and the scales at the grey and the black."""
+    xs = NEG_X0 + NEG_DX * np.arange(NEG_N)
+    dmin = np.array([c.min() for c in curves])
+    A = dye_amounts(dyes, np.array(curves) - dmin[:, None])
+    speed = 0.0
+    for _ in range(60):
+        B, kg, km = neutral_scale(A, np.array([np.interp(speed, xs, a) for a in A]), Q)
+        new = reversal_speed(B, Q, M)
+        done = abs(new - speed) < 1e-6
+        speed = new
+        if done:
+            break
+    return [b + d for b, d in zip(B, dmin)], speed, kg, km
 
 
 DIR_DIFFUSION_UM = 25.0       # how far the inhibitor spreads (gaussian sigma, um on the film): ParamTable physicalDirSize default
@@ -429,8 +539,11 @@ def fit_print_neutral(curves, speed, T, pr):
     the tone scale, stays as charted) to keep the printed grey scale neutral: least squares of log2(R / G) and log2(B / G) in
     display light of the timed print of a neutral ramp over NEUTRAL_RANGE (every stop weighs the same, so the shadows count as
     much as the mid-tones). An estimate standing in for the unpublished printing-density curves. Status A print films
-    (3513DI, Endura) are first given a neutral D-max (status_a_dmax): the black's colour is set by the print's own D-max per
-    layer, which these scales cannot move. Returns the scaled T, the
+    are first read as dye amounts (3513DI: dye_amounts) or given a neutral D-max (Endura: status_a_dmax): the black's colour is set by the print's own D-max per
+    layer, which these scales cannot move. 3513DI (fit "lab"): least squares of CIELAB a*, b* instead. Its three curves differ in
+    shape, so no two scales make every stop neutral, and the ratios' equal weights spent them on the stops below L* 1, which
+    nobody sees: the visible tones stayed bluish 1 to 3 stops under the grey and yellow-green above it. (2383 and Endura come
+    out close to neutral at every stop either way and keep the ratios.) Returns the scaled T, the
     scales (R, B) and the rms channel ratio (stops) before and after."""
     xs = np.arange(NEUTRAL_RANGE[0], NEUTRAL_RANGE[1] + 1e-6, 0.25)
 
@@ -438,7 +551,10 @@ def fit_print_neutral(curves, speed, T, pr):
         Tk = T.copy(); Tk[0] *= k[0]; Tk[2] *= k[1]
         rgb = np.maximum(print_neutral(curves, speed, Tk, pr, xs), 1e-9)
         return np.log2(rgb[:, [0, 2]] / rgb[:, [1]]).ravel()
-    r = least_squares(ratios, np.ones(2), bounds=([0.6, 0.6], [1.6, 1.6]))
+    def chroma(k):
+        Tk = T.copy(); Tk[0] *= k[0]; Tk[2] *= k[1]
+        return _lab709(np.maximum(print_neutral(curves, speed, Tk, pr, xs), 1e-9))[:, 1:].ravel()
+    r = least_squares(chroma if pr.get("fit") == "lab" else ratios, np.ones(2), bounds=([0.6, 0.6], [1.6, 1.6]))
     Tk = T.copy(); Tk[0] *= r.x[0]; Tk[2] *= r.x[1]
     rms = lambda k: float(np.sqrt(np.mean(ratios(k) ** 2)))
     return Tk, r.x, rms(np.ones(2)), rms(r.x)
@@ -578,12 +694,23 @@ def main():
         p_curves = []
         for k in "RGB":
             c = np.asarray(p_src["char"][k], float).copy(); c[:, 0] *= LOG2_10
-            p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.5))
-        if pr.get("status_a"):                   # Status A: the dye amounts per unit of charted density, set by a neutral D-max
+            if "aim" in pr:                      # layers charted apart: lined up where the film maker's neutral grey sits
+                aim = dict(zip("RGB", pr["aim"]))
+                at = lambda ch: float(np.interp(aim[ch], *np.asarray(p_src["char"][ch], float)[:, ::-1].T)) * LOG2_10
+                c[:, 0] += at("R") - at(k)
+            p_curves.append(table(c, PR_X0, PR_DX, PR_N, fade=0.01 if k in pr.get("clipped", "") else 0.5))
+        if "aim" in pr:                          # Status A read as what it is: integral densities (dye_amounts)
+            lo = np.array([c[0] for c in p_curves])[:, None]
+            d_grey = np.column_stack([np.zeros(3), np.array(pr["aim"]) - lo[:, 0]])     # above the base, as the curves
+            p_amt, kg, km = neutral_scale(dye_amounts(p_dyes, np.array(p_curves) - lo), dye_amounts(p_dyes, d_grey)[:, 1], Qp)
+            p_curves = list(p_amt + lo)
+            report.append("%s Status A -> dye amounts C, M, Y; scales at the aim grey %s: %s, at D-max %s" % (
+                pid, pr["aim"], np.round(kg, 3).tolist(), np.round(km, 3).tolist()))
+        elif pr.get("status_a"):                 # Status A: the dye amounts per unit of charted density, set by a neutral D-max
             Qp, k_a = status_a_dmax(Qp, Mp, p_curves)
             report.append("%s Status A -> dye amount R x%.4f B x%.4f (D-max neutral)" % (pid, k_a[0], k_a[2]))
         prints.append(dict(id=pid, name=p_src["name"], sens=layer_sens(s_src), lamp=illuminant(pr.get("lamp", "BB3200")),
-                           curves=p_curves, Q=Qp, M=Mp))
+                           curves=p_curves, Q=Qp, M=Mp, fit=pr.get("fit", "ratio")))
         report.append("%s view: Q %s M %s, fit CIEDE2000 mean %.2f p95 %.2f" % (pid, np.round(Qp, 4).tolist(), np.round(Mp, 4).tolist(), de_m, de_p))
     for p in prints:                             # Look-based engine: its reference negative printed neutral too
         ref = look_ref_curve()
@@ -591,8 +718,9 @@ def main():
         p["ref"] = np.array([kk[0], 1.0, kk[1]])
         report.append("%s: Look-based reference negative printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
             p["id"], kk[0], kk[1], c0, c1))
-    generic = {}
-    entries, emap = [], {}
+    entries, pushes = [], []
+    with open(os.path.join(HERE, "data", "push.json")) as fh:
+        push = json.load(fh)
     model_err = []
     for st in STOCKS:
         base = load(st["data"])
@@ -612,26 +740,30 @@ def main():
         RP, merr, mrep = fit_exposure(s, illum, E)
         model_err.append(merr)
         sign = -1.0 if rev else 1.0
-        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, RP, sign)
         dyes = neg_dyes(base) if "dyes_from" not in st else neg_dyes(load(st["dyes_from"]))
-        T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
-        speed0 = st.get("speed", 0.0)
-        if not (mono or rev):                    # each colour negative's grey scale printed neutral on each print film
-            for i, p in enumerate(prints):
-                T[i], kk, c0, c1 = fit_print_neutral(curves, speed0, T[i], p)
-                report.append("%-24s on %-12s printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
-                    st["name"], p["id"], kk[0], kk[1], c0, c1))
-        if rev:                                  # Status A charts, projected: as the Status A print films
+        speed = st.get("speed", 0.0)
+        if rev:                                  # Status A charts, projected: curves as dye amounts, see reversal_neutral
             pk, _ = end_normalize(dyes, D65)
             V, VM, vm, vp = view_fit(pk, D65, amax=3.5)
-            V, k_a = status_a_dmax(V, VM, curves)
-            report.append("%-24s reversal: Status A -> dye amount R x%.4f B x%.4f (D-max neutral)" % (st["name"], k_a[0], k_a[2]))
+            curves, speed, kg, km = reversal_neutral(curves, pk, V, VM)
+            report.append("%-24s reversal: dye amount scales C, M, Y at the grey %s, at D-max %s" % (
+                st["name"], np.round(kg, 3).tolist(), np.round(km, 3).tolist()))
         else:
             V, VM = np.eye(3), np.eye(3)
-        speed = st.get("speed", 0.0)
-        if rev:
-            speed = max(speed, reversal_speed(curves, V, VM))
+        k_ii, r0 = (0.0, 1.0) if mono else fit_interimage(curves, RP, sign)
+        T = [np.eye(3) if (mono or rev) else print_mat(dyes, p["sens"], p["lamp"]) for p in prints]   # per print film
+        if not (mono or rev):                    # each colour negative's grey scale printed neutral on each print film
+            for i, p in enumerate(prints):
+                T[i], kk, c0, c1 = fit_print_neutral(curves, speed, T[i], p)
+                report.append("%-24s on %-12s printing density R x%.3f B x%.3f, grey scale R/G, B/G rms %.3f -> %.3f stops" % (
+                    st["name"], p["id"], kk[0], kk[1], c0, c1))
         mtf = stock_mtf(st, mono, None if mono else interimage_small(curves, k_ii, sign), report)
+        if st["data"] in push and not any(q["src"] == st["data"] for q in pushes):
+            pc = push_curves(push[st["data"]], ["N"] if mono else ["R", "G", "B"], curves[:1] if mono else curves)
+            pushes.append(dict(src=st["data"], n=1 if mono else 3, curves=pc))
+            i0 = int(round(-NEG_X0 / NEG_DX))
+            report.append("%-24s push -2 -1 0 +1 +2: grey D %s" % (st["name"], " ".join(
+                "%.3f" % c[1 if len(c) > 1 else 0][i0] for c in (pc[0], pc[1], curves, pc[2], pc[3]))))
         entries.append(dict(name=st["name"], index=idx[st["name"]], rev=rev, curves=curves, E=E, T=T, V=V, VM=VM, ii=k_ii,
                             speed=speed, src=st["data"], mtf=mtf, RP=RP))
         report.append("%-24s %s" % (st["name"], mrep))
@@ -651,7 +783,7 @@ def main():
     out.append("struct MeasuredStock {\n    const char* name;     // the kStocks entry it replaces\n    const char* source;   // tools/filmdata/data/<source>.json\n    bool reversal;\n"
                "    float speed;          // exposure offset in stops (Cinestill: the base stock at its box speed)\n"
                "    float interimage;     // inhibition between layers, stops per unit of excess density (estimate; see gen.py interimage)\n"
-               "    float curve[3][kMeasNegN];   // density R, G, B (Status M for negatives, Status A / diffuse for reversal)\n"
+               "    float curve[3][kMeasNegN];   // density R, G, B (Status M / diffuse for negatives; reversal: dye amounts + D-min, gen.py reversal_neutral)\n"
                "    float rootPoly[3][6];  // Rec.709 scene-linear (r, g, b, sqrt rg, sqrt gb, sqrt rb) -> layer exposure R, G, B\n"
                "    float printMat[kMeasPrintCount][9];   // negative density -> printing density of each print film (layers R, G, B)\n"
                "    float viewMat[9];     // reversal: density above D-min -> display density (Q)\n"
@@ -666,6 +798,14 @@ def main():
             "{" + ", ".join(fmt(np.round(v, 3)) for v in e["mtf"]) + "}"))
     out.append("};")
     out.append("static const int kNumMeasuredStocks = (int)(sizeof(kMeasuredStocks) / sizeof(kMeasuredStocks[0]));")
+    out.append("// Push / pull: the curves at %s stops of the stocks whose datasheet charts several development times (gen.py" % ", ".join("%+d" % p for p in PUSH_STEPS))
+    out.append("// push_curves); one row per step and channel (1: black-and-white, 3: R, G, B).")
+    for q in pushes:
+        out.append("static const float kPush_%s[%d][kMeasNegN] = {\n    %s};" % (q["src"], len(PUSH_STEPS) * q["n"], ",\n    ".join(fmt(np.round(r, 4)) for c in q["curves"] for r in c)))
+    out.append("struct MeasuredPush { const char* source; int channels; const float (*curve)[kMeasNegN]; };")
+    out.append("static const int kPushSteps = %d;" % len(PUSH_STEPS))
+    out.append("static const MeasuredPush kMeasuredPush[] = {%s};" % ", ".join('{"%s", %d, kPush_%s}' % (q["src"], q["n"], q["src"]) for q in pushes))
+    out.append("static const int kNumMeasuredPush = (int)(sizeof(kMeasuredPush) / sizeof(kMeasuredPush[0]));")
     report.append("exposure, all datasheet stocks, mean log2 error on held-out reflectances: root-polynomial %.3f (matrix %.3f)" % tuple(np.mean(model_err, 0)[::-1]))
     lm, lerr = lorentz_mix()
     report.append("MTF scatter as two gaussians: w %.4f c1 %.4f c2 %.4f (max error %.4f)" % (lm[0], lm[1], lm[2], lerr))

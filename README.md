@@ -73,6 +73,13 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 
 ## 14. 변경 내역
 ### 다음 버전
+- **물리 엔진 색 정확도**: Physical density 엔진의 색 편향을 원본 데이터시트와 대조해, 계산 오류는 고치고 필름의 성질은 남겼습니다. Kodak 2383과 Endura 출력은 바뀌지 않습니다(아래의 Neopan 400과 슬라이드 제외).
+  - 슬라이드 5종(Velvia 50 / 100, Provia 100F, Astia 100F, Ektachrome E100): 회색을 맞추려고 화면 전체에 색 필터를 씌우듯 보정해서, 투명해야 할 흰색에 색이 묻었습니다(Velvia 50은 빨강이 초록보다 27 % 강했고, E100은 파랑이 16 % 약했음). 차트의 Status A 농도를 염료 양으로 바꾼 뒤 염료 양을 맞추는 방식으로 고쳐 흰색과 회색이 모두 무채색입니다. 회색 단계의 평균 색 편차(CIELAB 채도)가 3.5에서 0.8로 줄었습니다.
+  - Fujifilm 3513DI: Status A 농도를 염료 양으로 그대로 쓰던 것과 세 층의 위치를 짐작으로 맞추던 것을 고쳤습니다(Fujifilm 매뉴얼의 중성 목표 농도 R 1.10, G 1.05, B 1.05 사용). 회색 단계에서 세 채널의 최대 차이가 화면값 0.064에서 0.039로 줄었습니다. 남은 편차는 차트의 세 곡선 모양이 서로 달라 생기는 것입니다. 회색보다 2~3스톱 어두운 곳은 전에는 푸른빛, 이제는 약한 황록빛입니다. 분광 감도와 염료는 여전히 2383에서 빌린 추정입니다.
+  - Neopan 400: 기준 곡선으로 시트의 EI 800 현상 시간(8¾분)을 쓰고 있었습니다. EI 400의 7½분으로 바로잡아 기본 대비가 낮아집니다.
+- **실측 Push/Pull 7종**: Tri-X 400, T-Max 100, T-Max 400, T-Max P3200, Neopan 400, Fomapan 400, Portra 800은 Physical density 엔진의 Push/Pull이 모든 스톡에 같은 공식 대신 데이터시트의 현상 시간별 곡선을 따릅니다. 예를 들어 Portra 800의 +1은 회색을 0.46에서 0.68로 올립니다(공통 공식은 0.59). 나머지 스톡은 시트에 시간별 곡선이 없어 공통 공식을 그대로 씁니다.
+  - 추정이 들어간 부분: T-Max 100의 현상 시간(PDF에서 숫자를 읽을 수 없어 곡선의 대비로 계산), Fomapan 400의 증감 시간(시트에 없어 Kodak 흑백의 중간값), P3200의 +2(차트 범위 밖), Neopan 400과 Portra 800의 Pull(Push 쪽 변화를 반대로 적용, Portra 800은 색이 생기지 않게 세 층의 평균 변화를 씀).
+  - Portra 800을 Push하면 회색 근처의 어두운 톤에 약한 자주빛이 돕니다. Kodak의 Push 1과 Push 2 차트에서 초록 층의 농도가 빨강과 파랑 층보다 덜 늘기 때문이며, 필름의 특성으로 보고 남겼습니다.
 - **Fine Detail이 HD에서 작동하지 않던 오류 수정(CPU, GPU)**: Fine Detail의 블러(1920 폭, Fine Size 1에서 0.8픽셀)를 정수 반지름으로 반올림하면서 0이 되어 슬라이더를 움직여도 그림이 그대로였습니다. 이제 소수 반지름으로 계산해 모든 해상도에서 작동합니다(`fineDetailRadius`). Fine Detail을 쓰는 설정의 결과가 바뀌며, 이 값을 쓰는 오리지널 룩 8개도 HD에서 조금 달라집니다.
 - **룩을 바꿀 때 이전 룩의 값이 남던 문제 수정**: 오리지널 룩에서 필름 룩으로 바꾸면 노출, 색온도, 블룸, Physical Film Engine 값이 남았습니다. 이제 이전 룩이 정했고 새 룩은 정하지 않는 항목을 기본값으로 되돌립니다. 사용자가 직접 바꾼 값과 키프레임이 있는 항목은 그대로 둡니다(`forLookLeftovers`).
 - **사용자 설명서 새로 정리**: `docs/USER_GUIDE.md`를 1부(처음 시작하기: 설치, Source / Output 고르기, 룩 비교 그림, 자주 쓰는 조절, 문제 해결)와 2부(모든 기능)로 나누고, PDF를 1.5.0 기준으로 다시 만들었습니다(1.4.1 PDF는 삭제). 메뉴와 맞지 않던 내용(룩 표의 위브와 먼지, Print Contrast가 켜지는 조건, 빠진 범위)을 `src/ParamTable.h`와 대조해 고쳤습니다. 그림과 PDF는 `tools/docs/`의 스크립트로 다시 만듭니다.
@@ -273,7 +280,7 @@ spektrafilm(Andrea Volpato의 스펙트럼 기반 필름 시뮬레이션)이 다
 - **Physical Film Engine > Print / Scan:** Kodak 2383 print (datasheet), Neutral positive scan, Linear, Cineon Film Log, Fujifilm 3513DI print (datasheet), Kodak Endura Premier paper (datasheet) 중 하나를 고릅니다. Linear는 Neutral positive scan과 같은 반전 스캔을 디스플레이 감마 없이 장면 기준 선형값으로 내보내고(Output은 원색만 적용), Cineon Film Log는 네거티브의 인화 농도를 Cineon 코드값(0.002D / 코드, 회색은 Cineon 곡선의 0.18 위치인 467.8)으로 내보냅니다(Output 무시). 프린터 라이트와 Printer Exposure는 이 둘에서 스캔 노출로 작동합니다.
 - **Exposure Offset / Negative Contrast:** 네거티브 노출과 콘트라스트를 조절합니다.
 - **Printer Exposure / Print Contrast:** 프린트 단계의 노출(+: 프린터 빛이 많아져 어두운 프린트)과 콘트라스트(회색을 중심으로)를 조절합니다. Print Contrast는 2383 프린트에서만 씁니다.
-- **Lab > Push/Pull (1.4.0):** 물리 모드에서는 현상으로 동작합니다. 같은 노출에서 농도가 늘고(+1에서 회색 0.46 → 0.61) 곡선이 가팔라지며 포그가 조금 늘어납니다. Pull은 반대입니다. 노출 부족을 푸시로 보정하는 실제 사용법과 같습니다.
+- **Lab > Push/Pull (1.4.0):** 물리 모드에서는 현상으로 동작합니다. 같은 노출에서 농도가 늘고(+1에서 회색 0.46 → 0.61) 곡선이 가팔라지며 포그가 조금 늘어납니다. Pull은 반대입니다. 다음 버전부터 데이터시트에 현상 시간별 곡선이 있는 7종(Tri-X 400, T-Max 100 / 400 / P3200, Neopan 400, Fomapan 400, Portra 800)은 그 곡선을 따릅니다. 노출 부족을 푸시로 보정하는 실제 사용법과 같습니다.
 
 ### 현상·프린트 효과 (1.4.0)
 
@@ -342,11 +349,11 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 | Fuji Acros 100, Kodak Double-X 5222 | AF3-0258E(Acros II), H-1-5222(1.5.0에서 추가) | 이미지 차트. D-76 20°C 7분 / D-96 6½분. Acros II 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
 | Fuji Astia 100F | Astia 100F 일본어 시트(다음 버전에서 추가) | 리버설, 자체 분광 감도·단일 염료·MTF. 회색 위치 +0.24스톱 |
 | Fuji Pro 160NS / C200 / Reala 100 | 160NS 일본어 시트, C200 시트, Professional Data Guide AF3-207U의 Superia Reala(다음 버전에서 추가) | 자체 분광 감도와 MTF, 단일 염료 모양은 5219에서. C200은 이미지 차트. C200과 Reala의 차트는 표시 감도보다 1스톱 남짓 빠르게 그려져 있어 회색이 그만큼 진함 |
-| Fuji Neopan 400 | Neopan 400 일본어 시트(다음 버전에서 추가) | D-76 20°C 8¾분, 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
+| Fuji Neopan 400 | Neopan 400 일본어 시트(다음 버전에서 추가) | D-76 20°C 7½분(EI 400), 분광 감도는 5400K 스펙트로그램에서 광원을 나눔 |
 | Kodak T-Max P3200 | F-4001(다음 버전에서 추가) | T-MAX 현상액 12분(11분과 13분 곡선의 중간, EI 3200) |
 | Fomapan 400 | Fomapan 400 Action 04/23(다음 버전에서 추가) | Microphen 8분(7분과 9분 곡선의 중간), 상대 노광: 회색은 감도점에서, 이 현상의 감도가 약 ISO 308이라 0.38스톱 낮춤. 분광 감도 축에 눈금이 없어 추정 |
 | (프린트) Kodak Vision 2383 | H-61B, 2383 데이터시트 | END 곡선, 이미지 차트에서 분광 감도·염료 |
-| (프린트) Fujifilm Eterna-CP 3513DI | Fujifilm 영화 필름 매뉴얼(사용자 제공 PDF) | Status A 곡선만 있음: 절대 노광 축이 없고 G·B 1.0 log H 이동을 되돌림(가정), 분광 감도·염료는 2383에서 빌림(추정) |
+| (프린트) Fujifilm Eterna-CP 3513DI | Fujifilm 영화 필름 매뉴얼(사용자 제공 PDF) | Status A 곡선만 있음: 절대 노광 축이 없어 세 층을 매뉴얼의 중성 목표 농도(R 1.10, G 1.05, B 1.05)에서 맞춤, 분광 감도·염료는 2383에서 빌림(추정) |
 | (인화지) Kodak Endura Premier | E-4070(사용자 제공 PDF) | PDF 벡터, Status A 반사 농도, D50 관찰, 확대기 3200K로 인화 농도 계산 |
 
 - **색 섞임**: ColorChecker 24색을 스톡의 기준 광원(T: 3200K, D: D55) 아래에서 데이터시트 분광 감도로 노광한 값에 맞춘 3x3 행렬(행 합 1, 무채색 유지). 평균 오차 0.03~0.09스톱.

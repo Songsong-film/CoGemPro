@@ -403,8 +403,9 @@ SOURCES = [
                         "D = 1.0 above D-min")),
     dict(id="fuji_neopan400", name="Fujifilm Neopan 400 Presto", url=F_JP + "(163AR0120A)", file="neopan400.pdf",
          char=dict(page=3, frame=(88.0, 269.1, 265.8, 375.8), xcal=((105.74, -3.0), (247.97, 1.0)), ycal=((375.76, 0.0), (269.07, 3.0)),
-                   draws=[33], pick_run=1, min_items=4, mono=True, xunit="logH", iso=400, density="diffuse visual", illuminant="daylight",
-                   note="D-76 20 C small tank, the 8 3/4 min curve (G-bar 0.65) of 7 1/2 / 8 3/4 / 12 min"),
+                   draws=[33], pick_run=2, min_items=4, mono=True, xunit="logH", iso=400, density="diffuse visual", illuminant="daylight",
+                   note="D-76 20 C small tank, the 7 1/2 min curve (G-bar 0.54) of 7 1/2 / 8 3/4 / 12 min: the sheet's time for "
+                        "EI 400 (p. 2; 8 3/4 min, used up to 1.5.0, is its time for EI 800)"),
          sens=dict(page=3, frame=(87.1, 442.2, 256.4, 588.0), xcal=((98.93, 400), (245.39, 700)), ycal=((539.51, 0.0), (490.9, 1.0)),
                    draws=[52], mono=True, min_items=4, source_K=5400.0,
                    note="spectrogram to daylight (5400 K): read as log sensitivity (the sheet's 1.0 bar), the source divided out as a "
@@ -432,3 +433,33 @@ SOURCES = [
                         "(tungsten 2850 K, 1.5 log over the frame, source divided out), the reading that gives the blue-high shape of the "
                         "other conventional panchromatic films (a linear one would put the blue 0.5 log under the red): an estimate")),
 ]
+
+# ---- push / pull: the sheets that chart several development times (extract.py -> data/push.json, gen.py push_curves).
+# charts: relative development time (1: the time of the stock's curve above) -> how that chart is read (over the stock's own
+# 'char' entry). stops: the relative time that push / pull by so many stops stands for: the sheet's own times for exposure
+# indices one and two stops apart, or (one number) its time for a 2-stop push, the others in geometric steps - the same
+# steps shorter for pull, where the sheets give no times. frames: the pushed films themselves are charted (Portra 800).
+PUSH = {
+    "kodak_trix400": dict(charts={6 / 8.0: dict(map={21: "N"}), 1.0: dict(map={22: "N"}), 10 / 8.0: dict(map={23: "N"}), 12 / 8.0: dict(map={20: "N"})},
+                          stops=10.75 / 7.75, note="D-76 large tank 20 C: 6 / 8 / 10 / 12 min; normal 7 3/4 min, EI 1600 10 3/4 min"),
+    "kodak_tmax100": dict(charts={0.83: dict(map={108: "N"}), 1.0: dict(map={106: "N"}), 1.21: dict(map={107: "N"})},
+                          stops=8.25 / 6.5, note="D-76 small tank 20 C: the charted times are unreadable in the PDF; taken from the curves' contrast "
+                          "(0.83 / 1 / 1.21 of the middle one) with the sheet's D-76 time factors (20 % less contrast: 0.8, 20 % more: "
+                          "1.2); normal 6 1/2 min, EI 400 8 1/4 min"),
+    "kodak_tmax400": dict(charts={6 / 8.0: dict(map={11: "N"}), 1.0: dict(map={12: "N"}), 11 / 8.0: dict(map={13: "N"})},
+                          stops=9.25 / 7.5, note="D-76 small tank 20 C: 6 / 8 / 11 min; normal 7 1/2 min, EI 1600 9 1/4 min"),
+    "kodak_p3200": dict(charts={9 / 12.0: dict(blend=(0, 0, 0.0), tol=6, paths=[[(-3.76, .33), (-3.5, .345), (-3.2, .41), (-3.0, .49), (-2.5, .73),
+                                    (-2.0, .98), (-1.5, 1.29), (-1.0, 1.56), (-.5, 1.8), (.04, 2.02)]]),
+                                11 / 12.0: dict(blend=(1, 1, 0.0)), 13 / 12.0: dict(blend=(0, 0, 0.0))},
+                        stops={-2: 9.5 / 12, -1: 10.5 / 12, 1: 13.5 / 12, 2: 15.5 / 12},
+                        note="T-MAX Developer small tank 20 C: 9 / 11 / 13 min (the 8 min curve runs into the 9 min one); EI 800 9 1/2, "
+                             "EI 1600 10 1/2, EI 3200 12, EI 6400 13 1/2, EI 12500 15 1/2 min: +2 stops lies beyond the charted times"),
+    "fuji_neopan400": dict(charts={1.0: dict(pick_run=2), 8.75 / 7.5: dict(pick_run=1), 12 / 7.5: dict(pick_run=0)},
+                           stops={1: 8.75 / 7.5, 2: 13.5 / 7.5},
+                           note="D-76 small tank 20 C: 7 1/2 / 8 3/4 / 12 min; EI 400 7 1/2, EI 800 8 3/4, EI 1600 13 1/2 min"),
+    "foma_400": dict(charts={7 / 8.0: dict(blend=(2, 2, 0.0)), 9 / 8.0: dict(blend=(1, 1, 0.0)), 11 / 8.0: dict(blend=(0, 0, 0.0))}, stops=1.27,
+                     note="Microphen 20 C: 7 / 9 / 11 min; no push times on the sheet: the middle of Kodak's three (1.23 / 1.27 / 1.39 for "
+                          "2 stops): an estimate"),
+    "kodak_portra800": dict(frames={1: dict(frame=(81.13, 314.06, 265.63, 498.52), map={23: "B", 24: "G", 25: "R"}),
+                                    2: dict(frame=(357.64, 70.98, 542.19, 255.52), map={38: "B", 39: "G", 40: "R"})},
+                            note="the sheet's own Push 1 (EI 1600) and Push 2 (EI 3200) charts, on the same log H axis")}
