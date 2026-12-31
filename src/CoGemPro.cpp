@@ -205,11 +205,13 @@ public:
     }
 
     film::Params currentParams(double t, uint32_t seed) {
-        return film::paramsFrom(
+        film::Params p = film::paramsFrom(
             [&](const char* n) { return params_.d(n).getValueAtTime(t); },
             [&](const char* n) { return params_.b(n).getValueAtTime(t); },
             [&](const char* n) { int v = 0; params_.c(n).getValueAtTime(t, v); return v; },
             t, seed);
+        p.bottomUp = true;                                       // OpenFX: y goes up, the first row is the bottom of the picture
+        return p;
     }
 
     // write a Look's values into the real parameters (parameters that carry keyframes are left alone)

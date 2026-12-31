@@ -14,16 +14,23 @@ struct Params {
     bool  useGpu = true;       // try the OpenCL path first, CPU is the automatic fallback
     double time = 0;           // frame number
     uint32_t instanceSeed = 0; // per-instance random start for grain / dust
+    bool  bottomUp = false;    // the first row in memory is the bottom of the picture (OpenFX images); only Camcorder has an up and down
 
     // ---- camera
     float camExposure = 0, camTemp = 0, camTint = 0;
 
-    // ---- camcorder (Mode = Camcorder): video tone + resolution, edge enhancement, chroma bleed, video noise, interlace
+    // ---- camcorder (Mode = Camcorder): the format's raster, video tone, detail, chroma bleed, noise, tape, compression
     int   camcStyle = 1;       // 0 Hi8, 1 MiniDV, 2 VHS-C, 3 HDV (see kCamc in FilmEngine.h)
     float camcSoft = 1, camcDetail = 1, camcChroma = 1, camcNoise = 1, camcSat = 1;   // multipliers of the style's values
     float camcKnee = 0.5f;     // highlight compression (0 = little, 1 = strong); 0.5 = the style's knee
     float camcBlack = 1;       // black pedestal (multiplier of the style's lift)
-    float camcScan = 0.25f;    // interlace line visibility
+    float camcScan = 0.5f;     // interlace: how much every second line repeats the one above it (field doubling)
+    float camcSmear = 1;       // CCD smear: vertical streaks through bright lights
+    float camcTape = 1;        // tape faults: line jitter, head switching, dropouts (MiniDV / HDV: lost blocks)
+    float camcComp = 1;        // the format's own compression (MiniDV: DV, HDV: MPEG-2; the analogue tapes have none)
+    float camcJpeg = 0;        // JPEG damage: block compression on top, 0 none .. 1 about quality 4
+    float camcGlitch = 0;      // broken blocks (bit errors in the compressed picture), 0..1
+    bool  camcRaster = true;   // false: full resolution, no format raster (LUT generator)
     int   camcGamma = 0;       // 0 Video (Rec.709 camera curve: darker mids, more contrast), 1 Natural (keeps the source tone)
 
     // ---- negative color & tone

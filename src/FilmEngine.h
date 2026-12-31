@@ -13,6 +13,7 @@
 #include <utility>
 #include "Params.h"
 #include "PhysicalFilm.h"
+#include "gpu/film_idx.h"
 #include "Color.h"
 #include "Blur.h"
 #include "Parallel.h"
@@ -332,37 +333,84 @@ inline void breathStops(const Params& P, float st[3]) {
 }
 
 // ------------------------------------------------------------------ camcorder (Mode = Camcorder; CPU and GPU share these)
-// An original approximation of the look of consumer video cameras, not measured from real cameras: a video gamma with a knee
-// and a hard white clip, a lifted black, lower luma resolution with edge enhancement (the halo of the camera's "detail"
-// circuit), colour that bleeds sideways (reduced chroma resolution), video noise that is strongest in the shadows, and faint
-// interlace lines. Sizes are in pixels at 1920 width, like the rest of the engine.
-struct CamcStyle { float lines, soft, detail, detailR, chromaX, chromaY, noise, chromaNoise, knee, black, sat; };
+// 1.5.0.1: the picture is made on the format's own pixel raster (720 x 480, HDV 1440 x 1080) and scaled up to the frame, in the
+// order of a real camera: sensor (photosite average, CCD smear) -> video curve with a knee and a hard clip per channel -> sensor
+// noise -> bandwidth of the format -> "detail" circuit -> tape (time-base jitter, colour delay, ringing, dropouts, head switching)
+// -> block compression (8 x 8 DCT: DV, MPEG-2, and the JPEG Damage slider) -> damaged blocks -> the scaler of the player.
+// Resolutions come from published format figures (lines per picture height: VHS 240 / colour 40, Hi8 400 / 40, DV 500, colour
+// 4:1:1; HDV 1440 x 1080 4:2:0); the sigma is the gaussian with 20 % left at that limit. The quantisation tables are the example
+// tables of the JPEG standard (ITU-T T.81 Annex K). Tone, noise, colour and tape amounts are estimates, not measured from cameras.
+struct CamcStyle {
+    int rw, rl;                                   // raster: pixels across, lines (the same for 4:3 and 16:9 recordings)
+    float softX, softY;                           // luma bandwidth: sigma, raster pixels
+    float detail, detX, detY, core, lim;          // edge enhancement: gain, sigma, coring (small detail is left alone), limit
+    float chromaX, chromaY, delay, drop;          // colour bandwidth: sigma; colour lag to the right (pixels) and down (lines)
+    float noise, chromaNoise, tapeNoise, streak;  // luma, colour, horizontal tape noise; streak: length of the colour noise blotches
+    float knee, black, sat, hue, castB, castR;    // knee point, pedestal, saturation, hue turn (radians), tint of the dark tones
+    float smear, jitter, head, dropouts, ring;    // CCD smear, line jitter (pixels), head switching (lines), dropouts per frame, trailing overshoot
+    float codec, act;                             // the format's own compression: table scale, how much busy blocks are cut more
+};
 static const int kNumCamc = 4;
 static const CamcStyle kCamc[kNumCamc] = {
-    //  lines  soft  detail detailR chromaX chromaY noise  chromaN knee   black  sat
-    {   480, 1.5f, 0.70f, 1.4f, 4.0f, 0.8f, 0.030f, 0.025f, 0.80f, 0.035f, 1.10f },   // Hi8: soft, warm-ish analogue
-    {   480, 0.9f, 1.00f, 1.0f, 2.5f, 0.0f, 0.018f, 0.012f, 0.85f, 0.020f, 1.15f },   // MiniDV: crisp SD, 4:1:1 colour
-    {   480, 2.4f, 0.50f, 2.0f, 9.0f, 1.2f, 0.040f, 0.035f, 0.75f, 0.050f, 0.95f },   // VHS-C: very soft, strong colour bleed and noise
-    {  1080, 0.6f, 1.20f, 0.8f, 1.5f, 0.5f, 0.012f, 0.008f, 0.88f, 0.015f, 1.10f },   // HDV: early HD, strong edge enhancement
+    { 720, 480, 0.77f, 0.35f,  0.95f, 1.3f, 0.7f, 0.012f, 0.16f,  5.8f, 1.5f, 1.2f, 0.0f,  0.024f, 0.022f, 0.012f, 4.0f,     // Hi8
+      0.82f, 0.032f, 1.06f,  0.030f, -0.006f, 0.010f,  1.0f, 0.28f, 4.0f, 0.8f, 0.10f,  0.0f, 0.0f },
+    { 720, 480, 0.55f, 0.30f,  1.25f, 1.0f, 0.7f, 0.010f, 0.20f,  1.9f, 0.0f, 0.0f, 0.0f,  0.017f, 0.012f, 0.0f, 1.2f,       // MiniDV
+      0.85f, 0.018f, 1.12f, -0.020f, 0.006f, -0.003f,  1.0f, 0.0f, 0.0f, 0.25f, 0.0f,  0.40f, 2.2f },
+    { 720, 480, 1.29f, 0.45f,  1.15f, 2.0f, 0.8f, 0.016f, 0.14f,  6.6f, 1.6f, 2.6f, 1.0f,  0.025f, 0.024f, 0.017f, 6.0f,     // VHS-C
+      0.78f, 0.045f, 0.98f,  0.055f, -0.004f, 0.014f,  1.0f, 0.65f, 8.0f, 2.2f, 0.22f,  0.0f, 0.0f },
+    { 1440, 1080, 0.55f, 0.45f, 1.20f, 1.1f, 0.9f, 0.010f, 0.14f,  0.95f, 0.95f, 0.0f, 0.0f,  0.013f, 0.009f, 0.0f, 1.4f,    // HDV
+      0.87f, 0.014f, 1.08f, -0.012f, 0.003f, 0.0f,  0.5f, 0.0f, 0.0f, 0.15f, 0.0f,  0.45f, 2.6f },
 };
 // the per-frame values of the camcorder stage (from the style and the sliders)
-struct CamcCfg { float kp, ped, sat, na, cna, scan, lines, soft, detail, detailR, cx, cy, nat; };
-inline CamcCfg makeCamc(const Params& P, float scale) {
+struct CamcCfg {
+    int w, h; float s;                            // raster of this frame (never finer than the frame itself), its share of the full one
+    float kp, slope, ped, sat, hc, hs, castB, castR, nat, gate;
+    float smear, na, cna, tna, noiseX, noiseY, streakX, softX, softY, detail, detX, detY, core, lim, cx, cy;
+    float delay, ring; int drop; bool line;
+    float scan, qs, qsC, act; int blockSeedHold;  // qs, qsC: scale of the luma / colour quantisation tables
+    float jitter, head, dropouts, broken, lost;
+};
+inline CamcCfg makeCamc(const Params& P, int W, int H) {
     const CamcStyle& st = kCamc[P.camcStyle < 0 ? 0 : (P.camcStyle > kNumCamc - 1 ? kNumCamc - 1 : P.camcStyle)];
+    auto pos = [](float v) { return v > 0.0f ? v : 0.0f; };
     CamcCfg c;
-    const float kp = st.knee - 0.3f * (P.camcKnee - 0.5f);
+    // 4:3 to 16:9 frames hold the whole raster; a wider frame has lost lines at the top and bottom, a narrower one pixels at the sides
+    const double ar = (double)W / (double)H;
+    const int iw = std::max(1, (int)std::floor((double)st.rw * std::min(1.0, ar * 0.75) + 0.5));
+    const int ih = std::max(1, (int)std::floor((double)st.rl * std::min(1.0, 16.0 / (9.0 * ar)) + 0.5));
+    c.w = P.camcRaster ? std::min(W, iw) : W; c.h = P.camcRaster ? std::min(H, ih) : H;
+    const float s = P.camcRaster ? (float)c.w / (float)iw : 1.0f;      // sizes are in raster pixels: smaller when the frame is
+    c.s = s;
+    const float kn = P.camcKnee < 0.0f ? 0.0f : (P.camcKnee > 1.0f ? 1.0f : P.camcKnee);
+    const float kp = st.knee - 0.3f * (kn - 0.5f);
     c.kp = kp < 0.5f ? 0.5f : (kp > 0.99f ? 0.99f : kp);
-    c.ped = st.black * (P.camcBlack > 0.0f ? P.camcBlack : 0.0f);
-    c.sat = st.sat * (P.camcSat > 0.0f ? P.camcSat : 0.0f);
-    const float nz = P.camcNoise > 0.0f ? P.camcNoise : 0.0f;
-    c.na = st.noise * nz; c.cna = st.chromaNoise * nz;
-    c.scan = 0.15f * (P.camcScan < 0.0f ? 0.0f : (P.camcScan > 1.0f ? 1.0f : P.camcScan));
-    c.lines = st.lines;
+    c.slope = 0.9f - 0.6f * kn;                   // above the knee; then the hard clip
+    c.ped = st.black * pos(P.camcBlack);
+    c.sat = st.sat * pos(P.camcSat);
+    c.hc = std::cos(st.hue); c.hs = std::sin(st.hue); c.castB = st.castB; c.castR = st.castR;
     c.nat = P.camcGamma == 1 ? 1.0f : 0.0f;
-    const float so = P.camcSoft > 0.0f ? P.camcSoft : 0.0f, ch = P.camcChroma > 0.0f ? P.camcChroma : 0.0f;
-    c.soft = st.soft * so * scale;
-    c.detail = st.detail * (P.camcDetail > 0.0f ? P.camcDetail : 0.0f); c.detailR = st.detailR * scale;
-    c.cx = st.chromaX * ch * scale; c.cy = st.chromaY * ch * scale;
+    c.gate = 0.55f;
+    c.smear = st.smear * pos(P.camcSmear);
+    const float nz = pos(P.camcNoise);
+    c.na = st.noise * nz; c.cna = st.chromaNoise * nz; c.tna = st.tapeNoise * nz;
+    c.noiseX = 0.45f * s; c.noiseY = 0.0f; c.streakX = st.streak * s;
+    c.softX = st.softX * pos(P.camcSoft) * s; c.softY = st.softY * pos(P.camcSoft) * s;
+    c.detail = st.detail * pos(P.camcDetail); c.detX = st.detX * s; c.detY = st.detY * s; c.core = st.core; c.lim = st.lim;
+    c.cx = st.chromaX * pos(P.camcChroma) * s; c.cy = st.chromaY * pos(P.camcChroma) * s;
+    c.delay = st.delay * pos(P.camcChroma) * s; c.drop = (int)(st.drop * pos(P.camcChroma) * s + 0.5f);
+    c.ring = st.ring * pos(P.camcDetail);
+    const float tape = pos(P.camcTape);
+    c.jitter = st.jitter * tape * s; c.head = st.head * std::min(tape, 2.0f) * s; c.dropouts = st.dropouts * tape;
+    c.lost = st.codec > 0.0f ? c.dropouts : 0.0f;              // digital tape: a dropout is a run of lost blocks
+    if (st.codec > 0.0f) c.dropouts = 0.0f;
+    c.line = c.jitter > 0.0f || c.head > 0.0f || c.dropouts > 0.0f || c.delay > 0.0f || c.drop > 0 || c.ring > 0.0f || c.tna > 0.0f;
+    c.scan = P.camcScan < 0.0f ? 0.0f : (P.camcScan > 1.0f ? 1.0f : P.camcScan);
+    const float j = P.camcJpeg < 0.0f ? 0.0f : (P.camcJpeg > 1.0f ? 1.0f : P.camcJpeg);
+    c.qs = st.codec * pos(P.camcComp) + 10.0f * j * j;         // scale of the JPEG tables: 1 = quality 50, 5 = quality 10
+    c.qsC = c.qs / (1.0f + 0.12f * c.qs);         // a little less for strong damage, so the picture does not lose its colour
+    c.act = st.act * (c.qs > 0.0f ? st.codec * pos(P.camcComp) / c.qs : 0.0f);
+    c.broken = P.camcGlitch < 0.0f ? 0.0f : (P.camcGlitch > 1.0f ? 1.0f : P.camcGlitch);
+    c.blockSeedHold = 3;                                        // damaged blocks stay for this many frames
     return c;
 }
 // Camcorder blurs use a real-valued box radius (3 box passes have the variance of a gaussian of this sigma), so small sizes do
@@ -372,33 +420,150 @@ inline void camcRadii(float sx, float sy, int W, int H, int& rx, float& fx, int&
     const float rry = sy > 0.0f ? (std::sqrt(4.0f * sy * sy + 1.0f) - 1.0f) * 0.5f : 0.0f;
     splitRadius(rrx, W, rx, fx); splitRadius(rry, H, ry, fy);
 }
-// scene-linear (Rec.709 primaries) -> video code value, then knee above kp, hard clip at white, black pedestal.
+// CCD smear of one raster column: c = share of the column that is at white, e = mean light far above white (log footage). A clipped
+// source cannot tell a lamp from a bright sky, so large white areas (c well above 4 % of the column) are taken as ordinary light.
+inline float camcSmear(float c, float e, float amount) {
+    return amount * 0.03f * (1.0f - std::exp(-(0.8f * c * std::exp(-25.0f * c) + 0.02f * e) / 0.03f));
+}
+// scene-linear (Rec.709 primaries) -> video code value: the camera curve, a straight knee above kp and a hard clip at white.
 // Gamma = Video: the Rec.709 camera curve (shown on a gamma 2.4 display: darker mids, more contrast, the classic video look).
 // Gamma = Natural (nat = 1): the exact inverse of the display (x^(1/2.4)), so the source tone is kept apart from knee / clip / lift.
-inline float camcCurve(float x, float kp, float ped, float nat) {
+inline float camcCurve(float x, float kp, float slope, float nat) {
     x = x > 0.0f ? x : 0.0f;
     float v = nat > 0.5f ? std::pow(x, 1.0f / 2.4f) : (x < 0.018f ? 4.5f * x : 1.099f * std::pow(x, 0.45f) - 0.099f);
-    if (v > kp) v = kp + (1.0f - kp) * std::tanh((v - kp) / (1.0f - kp));
-    v = v < 1.0f ? v : 1.0f;
-    return ped + (1.0f - ped) * v;
+    if (v > kp) v = kp + slope * (v - kp);
+    return v < 1.0f ? v : 1.0f;
 }
-// video code values -> Y'CbCr (Rec.709)
-inline void camcVideo(const float c[3], float kp, float ped, float nat, float o[3]) {
-    const float r = camcCurve(c[0], kp, ped, nat), g = camcCurve(c[1], kp, ped, nat), b = camcCurve(c[2], kp, ped, nat);
+inline float camcStep(float a, float b, float x) { float t = (x - a) / (b - a); t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t); return t * t * (3.0f - 2.0f * t); }
+// video code values -> Y'CbCr (Rec.709) with the camera's colour: hue and saturation, less colour in the dark (low-light chroma
+// suppression) and near white (high-light suppression), a faint tint of the dark tones, the pedestal
+inline void camcVideo(const float c[3], const CamcCfg& k, float o[3]) {
+    const float r = camcCurve(c[0], k.kp, k.slope, k.nat), g = camcCurve(c[1], k.kp, k.slope, k.nat), b = camcCurve(c[2], k.kp, k.slope, k.nat);
     const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-    o[0] = y; o[1] = (b - y) / 1.8556f; o[2] = (r - y) / 1.5748f;
+    const float cb = (b - y) / 1.8556f, cr = (r - y) / 1.5748f;
+    const float m = k.sat * (k.gate + (1.0f - k.gate) * camcStep(0.0f, 0.22f, y)) * (1.0f - 0.75f * camcStep(0.88f, 1.0f, y));
+    const float t = 1.0f - y, u = t * t;
+    o[0] = k.ped + (1.0f - k.ped) * y;
+    o[1] = (cb * k.hc - cr * k.hs) * m + k.castB * u;
+    o[2] = (cb * k.hs + cr * k.hc) * m + k.castR * u;
 }
-// noise, interlace lines and saturation on Y'CbCr, then back to R'G'B' video values (0..1)
-inline void camcOut(float Y, float Cb, float Cr, float nY, float nCb, float nCr, int row, int H, const CamcCfg& c, float o[3]) {
-    float y = Y;
-    if (c.na > 0.0f) y += nY * c.na * (1.0f - 0.6f * (Y < 0.0f ? 0.0f : (Y > 1.0f ? 1.0f : Y)));
-    if (c.scan > 0.0f) { const int line = (int)(((float)row + 0.5f) * c.lines / (float)H); if (line & 1) y *= 1.0f - c.scan; }
-    float cb = Cb * c.sat, cr = Cr * c.sat;
-    if (c.cna > 0.0f) { cb += nCb * c.cna; cr += nCr * c.cna; }
-    const float r = y + 1.5748f * cr, b = y + 1.8556f * cb, g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
-    o[0] = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
-    o[1] = g < 0.0f ? 0.0f : (g > 1.0f ? 1.0f : g);
-    o[2] = b < 0.0f ? 0.0f : (b > 1.0f ? 1.0f : b);
+// Detail circuit: d = Y - blur(Y); small differences are cored (noise is not sharpened), large ones limited (the flat, even
+// width halo of a camcorder instead of an ever stronger one)
+inline float camcDetail(float y, float bl, float gain, float core, float lim) {
+    float d = y - bl;
+    d *= d * d / (d * d + core * core + 1e-12f);
+    d *= gain;
+    return y + d / std::sqrt(1.0f + d * d / (lim * lim));
+}
+// Rounding of the quantiser. The step between two levels is a short ramp (12 % of a level) instead of a jump, so a difference in
+// the last digit (CPU / GPU, one frame to the next) cannot make a block flip.
+inline float camcQuant(float x) {
+    const float f = std::floor(x);
+    float t = (x - f - 0.44f) / 0.12f; t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    return f + t * t * (3.0f - 2.0f * t);
+}
+// Tables of the block compression, one float array for CPU and GPU: [0] the 8-point DCT basis (8 x 8, u then x), [64] the 16-point
+// one for the 4:2:0 colour (8 x 16: the lowest 8 frequencies, scaled so the coefficients match those of the halved picture),
+// [192] the luma and [256] the colour quantisation steps for code values 0 .. 1.
+enum { CAMC_T16 = 64, CAMC_TQY = 192, CAMC_TQC = 256, CAMC_TN = 320 };
+inline const std::vector<float>& camcTables() {
+    static const std::vector<float> t = [] {
+        static const unsigned char qy[64] = {16,11,10,16,24,40,51,61, 12,12,14,19,26,58,60,55, 14,13,16,24,40,57,69,56, 14,17,22,29,51,87,80,62,
+            18,22,37,56,68,109,103,77, 24,35,55,64,81,104,113,92, 49,64,78,87,103,121,120,101, 72,92,95,98,112,100,103,99};
+        static const unsigned char qc[64] = {17,18,24,47,99,99,99,99, 18,21,26,66,99,99,99,99, 24,26,56,99,99,99,99,99, 47,66,99,99,99,99,99,99,
+            99,99,99,99,99,99,99,99, 99,99,99,99,99,99,99,99, 99,99,99,99,99,99,99,99, 99,99,99,99,99,99,99,99};
+        std::vector<float> v((size_t)CAMC_TN);
+        const double pi = 3.14159265358979323846;
+        for (int u = 0; u < 8; ++u) {
+            const double a = u ? 1.0 : std::sqrt(0.5);
+            for (int x = 0; x < 8; ++x) v[(size_t)(u * 8 + x)] = (float)(0.5 * a * std::cos((2 * x + 1) * u * pi / 16.0));
+            for (int x = 0; x < 16; ++x) v[(size_t)(CAMC_T16 + u * 16 + x)] = (float)(0.5 * a * std::cos((2 * x + 1) * u * pi / 32.0));
+        }
+        for (int i = 0; i < 64; ++i) { v[(size_t)(CAMC_TQY + i)] = qy[i] / 255.0f; v[(size_t)(CAMC_TQC + i)] = qc[i] / 255.0f; }
+        return v;
+    }();
+    return t;
+}
+// What the tape does to each raster line (made once per frame, read by CPU and GPU): shift to the right in pixels, dropout start /
+// end pixel and level, noise of the head-switching lines at the bottom, share of the line that is replaced by it
+inline std::vector<float> camcLines(const Params& P, const CamcCfg& c) {
+    std::vector<float> L((size_t)c.h * CAMC_LINE_N, 0.0f);
+    const uint32_t seed = hash32((uint32_t)(int64_t)std::floor(P.time) * 2246822519u ^ P.instanceSeed ^ 0xCA3Cu);
+    const double t = P.time;
+    const int hl = (int)(c.head + 0.5f);
+    for (int y = 0; y < c.h; ++y) {
+        float* l = &L[(size_t)y * CAMC_LINE_N];
+        const double q = (double)y * 480.0 / std::max(c.h, 1);
+        // slow bends that travel down the picture, plus a small error of every line
+        l[0] = c.jitter * (0.55f * vnoise(q * 0.021 + t * 0.83, 3.7) + 0.45f * vnoise(q * 0.13 + t * 2.9, 9.1) + 0.35f * (2.0f * u01(hash32(seed ^ (uint32_t)(y * 7919 + 13))) - 1.0f));
+        if (hl > 0 && y >= c.h - hl) {            // head switching: the last lines of the field are pulled sideways and noisy
+            const float a = (float)(y - (c.h - hl) + 1) / (float)hl;
+            l[0] += c.s * (6.0f + 34.0f * a * a) * (0.75f + 0.25f * vnoise(t * 1.7, 31.0)) + c.s * 3.0f * (2.0f * u01(hash32(seed ^ (uint32_t)(y * 104729 + 7))) - 1.0f);
+            l[4] = 0.05f + 0.10f * a;
+        }
+    }
+    // dropouts: short bright (sometimes dark) dashes with a tail, one or two lines high
+    const float n = c.dropouts;
+    int count = (int)n; if (u01(hash32(seed ^ 0x51u)) < n - (float)count) ++count;
+    for (int i = 0; i < count; ++i) {
+        const uint32_t h = hash32(seed ^ (0x9000u + (uint32_t)i * 131u));
+        const int y = (int)(u01(h) * (float)c.h), high = 1 + (int)(hash32(h ^ 5u) & 1u);
+        const float x0 = std::floor(u01(hash32(h ^ 1u)) * (float)c.w), len = (float)c.w * (0.01f + 0.10f * u01(hash32(h ^ 2u)) * u01(hash32(h ^ 3u)));
+        const float level = (hash32(h ^ 4u) & 3u) ? 0.95f : 0.05f;
+        for (int k = y; k < y + high && k < c.h; ++k) { float* l = &L[(size_t)k * CAMC_LINE_N]; l[1] = x0; l[2] = x0 + std::floor(len) + 2.0f; l[3] = level; }
+    }
+    return L;
+}
+// Damaged blocks of 16 x 16 raster pixels (made once per frame, read by CPU and GPU): source offset in pixels x / y, shift of Y',
+// Cb, Cr, and one false frequency (basis u, v and its amount). Empty when nothing is damaged. Broken Blocks imitates bit errors in a
+// JPEG / DV stream: from the error to the end of the run the blocks land in the wrong place and their level and colour drift, since
+// each block's level is stored as the difference to the one before. lost: a digital tape dropout, covered with a neighbouring block.
+inline std::vector<float> camcBlocks(const Params& P, const CamcCfg& c) {
+    std::vector<float> M;
+    if (!(c.broken > 0.0f) && !(c.lost > 0.0f)) return M;
+    const int bw = (c.w + 15) / 16, bh = (c.h + 15) / 16, nb = bw * bh;
+    auto need = [&] { if (M.empty()) M.assign((size_t)nb * CAMC_BLOCK_N, 0.0f); };
+    if (c.lost > 0.0f) {
+        const uint32_t s = hash32((uint32_t)(int64_t)std::floor(P.time) * 2654435761u ^ P.instanceSeed ^ 0xD70Bu);
+        int count = (int)c.lost; if (u01(s) < c.lost - (float)count) ++count;
+        for (int i = 0; i < count; ++i) {
+            need();
+            const uint32_t h = hash32(s ^ (77u + (uint32_t)i * 263u));
+            const int b0 = (int)(u01(h) * (float)nb), len = 1 + (int)(hash32(h ^ 1u) % 5u);
+            for (int b = b0; b < b0 + len && b < nb; ++b) { float* m = &M[(size_t)b * CAMC_BLOCK_N]; m[0] = (float)((int)(hash32(h ^ 2u) % 33u) - 16); m[1] = (hash32(h ^ 3u) & 1u) ? 16.0f : -16.0f; }
+        }
+    }
+    if (c.broken > 0.0f) {
+        need();
+        const int64_t tick = (int64_t)std::floor(P.time / (double)c.blockSeedHold);
+        const uint32_t s = hash32((uint32_t)tick * 3266489917u ^ P.instanceSeed ^ 0xB10Cu);
+        const int runs = 1 + (int)(c.broken * c.broken * 14.0f + c.broken * 3.0f * u01(hash32(s ^ 9u)));
+        for (int i = 0; i < runs; ++i) {
+            uint32_t h = hash32(s ^ (1009u * (uint32_t)(i + 1)));
+            auto rnd = [&] { h = hash32(h + 0x9e3779b9u); return u01(h); };
+            const int b0 = (int)(rnd() * (float)nb);
+            const int len = 2 + (int)((0.15f + 1.6f * c.broken) * rnd() * rnd() * 2.0f * (float)bw);
+            const float dx = 16.0f * std::floor((rnd() * 2.0f - 1.0f) * (1.0f + 6.0f * c.broken) + 0.5f);
+            float dY = 0.0f, dB = 0.0f, dR = 0.0f;
+            const float a = 0.05f + 0.20f * c.broken;
+            dB = (rnd() * 2.0f - 1.0f) * a; dR = (rnd() * 2.0f - 1.0f) * a;
+            for (int b = b0; b < b0 + len && b < nb; ++b) {
+                dY = clampf(dY + (rnd() * 2.0f - 1.0f) * a * 0.6f, -0.35f, 0.35f);
+                dB = clampf(dB + (rnd() * 2.0f - 1.0f) * a * 0.35f, -0.28f, 0.28f);
+                dR = clampf(dR + (rnd() * 2.0f - 1.0f) * a * 0.35f, -0.28f, 0.28f);
+                float* m = &M[(size_t)b * CAMC_BLOCK_N];
+                m[0] = dx; m[1] = 0.0f; m[2] = dY; m[3] = dB; m[4] = dR;
+                const bool garbage = rnd() < 0.12f + 0.25f * c.broken;
+                m[5] = std::floor(rnd() * 5.0f); m[6] = std::floor(rnd() * 5.0f); m[7] = garbage ? (rnd() * 2.0f - 1.0f) * (0.6f + 1.4f * c.broken) : 0.0f;
+            }
+        }
+    }
+    return M;
+}
+// Catmull-Rom weights at fraction t (the player's scaler)
+inline void camcCubic(float t, float w[4]) {
+    const float t2 = t * t, t3 = t2 * t;
+    w[0] = -0.5f * t + t2 - 0.5f * t3; w[1] = 1.0f - 2.5f * t2 + 1.5f * t3; w[2] = 0.5f * t + 2.0f * t2 - 1.5f * t3; w[3] = -0.5f * t2 + 0.5f * t3;
 }
 
 // halation without the anti-halation layer (CineStill style "No Remjet"): much stronger and wider
@@ -1051,55 +1216,197 @@ inline void fineDetailRadius(float fineSize, int W, int len, int& r, float& f) {
 }
 
 // ------------------------------------------------------------------ camcorder stage (after decode + Camera)
-inline void renderCamcorder(const Params& P, Plane& R, Plane& G, Plane& B, const Plane& A, Plane& T, float* dst, int W, int H) {
-    const size_t N = (size_t)W * H;
-    const float scale = (float)W / 1920.0f;
-    const CamcCfg cc = makeCamc(P, scale);
-    auto blurR = [&](const float* src, float* out, float sx, float sy) {
-        int rx, ry; float fx, fy; camcRadii(sx, sy, W, H, rx, fx, ry, fy);
-        boxPasses(src, out, T.data(), W, H, rx, fx, ry, fy);
-    };
-    // video tone and Y'CbCr, in place: R = Y', G = Cb, B = Cr
-    parallelFor(N, [&](size_t i0_, size_t i1_) {
+// one block of the compression: the N x N pixels (N = 8 luma, 16 colour) at bx, by -> 8 x 8 DCT -> quantiser -> back, in place
+inline void camcBlock(float* a, int w, int h, int bx, int by, int N, const float* basis, const float* q, float qs, float act) {
+    float t[128], F[64];
+    for (int y = 0; y < N; ++y) {
+        const float* r = a + (size_t)std::min(by + y, h - 1) * w;
+        for (int u = 0; u < 8; ++u) { float s = 0.0f; for (int x = 0; x < N; ++x) s += r[std::min(bx + x, w - 1)] * basis[u * N + x]; t[y * 8 + u] = s; }
+    }
+    const float g = 64.0f / (float)(N * N);                    // the 16-point sums hold 4 x the light of the halved picture
+    float ac = 0.0f;
+    for (int v = 0; v < 8; ++v) for (int u = 0; u < 8; ++u) {
+        float s = 0.0f; for (int y = 0; y < N; ++y) s += t[y * 8 + u] * basis[v * N + y];
+        F[v * 8 + u] = s * g; if (u + v > 0) ac += std::fabs(F[v * 8 + u]);
+    }
+    const float k = qs * (1.0f + act * ac / (ac + 1.5f));      // a fixed bit rate: busy blocks get the coarser steps
+    for (int i = 0; i < 64; ++i) { const float st = q[i] * k; F[i] = camcQuant(F[i] / st) * st; }
+    for (int y = 0; y < N; ++y) for (int u = 0; u < 8; ++u) { float s = 0.0f; for (int v = 0; v < 8; ++v) s += F[v * 8 + u] * basis[v * N + y]; t[y * 8 + u] = s; }
+    for (int y = 0; y < N && by + y < h; ++y) for (int x = 0; x < N && bx + x < w; ++x) {
+        float s = 0.0f; for (int u = 0; u < 8; ++u) s += t[y * 8 + u] * basis[u * N + x];
+        a[(size_t)(by + y) * w + bx + x] = s;
+    }
+}
+inline void renderCamcorder(const Params& P, const Plane& inR, const Plane& inG, const Plane& inB, const Plane& A, float* dst, int W, int H) {
+    const CamcCfg cc = makeCamc(P, W, H);
+    const int w = cc.w, h = cc.h;
+    const size_t n = (size_t)w * h;
+    const uint32_t base = P.instanceSeed;
+    const uint32_t fseed = hash32((uint32_t)(int64_t)std::floor(P.time) ^ base);
+    Plane R(n), G(n), B(n), T(n);
+    // the raster's line 0 is the top of the picture (P.bottomUp: the last row in memory)
+    // sensor: each raster pixel is the mean light of its area (weights are whole numbers of 1 / w and 1 / h pixels)
+    parallelFor((size_t)h, [&](size_t y0_, size_t y1_) {
+    for (int y = (int)y0_; y < (int)y1_; ++y) {
+        const int64_t ya = (int64_t)y * H, yb = ya + H;
+        for (int x = 0; x < w; ++x) {
+            const int64_t xa = (int64_t)x * W, xb = xa + W;
+            float s[3] = {0.0f, 0.0f, 0.0f};
+            for (int64_t j = ya / h; j * h < yb; ++j) {
+                const float wy = (float)(std::min((j + 1) * h, yb) - std::max(j * h, ya)) / (float)H;
+                float l[3] = {0.0f, 0.0f, 0.0f};
+                for (int64_t i = xa / w; i * w < xb; ++i) {
+                    const float wx = (float)(std::min((i + 1) * w, xb) - std::max(i * w, xa)) / (float)W;
+                    const size_t q = (size_t)(P.bottomUp ? H - 1 - j : j) * W + (size_t)i;
+                    l[0] += inR[q] * wx; l[1] += inG[q] * wx; l[2] += inB[q] * wx;
+                }
+                for (int c = 0; c < 3; ++c) s[c] += l[c] * wy;
+            }
+            const size_t o = (size_t)y * w + x;
+            R[o] = s[0]; G[o] = s[1]; B[o] = s[2];
+        }
+    }
+    }, 4);
+    std::vector<float> sm((size_t)w, 0.0f);
+    if (cc.smear > 0.0f)
+        parallelFor((size_t)w, [&](size_t x0, size_t x1) {
+        for (size_t x = x0; x < x1; ++x) {
+            float c = 0.0f, e = 0.0f;
+            for (int y = 0; y < h; ++y) {
+                const size_t i = (size_t)y * w + x;
+                const float L = 0.2126f * R[i] + 0.7152f * G[i] + 0.0722f * B[i];
+                c += clampf((L - 0.85f) / 0.15f, 0.0f, 1.0f); e += clampf(L - 2.0f, 0.0f, 30.0f);
+            }
+            sm[x] = camcSmear(c / (float)h, e / (float)h, cc.smear);
+        }
+        }, 64);
+    // video curve and Y'CbCr, in place: R = Y', G = Cb, B = Cr
+    parallelFor(n, [&](size_t i0_, size_t i1_) {
     for (size_t i = i0_; i < i1_; ++i) {
-        const float c[3] = {R[i], G[i], B[i]};
+        const float s = sm[i % (size_t)w];
+        const float c[3] = {R[i] + s, G[i] + 0.86f * s, B[i] + s};
         float o[3];
-        camcVideo(c, cc.kp, cc.ped, cc.nat, o);
+        camcVideo(c, cc, o);
         R[i] = o[0]; G[i] = o[1]; B[i] = o[2];
     }
     });
-    // lower luma resolution, then the edge enhancement of the camera (overshoot halos): Y = Y * (1 + d) - d * blur(Y)
-    blurR(R.data(), R.data(), cc.soft, cc.soft);
-    if (cc.detail > 0.0f) {
-        Plane Bd(N);
-        blurR(R.data(), Bd.data(), cc.detailR, cc.detailR);
-        const float g = 1.0f + cc.detail, w = -cc.detail;
-        parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { float v = R[i] * g; v += Bd[i] * w; R[i] = v; } });
+    // sensor noise: a new pattern every frame, strongest in the dark; fine in luma, blotchy in colour
+    if (cc.na > 0.0f || cc.cna > 0.0f) {
+        Plane nY(n), nCb(n), nCr(n);
+        makeNoise(nY, T, w, h, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, cc.noiseX, cc.noiseY);
+        makeNoise(nCb, T, w, h, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, cc.streakX, 0.8f);
+        makeNoise(nCr, T, w, h, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, cc.streakX, 0.8f);
+        parallelFor(n, [&](size_t i0_, size_t i1_) {
+        for (size_t i = i0_; i < i1_; ++i) {
+            const float g = 1.0f - 0.65f * clampf(R[i], 0.0f, 1.0f);
+            R[i] += nY[i] * cc.na * g; G[i] += nCb[i] * cc.cna * g; B[i] += nCr[i] * cc.cna * g;
+        }
+        });
     }
-    // colour bleeds sideways (reduced chroma resolution)
+    // bandwidth of the format, then the camera's edge enhancement
+    auto blurR = [&](const float* src, float* out, float sx, float sy) {
+        int rx, ry; float fx, fy; camcRadii(sx, sy, w, h, rx, fx, ry, fy);
+        boxPasses(src, out, T.data(), w, h, rx, fx, ry, fy);
+    };
+    blurR(R.data(), R.data(), cc.softX, cc.softY);
+    if (cc.detail > 0.0f) {
+        Plane Bd(n);
+        blurR(R.data(), Bd.data(), cc.detX, cc.detY);
+        parallelFor(n, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) R[i] = camcDetail(R[i], Bd[i], cc.detail, cc.core, cc.lim); });
+    }
     blurR(G.data(), G.data(), cc.cx, cc.cy);
     blurR(B.data(), B.data(), cc.cx, cc.cy);
-    // video noise: a new pattern every frame; fine in luma, blotchy in colour
-    const uint32_t base = P.instanceSeed;
-    const uint32_t fseed = hash32((uint32_t)(int64_t)std::floor(P.time) ^ base);
-    Plane nY, nCb, nCr;
-    if (cc.na > 0.0f) { nY.resize(N); makeNoise(nY, T, W, H, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, 0.5f * scale, 0.5f * scale); }
-    if (cc.cna > 0.0f) {
-        nCb.resize(N); nCr.resize(N);
-        makeNoise(nCb, T, W, H, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, 1.6f * scale, 1.6f * scale);
-        makeNoise(nCr, T, W, H, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, 1.6f * scale, 1.6f * scale);
+    if (cc.line) {                                             // tape
+        const std::vector<float> L = camcLines(P, cc);
+        Plane nT(n), Y2(n), Cb2(n), Cr2(n);
+        makeNoise(nT, T, w, h, base ^ 0x7404u, fseed ^ 0x74u, 1.0f, 3.0f * cc.s, 0.0f);
+        parallelFor((size_t)h, [&](size_t y0_, size_t y1_) {
+        for (int y = (int)y0_; y < (int)y1_; ++y) {
+            const float* l = &L[(size_t)y * CAMC_LINE_N];
+            const float* a = &R[(size_t)y * w];
+            const size_t yc = (size_t)std::max(y - cc.drop, 0) * w;
+            const float* cb = &G[yc]; const float* cr = &B[yc];
+            auto at = [w](const float* p, float x) {
+                x = clampf(x, 0.0f, (float)(w - 1));
+                const int i = (int)x, k = i + 1 < w ? i + 1 : w - 1; const float f = x - (float)i;
+                return p[i] + (p[k] - p[i]) * f; };
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (size_t)y * w + x;
+                const float xs = (float)x - l[0];
+                float v = at(a, xs);
+                v += cc.ring * (v - at(a, xs - 3.0f));         // overshoot that trails the edge (tape equaliser)
+                v += cc.tna * nT[i] + l[4] * gaussHash(fseed ^ 0x75u, (uint32_t)i);
+                if ((float)x >= l[1] && (float)x < l[2]) { const float t = 1.0f - ((float)x - l[1]) / (l[2] - l[1]); v += (l[3] - v) * t; }
+                Y2[i] = v; Cb2[i] = at(cb, xs - cc.delay); Cr2[i] = at(cr, xs - cc.delay);
+            }
+        }
+        }, 8);
+        R.swap(Y2); G.swap(Cb2); B.swap(Cr2);
     }
+    const float* tb = camcTables().data();
+    if (cc.qs > 0.0f) {                                        // block compression: 8 x 8 luma, 4:2:0 colour
+        parallelFor((size_t)((h + 7) / 8), [&](size_t b0, size_t b1) {
+            for (size_t b = b0; b < b1; ++b) for (int x = 0; x < w; x += 8) camcBlock(R.data(), w, h, x, (int)b * 8, 8, tb, tb + CAMC_TQY, cc.qs, cc.act);
+        }, 1);
+        parallelFor((size_t)((h + 15) / 16), [&](size_t b0, size_t b1) {
+            for (size_t b = b0; b < b1; ++b) for (int x = 0; x < w; x += 16) {
+                camcBlock(G.data(), w, h, x, (int)b * 16, 16, tb + CAMC_T16, tb + CAMC_TQC, cc.qsC, cc.act);
+                camcBlock(B.data(), w, h, x, (int)b * 16, 16, tb + CAMC_T16, tb + CAMC_TQC, cc.qsC, cc.act);
+            }
+        }, 1);
+    }
+    const std::vector<float> M = camcBlocks(P, cc);
+    if (!M.empty()) {                                          // damaged blocks
+        Plane Y2(n), Cb2(n), Cr2(n);
+        const int bw = (w + 15) / 16;
+        parallelFor((size_t)h, [&](size_t y0_, size_t y1_) {
+        for (int y = (int)y0_; y < (int)y1_; ++y) for (int x = 0; x < w; ++x) {
+            const float* m = &M[(size_t)((y / 16) * bw + x / 16) * CAMC_BLOCK_N];
+            const size_t i = (size_t)y * w + x;
+            const size_t q = (size_t)clampi(y + (int)m[1], 0, h - 1) * w + (size_t)clampi(x + (int)m[0], 0, w - 1);
+            Y2[i] = R[q] + m[2] + m[7] * tb[(int)m[5] * 8 + (x & 7)] * tb[(int)m[6] * 8 + (y & 7)];
+            Cb2[i] = G[q] + m[3]; Cr2[i] = B[q] + m[4];
+        }
+        }, 8);
+        R.swap(Y2); G.swap(Cb2); B.swap(Cr2);
+    }
+    // the player: every second line is (partly) the line above it (one field shown twice), then scaled up to the frame
     const M3& toDisp = mats().workToDisp[clampi(P.display, 0, DISP_COUNT - 1)];
-    parallelFor(N, [&](size_t i0_, size_t i1_) {
-    for (size_t i = i0_; i < i1_; ++i) {
-        const int row = (int)(i / (size_t)W);
-        float y[3];
-        camcOut(R[i], G[i], B[i], cc.na > 0.0f ? nY[i] : 0.0f, cc.cna > 0.0f ? nCb[i] : 0.0f, cc.cna > 0.0f ? nCr[i] : 0.0f, row, H, cc, y);
-        float* d = dst + 4 * i;
-        writeDisplay(P, toDisp, y, d);
-        d[3] = A[i];
+    std::vector<float> wx((size_t)W * 4); std::vector<int> ix((size_t)W);
+    for (int x = 0; x < W; ++x) { const float sx = ((float)x + 0.5f) * (float)w / (float)W - 0.5f, f = std::floor(sx); ix[(size_t)x] = (int)f; camcCubic(sx - f, &wx[(size_t)x * 4]); }
+    parallelFor((size_t)H, [&](size_t y0_, size_t y1_) {
+    std::vector<float> row((size_t)(w + 3) * 3);
+    for (int y = (int)y0_; y < (int)y1_; ++y) {
+        const float sy = ((float)(P.bottomUp ? H - 1 - y : y) + 0.5f) * (float)h / (float)H - 0.5f, f = std::floor(sy);
+        float wy[4]; camcCubic(sy - f, wy);
+        const Plane* pl[3] = {&R, &G, &B};
+        for (int c = 0; c < 3; ++c) {
+            float* o = &row[(size_t)c * (w + 3)];
+            for (int x = 0; x < w + 3; ++x) o[x] = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                const int r = clampi((int)f - 1 + k, 0, h - 1);
+                const float s1 = (r & 1) ? cc.scan : 0.0f, w0 = wy[k] * (1.0f - s1), w1 = wy[k] * s1;
+                const float* a = pl[c]->data() + (size_t)r * w; const float* b = r > 0 ? a - w : a;
+                for (int x = 0; x < w; ++x) o[x + 1] += a[x] * w0 + b[x] * w1;
+            }
+            o[0] = o[1]; o[w + 1] = o[w]; o[w + 2] = o[w];
+        }
+        for (int x = 0; x < W; ++x) {
+            const float* q = &wx[(size_t)x * 4]; const int i = ix[(size_t)x];
+            float v[3];
+            for (int c = 0; c < 3; ++c) {
+                const float* o = &row[(size_t)c * (w + 3)];
+                v[c] = 0.0f;
+                for (int k = 0; k < 4; ++k) v[c] += o[clampi(i + k, 0, w + 2)] * q[k];
+            }
+            const float r = v[0] + 1.5748f * v[2], b = v[0] + 1.8556f * v[1], g = (v[0] - 0.2126f * r - 0.0722f * b) / 0.7152f;
+            const float yv[3] = {clampf(r, 0.0f, 1.0f), clampf(g, 0.0f, 1.0f), clampf(b, 0.0f, 1.0f)};
+            float* d = dst + ((size_t)y * W + x) * 4;
+            writeDisplay(P, toDisp, yv, d);
+            d[3] = A[(size_t)y * W + x];
+        }
     }
-    });
+    }, 8);
 }
 
 // ------------------------------------------------------------------ main entry
@@ -1158,7 +1465,7 @@ inline void renderFrame(const Params& P, const float* src, float* dst, int W, in
             parallelFor(N, [&](size_t i0_, size_t i1_) { for (size_t i = i0_; i < i1_; ++i) { R[i] *= gr; G[i] *= gg; B[i] *= gb; } });
         }
         // Camcorder: no film stages at all, only the video camera
-        if (P.mode == MODE_CAMCORDER) { renderCamcorder(P, R, G, B, A, T, dst, W, H); return; }
+        if (P.mode == MODE_CAMCORDER) { renderCamcorder(P, R, G, B, A, dst, W, H); return; }
 
         // ------------------------------------------------------ gate weave (bilinear resample)
         if (P.weaveStyle > 0 && P.weaveStrength > 0.0f) {

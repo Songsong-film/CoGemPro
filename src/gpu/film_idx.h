@@ -3,6 +3,7 @@
 #ifndef FILM_GPU_IDX_H
 #define FILM_GPU_IDX_H
 enum { PHY_NEG_N = 89, PHY_PRINT_N = 73 };       /* curve table lengths: kMeasNegN / kMeasPrintN (FilmProfiles.h) */
+enum { CAMC_LINE_N = 6, CAMC_BLOCK_N = 8 };      /* floats per raster line / damaged block (FilmEngine.h camcLines, camcBlocks) */
 enum {
     PI_MODE, PI_SRC, PI_DISPLAY, PI_W, PI_H,
     PI_GAIN_R, PI_GAIN_G, PI_GAIN_B,
@@ -30,7 +31,10 @@ enum {
     PI_PR_TONE, PI_PR_BLACK, PI_PR_TELE, PI_PR_ROLLOFF, PI_PR_TILT, PI_PR_SAT,
     PI_TODISP,                                   /* 9 floats */
     PI_HDR = PI_TODISP + 9,
-    PI_CAMC_KP, PI_CAMC_PED, PI_CAMC_SAT, PI_CAMC_NA, PI_CAMC_CNA, PI_CAMC_SCAN, PI_CAMC_LINES, PI_CAMC_NAT,   /* Mode = Camcorder */
+    /* Mode = Camcorder (FilmEngine.h CamcCfg): format raster, video tone and colour, noise, detail, tape, interlace */
+    PI_CAMC_W, PI_CAMC_H, PI_CAMC_KP, PI_CAMC_SLOPE, PI_CAMC_PED, PI_CAMC_SAT, PI_CAMC_HC, PI_CAMC_HS, PI_CAMC_CASTB, PI_CAMC_CASTR,
+    PI_CAMC_NAT, PI_CAMC_GATE, PI_CAMC_SMEAR, PI_CAMC_NA, PI_CAMC_CNA, PI_CAMC_TNA, PI_CAMC_DETAIL, PI_CAMC_CORE, PI_CAMC_LIM,
+    PI_CAMC_DELAY, PI_CAMC_DROP, PI_CAMC_RING, PI_CAMC_SCAN, PI_CAMC_FLIP,
     PI_STK_SATCOMP,                              /* stock saturation compression (1.2.0) */
     PI_GL_X0, PI_GL_DX, PI_GL_SMAX,              /* grain mean-shift table (FilmEngine.h GrainLut; 193 x 24 per channel) */
     PI_ENGINE_MODE, PI_PHY_PRINT_STOCK, PI_PHY_PRINT_EXPOSURE, PI_PHY_PRINT_CONTRAST,

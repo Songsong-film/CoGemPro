@@ -19,6 +19,7 @@ inline Params lutParams(Params p) {
     p.fineDetail = 0.0f; p.coarseDetail = 0.0f;
     p.physicalMtf = 0; p.physicalDirSize = 0.0f;   // Physical engine: film sharpness (MTF) and the interimage diffusion blur neighbouring pixels (the LUT's texels): colour only here
     p.camcSoft = 0.0f; p.camcDetail = 0.0f; p.camcChroma = 0.0f; p.camcNoise = 0.0f; p.camcScan = 0.0f;   // camcorder: tone + colour only
+    p.camcSmear = 0.0f; p.camcTape = 0.0f; p.camcComp = 0.0f; p.camcJpeg = 0.0f; p.camcGlitch = 0.0f; p.camcRaster = false;
     return p;
 }
 
