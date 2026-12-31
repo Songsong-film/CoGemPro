@@ -87,7 +87,7 @@ public:
 #define R(n) k_[#n] = wrap(n)
         R(k_decode); R(k_weave); R(k_boxH); R(k_boxV); R(k_firH); R(k_firV); R(k_copy); R(k_down); R(k_up); R(k_fill); R(k_mix); R(k_logluma);
         R(k_acut_apply); R(k_hal_src); R(k_halbase_src); R(k_hal_apply); R(k_aura_apply); R(k_negcolor); R(k_phys_expose); R(k_phys_develop); R(k_phys_adj); R(k_phys_log); R(k_phys_curves); R(k_phys_finish); R(k_noise); R(k_scale);
-        R(k_grain_apply); R(k_grain_density); R(k_dust); R(k_lab); R(k_output); R(k_camc_video); R(k_camc_out);
+        R(k_grain_apply); R(k_grain_density); R(k_dust); R(k_lab); R(k_output); R(k_camc_down); R(k_camc_smear); R(k_camc_video); R(k_camc_noise); R(k_camc_detail); R(k_camc_tape); R(k_camc_dct); R(k_camc_broken); R(k_camc_out);
 #undef R
     }
     ~EmuDevice() override { for (size_t i = 0; i < live_.size(); ++i) std::free(live_[i]); }
@@ -130,7 +130,7 @@ int main() {
         if (c == 2) { p.negStock = 20; p.display = film::DISP_SRGB; p.splitIntensity = 0.5f; p.fineDetail = 0.4f; }
         if (c == 3) { p.negStock = 19; p.grainStreaks = 0.4f; p.grainDesq = 1.4f; p.display = film::DISP_REC2020_PQ; }
         if (c == 4) { p.grainGauge = 0; p.grainIso = 2; p.grainSize = 4.0f; p.grainDesq = 1.3f; }   // fractional box radius in the grain blur
-        if (c == 5) { p.mode = film::MODE_CAMCORDER; p.camcStyle = 2; p.camcGamma = 1; p.camcScan = 1.0f; p.display = film::DISP_SRGB; p.srcSpace = film::SRC_SLOG3; }   // Camcorder
+        if (c == 5) { p.mode = film::MODE_CAMCORDER; p.camcStyle = 2; p.camcGamma = 1; p.camcScan = 1.0f; p.camcJpeg = 0.5f; p.camcGlitch = 0.6f; p.display = film::DISP_SRGB; p.srcSpace = film::SRC_SLOG3; }   // Camcorder
         if (c == 6) { p.engineMode = 1; p.negStock = 7; p.physicalPrintStock = 5; }                       // Endura paper
         if (c == 7) { p.engineMode = 1; p.negStock = 3; p.physicalPrintStock = 3; p.pLight[0] = 2.0f; }   // Cineon
         if (c == 8) { p.printSystem = 5; p.negStock = 46; }                                                // Look-based 3513DI

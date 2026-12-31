@@ -40,9 +40,12 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
     }
     { float bs[3]; breathStops(P, bs); sr += bs[0]; sg += bs[1]; sb += bs[2]; }
     {                                                                // camcorder
-        const CamcCfg cc = makeCamc(P, scale);
-        B[PI_CAMC_KP] = cc.kp; B[PI_CAMC_PED] = cc.ped; B[PI_CAMC_SAT] = cc.sat; B[PI_CAMC_NA] = cc.na; B[PI_CAMC_CNA] = cc.cna;
-        B[PI_CAMC_SCAN] = cc.scan; B[PI_CAMC_LINES] = cc.lines; B[PI_CAMC_NAT] = cc.nat;
+        const CamcCfg cc = makeCamc(P, W, H);
+        B[PI_CAMC_W] = (float)cc.w; B[PI_CAMC_H] = (float)cc.h; B[PI_CAMC_KP] = cc.kp; B[PI_CAMC_SLOPE] = cc.slope; B[PI_CAMC_PED] = cc.ped;
+        B[PI_CAMC_SAT] = cc.sat; B[PI_CAMC_HC] = cc.hc; B[PI_CAMC_HS] = cc.hs; B[PI_CAMC_CASTB] = cc.castB; B[PI_CAMC_CASTR] = cc.castR;
+        B[PI_CAMC_NAT] = cc.nat; B[PI_CAMC_GATE] = cc.gate; B[PI_CAMC_SMEAR] = cc.smear; B[PI_CAMC_NA] = cc.na; B[PI_CAMC_CNA] = cc.cna;
+        B[PI_CAMC_TNA] = cc.tna; B[PI_CAMC_DETAIL] = cc.detail; B[PI_CAMC_CORE] = cc.core; B[PI_CAMC_LIM] = cc.lim;
+        B[PI_CAMC_DELAY] = cc.delay; B[PI_CAMC_DROP] = (float)cc.drop; B[PI_CAMC_RING] = cc.ring; B[PI_CAMC_SCAN] = cc.scan; B[PI_CAMC_FLIP] = P.bottomUp ? 1.0f : 0.0f;
     }
     B[PI_GAIN_R] = std::exp2(sr); B[PI_GAIN_G] = std::exp2(sg); B[PI_GAIN_B] = std::exp2(sb);
 
@@ -227,33 +230,62 @@ public:
         K("k_decode", N, {srcBuf, R.b, G.b, B.b, A.b, mP.b});
 
         if (P.mode == MODE_CAMCORDER) {                              // same steps as renderCamcorder() on the CPU
-            const CamcCfg cc = makeCamc(P, scale);
-            K("k_camc_video", N, {R.b, G.b, B.b, mP.b});
-            Lease t(this, plane);
-            auto blurR = [&](const Buf& src, const Buf& out, float sx, float sy) {
-                int rx, ry; float fx, fy; camcRadii(sx, sy, W, H, rx, fx, ry, fy);
-                blurCoreR(src, out, t.b, rx, fx, ry, fy, W, H);
-            };
-            blurR(R.b, R.b, cc.soft, cc.soft);
-            if (cc.detail > 0.0f) {
-                Lease Bd(this, plane);
-                blurR(R.b, Bd.b, cc.detailR, cc.detailR);
-                K("k_mix", N, {R.b, Bd.b, 1.0f + cc.detail, -cc.detail, 1.0f});
-            }
-            blurR(G.b, G.b, cc.cx, cc.cy);
-            blurR(B.b, B.b, cc.cx, cc.cy);
+            const CamcCfg cc = makeCamc(P, W, H);
+            const int w = cc.w, h = cc.h;                            // everything up to k_camc_out runs on the format's raster
+            const size_t n = (size_t)w * h, rp = n * sizeof(float);
             const uint32_t base = P.instanceSeed;
             const uint32_t fseed = hash32((uint32_t)(int64_t)std::floor(P.time) ^ base);
-            Lease nY(this, 0), nCb(this, 0), nCr(this, 0);
-            if (cc.na > 0.0f) { nY.reset(plane); noise(nY, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, 0.5f * scale, 0.5f * scale, W, H); }
-            if (cc.cna > 0.0f) {
-                nCb.reset(plane); nCr.reset(plane);
-                noise(nCb, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, 1.6f * scale, 1.6f * scale, W, H);
-                noise(nCr, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, 1.6f * scale, 1.6f * scale, W, H);
+            Lease rY(this, rp), rB(this, rp), rR(this, rp), t(this, rp), sm(this, (size_t)w * sizeof(float));
+            if (fail_) return false;
+            K("k_camc_down", n, {R.b, G.b, B.b, rY.b, rB.b, rR.b, mP.b});
+            if (cc.smear > 0.0f) K("k_camc_smear", (size_t)w, {rY.b, rB.b, rR.b, sm.b, mP.b});
+            K("k_camc_video", n, {rY.b, rB.b, rR.b, sm.b, mP.b});
+            if (cc.na > 0.0f || cc.cna > 0.0f) {
+                Lease nY(this, rp), nCb(this, rp), nCr(this, rp);
+                noise(nY, base ^ 0x7101u, fseed ^ 0x71u, 1.0f, cc.noiseX, cc.noiseY, w, h);
+                noise(nCb, base ^ 0x7202u, fseed ^ 0x72u, 1.0f, cc.streakX, 0.8f, w, h);
+                noise(nCr, base ^ 0x7303u, fseed ^ 0x73u, 1.0f, cc.streakX, 0.8f, w, h);
+                K("k_camc_noise", n, {rY.b, rB.b, rR.b, nY.b, nCb.b, nCr.b, mP.b});
             }
-            // planes that are not used are bound to a real buffer (never read: the amounts are 0)
-            const Buf& bY = nY.b.h ? nY.b : R.b; const Buf& bCb = nCb.b.h ? nCb.b : R.b; const Buf& bCr = nCr.b.h ? nCr.b : R.b;
-            K("k_camc_out", N, {R.b, G.b, B.b, bY, bCb, bCr, A.b, dstBuf, mP.b});
+            auto blurR = [&](const Buf& src, const Buf& out, float sx, float sy) {
+                int rx, ry; float fx, fy; camcRadii(sx, sy, w, h, rx, fx, ry, fy);
+                blurCoreR(src, out, t.b, rx, fx, ry, fy, w, h);
+            };
+            blurR(rY.b, rY.b, cc.softX, cc.softY);
+            if (cc.detail > 0.0f) {
+                Lease Bd(this, rp);
+                blurR(rY.b, Bd.b, cc.detX, cc.detY);
+                K("k_camc_detail", n, {rY.b, Bd.b, mP.b});
+            }
+            blurR(rB.b, rB.b, cc.cx, cc.cy);
+            blurR(rR.b, rR.b, cc.cx, cc.cy);
+            if (cc.line) {
+                const std::vector<float> L = camcLines(P, cc);
+                Lease mL(this, L.size() * sizeof(float)), nT(this, rp), Y2(this, rp), Cb2(this, rp), Cr2(this, rp);
+                if (fail_ || !dev_.write(mL.b, L.data(), L.size() * sizeof(float))) return false;
+                noise(nT, base ^ 0x7404u, fseed ^ 0x74u, 1.0f, 3.0f * cc.s, 0.0f, w, h);
+                K("k_camc_tape", n, {rY.b, rB.b, rR.b, nT.b, mL.b, Y2.b, Cb2.b, Cr2.b, (unsigned)(fseed ^ 0x75u), mP.b});
+                std::swap(rY.b, Y2.b); std::swap(rB.b, Cb2.b); std::swap(rR.b, Cr2.b);
+            }
+            const std::vector<float> M = camcBlocks(P, cc);
+            if (cc.qs > 0.0f || !M.empty()) {
+                const std::vector<float>& tb = camcTables();
+                Lease mT(this, tb.size() * sizeof(float));
+                if (fail_ || !dev_.write(mT.b, tb.data(), tb.size() * sizeof(float))) return false;
+                if (cc.qs > 0.0f) {                                  // one work-item per block
+                    const size_t b8 = (size_t)((w + 7) / 8) * ((h + 7) / 8), b16 = (size_t)((w + 15) / 16) * ((h + 15) / 16);
+                    K("k_camc_dct", b8, {rY.b, mT.b, w, h, 8, 0, (int)CAMC_TQY, cc.qs, cc.act});
+                    K("k_camc_dct", b16, {rB.b, mT.b, w, h, 16, (int)CAMC_T16, (int)CAMC_TQC, cc.qsC, cc.act});
+                    K("k_camc_dct", b16, {rR.b, mT.b, w, h, 16, (int)CAMC_T16, (int)CAMC_TQC, cc.qsC, cc.act});
+                }
+                if (!M.empty()) {
+                    Lease mM(this, M.size() * sizeof(float)), Y2(this, rp), Cb2(this, rp), Cr2(this, rp);
+                    if (fail_ || !dev_.write(mM.b, M.data(), M.size() * sizeof(float))) return false;
+                    K("k_camc_broken", n, {rY.b, rB.b, rR.b, mM.b, mT.b, Y2.b, Cb2.b, Cr2.b, mP.b});
+                    std::swap(rY.b, Y2.b); std::swap(rB.b, Cb2.b); std::swap(rR.b, Cr2.b);
+                }
+            }
+            K("k_camc_out", N, {rY.b, rB.b, rR.b, A.b, dstBuf, mP.b});
             return !fail_;
         }
 

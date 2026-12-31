@@ -59,7 +59,7 @@ inline ParamUi paramUi(const ParamDef& d, const UiInputs& in) {
     // ---- Print: System picks the output; Style and the curve controls shape the Cinema / Telecine curve only
     else if (inGroup("grpPrint")) u.enabled = engineUsed && !physical && (is("printSystem") || lookOutKind(in.printSystem) == LOOK_OUT_CURVE);
     // ---- Camcorder: its own controls, and none of the film stages
-    else if (inGroup("grpCamc")) u.enabled = camc;
+    else if (inGroup("grpCamc") || inGroup("grpCamcJpeg")) u.enabled = camc;
     else {
         static const char* const kFilmStages[] = {"grpHalation", "grpHalColor", "grpAura", "grpBloom", "grpGrain", "grpGrainSpatial", "grpGrainTone",
             "grpGrainChan", "grpGrainGranule", "grpDust", "grpGrainDamage", "grpGrainAdv", "grpWeave", "grpAcutance"};

@@ -1,4 +1,4 @@
-# CoGem Pro 1.5.0 README (개발 문서)
+# CoGem Pro 1.5.0.1 README (개발 문서)
 
 > 이 플러그인은 Anthropic의 Claude를 이용해 제작했습니다.
 
@@ -26,9 +26,9 @@ DaVinci Resolve용 OpenFX 필름 에뮬레이션 플러그인입니다. 카메�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.5.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.5.0.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.5.0_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.5.0.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.5.0.1.pkg` 실행(또는 `sudo ./installer/install.sh`) | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.5.0.1_amd64.deb`(또는 `sudo ./installer/install.sh`) | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - **제거**: Windows는 앱 제거(설정 > 앱), macOS와 Linux는 `sudo ./installer/uninstall.sh` 또는 위 번들 폴더를 삭제합니다.
 - **OpenFilm Emulator에서 이름이 바뀐 경우**: 번들 이름이 `OpenFilmEmulator.ofx.bundle`에서 `CoGemPro.ofx.bundle`로 바뀌었고 **내부 플러그인 ID도 `com.openfilm.FilmEmulator`에서 `com.cogem.CoGemPro`로 바뀌었습니다.** 그래서 OpenFilm Emulator로 저장한 프로젝트의 노드는 CoGem Pro와 연결되지 않으므로 다시 적용해야 합니다(파라미터 이름은 그대로입니다). 설치 프로그램은 예전 번들을 지우지 않습니다. 예전 `OpenFilmEmulator.ofx.bundle`을 지우지 않으면 두 플러그인이 함께 보이고, 예전 이름은 Resolve가 만든 `OFXPluginCacheV2.xml`에 남아 있을 수 있습니다.
@@ -72,7 +72,15 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/UiState.h`(메뉴에 따른 컨트롤 활성·숨김 규칙), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tools/docs/`(설명서 그림과 PDF), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
-### 다음 버전
+### 1.5.0.1
+- **캠코더 모드를 실제 캠코더에 가깝게 다시 만듦**: 이전에는 원본 해상도 위에 흐림, 노이즈, 어두운 가로줄을 얹어서 선명한 영상에 필터를 씌운 듯 보였습니다. 이제 화면을 기기의 해상도(720 x 480, HDV 1440 x 1080)로 만들고 실제 신호 순서대로 처리한 뒤 확대합니다(`renderCamcorder`, 표는 `kCamc`).
+  - 센서와 카메라: 픽셀 면적 평균, CCD 스미어(새 슬라이더 CCD Smear), 채널별로 딱 잘리는 하이라이트와 직선 니, 어두운 곳과 흰색 근처의 색 억제, 한계와 코어링이 있는 윤곽 강조.
+  - 테이프: 휘도와 색의 해상도를 규격별 수치(VHS 240줄 / 색 40줄, Hi8 400 / 40, DV 500 / 색 4:1:1, HDV 4:2:0)에 맞춤. Tape Wear(새 슬라이더)는 줄 흔들림, 헤드 스위칭, 드롭아웃, 디지털 테이프의 어긋난 블록.
+  - Interlace: 어두운 줄을 그리던 것을 필드 하나를 두 번 보여 주는 방식으로 바꿈. 기본값 0.25 → 0.5. 움직임의 빗살 무늬는 앞뒤 프레임이 필요해 넣지 않았습니다.
+  - 톤, 색, 노이즈, 테이프 손상의 양은 추정이며 실제 기기를 측정한 값이 아닙니다.
+- **JPEG Damage 그룹 추가(Camcorder 안)**: Compression(기기 자체의 DV / MPEG-2 압축), JPEG Damage(8 x 8 DCT와 JPEG 표준 T.81 부록 K의 양자화 표), Broken Blocks(손상된 블록). 양자화 반올림을 짧은 경사로 바꿔 CPU와 GPU의 마지막 자리 차이로 블록이 달라지지 않습니다.
+- **속도(Camcorder)**: 처리 해상도가 줄어 4K CPU 렌더링이 MiniDV 177 → 86 ms, VHS-C 247 → 84 ms, HDV 175 → 134 ms(4스레드). 실제 그래픽카드에서는 재지 못했습니다.
+- **버전 표기**: 네 자리(1.5.0.1)를 씁니다. OpenFX의 플러그인 버전은 두 자리뿐이라 1.5로 남고, 전체 버전은 설명 문구와 설치 파일에 들어갑니다.
 - **물리 엔진 색 정확도**: Physical density 엔진의 색 편향을 원본 데이터시트와 대조해, 계산 오류는 고치고 필름의 성질은 남겼습니다. Kodak 2383과 Endura 출력은 바뀌지 않습니다(아래의 Neopan 400과 슬라이드 제외).
   - 슬라이드 5종(Velvia 50 / 100, Provia 100F, Astia 100F, Ektachrome E100): 회색을 맞추려고 화면 전체에 색 필터를 씌우듯 보정해서, 투명해야 할 흰색에 색이 묻었습니다(Velvia 50은 빨강이 초록보다 27 % 강했고, E100은 파랑이 16 % 약했음). 차트의 Status A 농도를 염료 양으로 바꾼 뒤 염료 양을 맞추는 방식으로 고쳐 흰색과 회색이 모두 무채색입니다. 회색 단계의 평균 색 편차(CIELAB 채도)가 3.5에서 0.8로 줄었습니다.
   - Fujifilm 3513DI: Status A 농도를 염료 양으로 그대로 쓰던 것과 세 층의 위치를 짐작으로 맞추던 것을 고쳤습니다(Fujifilm 매뉴얼의 중성 목표 농도 R 1.10, G 1.05, B 1.05 사용). 회색 단계에서 세 채널의 최대 차이가 화면값 0.064에서 0.039로 줄었습니다. 남은 편차는 차트의 세 곡선 모양이 서로 달라 생기는 것입니다. 회색보다 2~3스톱 어두운 곳은 전에는 푸른빛, 이제는 약한 황록빛입니다. 분광 감도와 염료는 여전히 2383에서 빌린 추정입니다.

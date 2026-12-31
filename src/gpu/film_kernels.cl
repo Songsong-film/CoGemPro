@@ -956,38 +956,184 @@ __kernel void k_output(__global const float* R, __global const float* G, __globa
     dst[o] = e[0]; dst[o + 1] = e[1]; dst[o + 2] = e[2];
 }
 
-/* ------------------------------------------------------------------ camcorder (Mode = Camcorder; see FilmEngine.h) */
-static float camcCurve(float x, float kp, float ped, float nat) {
+/* ------------------------------------------------------------------ camcorder (Mode = Camcorder; see FilmEngine.h)
+   Everything between k_camc_down and k_camc_out works on the format's raster (PI_CAMC_W x PI_CAMC_H). */
+/* mean light of the raster pixel's area (whole-number weights, like the CPU) */
+__kernel void k_camc_down(__global const float* R, __global const float* G, __global const float* B,
+                          __global float* oR, __global float* oG, __global float* oB, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int W = (int)P[PI_W], H = (int)P[PI_H], w = (int)P[PI_CAMC_W], h = (int)P[PI_CAMC_H];
+    int y = (int)i / w, x = (int)i - y * w;
+    int ya = y * H, yb = ya + H, xa = x * W, xb = xa + W;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+    for (int j = ya / h; j * h < yb; ++j) {
+        int j0 = j * h, j1 = j0 + h;
+        float wy = (float)((j1 < yb ? j1 : yb) - (j0 > ya ? j0 : ya)) / (float)H;
+        float l0 = 0.0f, l1 = 0.0f, l2 = 0.0f;
+        for (int k = xa / w; k * w < xb; ++k) {
+            int k0 = k * w, k1 = k0 + w;
+            float wx = (float)((k1 < xb ? k1 : xb) - (k0 > xa ? k0 : xa)) / (float)W;
+            int q = (P[PI_CAMC_FLIP] > 0.5f ? H - 1 - j : j) * W + k;
+            l0 += R[q] * wx; l1 += G[q] * wx; l2 += B[q] * wx;
+        }
+        s0 += l0 * wy; s1 += l1 * wy; s2 += l2 * wy;
+    }
+    oR[i] = s0; oG[i] = s1; oB[i] = s2;
+}
+
+/* CCD smear of each raster column */
+__kernel void k_camc_smear(__global const float* R, __global const float* G, __global const float* B, __global float* sm, __constant float* P) {
+    uint x = (uint)get_global_id(0);
+    int w = (int)P[PI_CAMC_W], h = (int)P[PI_CAMC_H];
+    float c = 0.0f, e = 0.0f;
+    for (int y = 0; y < h; ++y) {
+        int i = y * w + (int)x;
+        float L = 0.2126f * R[i] + 0.7152f * G[i] + 0.0722f * B[i];
+        c += clampf((L - 0.85f) / 0.15f, 0.0f, 1.0f); e += clampf(L - 2.0f, 0.0f, 30.0f);
+    }
+    c /= (float)h; e /= (float)h;
+    sm[x] = P[PI_CAMC_SMEAR] * 0.03f * (1.0f - exp(-(0.8f * c * exp(-25.0f * c) + 0.02f * e) / 0.03f));
+}
+
+static float camcCurve(float x, float kp, float slope, float nat) {
     x = x > 0.0f ? x : 0.0f;
     float v = nat > 0.5f ? pow(x, 1.0f / 2.4f) : (x < 0.018f ? 4.5f * x : 1.099f * pow(x, 0.45f) - 0.099f);
-    if (v > kp) v = kp + (1.0f - kp) * tanh((v - kp) / (1.0f - kp));
-    v = v < 1.0f ? v : 1.0f;
-    return ped + (1.0f - ped) * v;
+    if (v > kp) v = kp + slope * (v - kp);
+    return v < 1.0f ? v : 1.0f;
 }
+static float camcStep(float a, float b, float x) { float t = clampf((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
 
-/* video tone, then Y'CbCr in place: R = Y', G = Cb, B = Cr */
-__kernel void k_camc_video(__global float* R, __global float* G, __global float* B, __constant float* P) {
+/* video tone and colour, then Y'CbCr in place: R = Y', G = Cb, B = Cr */
+__kernel void k_camc_video(__global float* R, __global float* G, __global float* B, __global const float* sm, __constant float* P) {
     uint i = (uint)get_global_id(0);
-    float kp = P[PI_CAMC_KP], ped = P[PI_CAMC_PED], nat = P[PI_CAMC_NAT];
-    float r = camcCurve(R[i], kp, ped, nat), g = camcCurve(G[i], kp, ped, nat), b = camcCurve(B[i], kp, ped, nat);
+    float s = P[PI_CAMC_SMEAR] > 0.0f ? sm[(int)i % (int)P[PI_CAMC_W]] : 0.0f;
+    float kp = P[PI_CAMC_KP], sl = P[PI_CAMC_SLOPE], nat = P[PI_CAMC_NAT], ped = P[PI_CAMC_PED], gate = P[PI_CAMC_GATE];
+    float r = camcCurve(R[i] + s, kp, sl, nat), g = camcCurve(G[i] + 0.86f * s, kp, sl, nat), b = camcCurve(B[i] + s, kp, sl, nat);
     float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-    R[i] = y; G[i] = (b - y) / 1.8556f; B[i] = (r - y) / 1.5748f;
+    float cb = (b - y) / 1.8556f, cr = (r - y) / 1.5748f;
+    float m = P[PI_CAMC_SAT] * (gate + (1.0f - gate) * camcStep(0.0f, 0.22f, y)) * (1.0f - 0.75f * camcStep(0.88f, 1.0f, y));
+    float t = 1.0f - y, u = t * t, hc = P[PI_CAMC_HC], hs = P[PI_CAMC_HS];
+    R[i] = ped + (1.0f - ped) * y;
+    G[i] = (cb * hc - cr * hs) * m + P[PI_CAMC_CASTB] * u;
+    B[i] = (cb * hs + cr * hc) * m + P[PI_CAMC_CASTR] * u;
 }
 
-/* noise, interlace lines, saturation, back to R'G'B' and the Output */
+/* sensor noise */
+__kernel void k_camc_noise(__global float* Y, __global float* Cb, __global float* Cr,
+                           __global const float* nY, __global const float* nCb, __global const float* nCr, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float g = 1.0f - 0.65f * clampf(Y[i], 0.0f, 1.0f), na = P[PI_CAMC_NA], cna = P[PI_CAMC_CNA];
+    Y[i] += nY[i] * na * g; Cb[i] += nCb[i] * cna * g; Cr[i] += nCr[i] * cna * g;
+}
+
+/* edge enhancement with coring and a limit */
+__kernel void k_camc_detail(__global float* Y, __global const float* bl, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    float y = Y[i], d = y - bl[i], core = P[PI_CAMC_CORE], lim = P[PI_CAMC_LIM];
+    d *= d * d / (d * d + core * core + 1e-12f);
+    d *= P[PI_CAMC_DETAIL];
+    Y[i] = y + d / sqrt(1.0f + d * d / (lim * lim));
+}
+
+/* tape: L holds CAMC_LINE_N floats per line (camcLines) */
+static float camcAt(__global const float* p, int row, int w, float x) {
+    x = clampf(x, 0.0f, (float)(w - 1));
+    int i = (int)x, k = i + 1 < w ? i + 1 : w - 1; float f = x - (float)i;
+    return p[row + i] + (p[row + k] - p[row + i]) * f;
+}
+__kernel void k_camc_tape(__global const float* Y, __global const float* Cb, __global const float* Cr, __global const float* nT,
+                          __global const float* L, __global float* oY, __global float* oCb, __global float* oCr, uint seed, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int w = (int)P[PI_CAMC_W], y = (int)i / w, x = (int)i - y * w, l = y * CAMC_LINE_N, yc = y - (int)P[PI_CAMC_DROP];
+    int row = y * w, rowc = (yc > 0 ? yc : 0) * w;
+    float xs = (float)x - L[l], fx = (float)x;
+    float v = camcAt(Y, row, w, xs);
+    v += P[PI_CAMC_RING] * (v - camcAt(Y, row, w, xs - 3.0f));
+    v += P[PI_CAMC_TNA] * nT[i] + L[l + 4] * gaussHash(seed, i);
+    if (fx >= L[l + 1] && fx < L[l + 2]) { float t = 1.0f - (fx - L[l + 1]) / (L[l + 2] - L[l + 1]); v += (L[l + 3] - v) * t; }
+    oY[i] = v; oCb[i] = camcAt(Cb, rowc, w, xs - P[PI_CAMC_DELAY]); oCr[i] = camcAt(Cr, rowc, w, xs - P[PI_CAMC_DELAY]);
+}
+
+/* block compression, one block of n x n pixels per work-item, in place (FilmEngine.h camcBlock): T = camcTables, tb / tq = where
+   the DCT basis and the quantisation steps start */
+static float camcQuant(float x) {
+    float f = floor(x), t = clampf((x - f - 0.44f) / 0.12f, 0.0f, 1.0f);
+    return f + t * t * (3.0f - 2.0f * t);
+}
+__kernel void k_camc_dct(__global float* a, __global const float* T, int w, int h, int n, int tb, int tq, float qs, float act) {
+    int i = (int)get_global_id(0), bw = (w + n - 1) / n;
+    int by = (i / bw) * n, bx = (i % bw) * n;
+    float t[128], F[64];
+    for (int y = 0; y < n; ++y) {
+        int row = (by + y < h ? by + y : h - 1) * w;
+        for (int u = 0; u < 8; ++u) {
+            float s = 0.0f;
+            for (int x = 0; x < n; ++x) s += a[row + (bx + x < w ? bx + x : w - 1)] * T[tb + u * n + x];
+            t[y * 8 + u] = s;
+        }
+    }
+    float g = 64.0f / (float)(n * n), ac = 0.0f;
+    for (int v = 0; v < 8; ++v) for (int u = 0; u < 8; ++u) {
+        float s = 0.0f;
+        for (int y = 0; y < n; ++y) s += t[y * 8 + u] * T[tb + v * n + y];
+        F[v * 8 + u] = s * g;
+        if (u + v > 0) ac += fabs(F[v * 8 + u]);
+    }
+    float k = qs * (1.0f + act * ac / (ac + 1.5f));
+    for (int j = 0; j < 64; ++j) { float st = T[tq + j] * k; F[j] = camcQuant(F[j] / st) * st; }
+    for (int y = 0; y < n; ++y) for (int u = 0; u < 8; ++u) {
+        float s = 0.0f;
+        for (int v = 0; v < 8; ++v) s += F[v * 8 + u] * T[tb + v * n + y];
+        t[y * 8 + u] = s;
+    }
+    for (int y = 0; y < n && by + y < h; ++y) for (int x = 0; x < n && bx + x < w; ++x) {
+        float s = 0.0f;
+        for (int u = 0; u < 8; ++u) s += t[y * 8 + u] * T[tb + u * n + x];
+        a[(by + y) * w + bx + x] = s;
+    }
+}
+
+/* damaged blocks: M holds CAMC_BLOCK_N floats per 16 x 16 block (camcBlocks) */
+__kernel void k_camc_broken(__global const float* Y, __global const float* Cb, __global const float* Cr, __global const float* M,
+                            __global const float* T, __global float* oY, __global float* oCb, __global float* oCr, __constant float* P) {
+    uint i = (uint)get_global_id(0);
+    int w = (int)P[PI_CAMC_W], h = (int)P[PI_CAMC_H], y = (int)i / w, x = (int)i - y * w;
+    int m = ((y / 16) * ((w + 15) / 16) + x / 16) * CAMC_BLOCK_N;
+    int sx = x + (int)M[m], sy = y + (int)M[m + 1];
+    sx = sx < 0 ? 0 : (sx > w - 1 ? w - 1 : sx); sy = sy < 0 ? 0 : (sy > h - 1 ? h - 1 : sy);
+    int q = sy * w + sx;
+    oY[i] = Y[q] + M[m + 2] + M[m + 7] * T[(int)M[m + 5] * 8 + (x & 7)] * T[(int)M[m + 6] * 8 + (y & 7)];
+    oCb[i] = Cb[q] + M[m + 3]; oCr[i] = Cr[q] + M[m + 4];
+}
+
+/* the player: line doubling, scaling up to the frame (Catmull-Rom), back to R'G'B' and the Output */
+static void camcCubic(float t, float* w) {
+    float t2 = t * t, t3 = t2 * t;
+    w[0] = -0.5f * t + t2 - 0.5f * t3; w[1] = 1.0f - 2.5f * t2 + 1.5f * t3; w[2] = 0.5f * t + 2.0f * t2 - 1.5f * t3; w[3] = -0.5f * t2 + 0.5f * t3;
+}
 __kernel void k_camc_out(__global const float* Y, __global const float* Cb, __global const float* Cr,
-                         __global const float* nY, __global const float* nCb, __global const float* nCr,
                          __global const float* A, __global float* dst, __constant float* P) {
     uint i = (uint)get_global_id(0);
     int Wd = (int)P[PI_W], Hd = (int)P[PI_H], yy = (int)i / Wd, xx = (int)i - yy * Wd;
+    int w = (int)P[PI_CAMC_W], h = (int)P[PI_CAMC_H];
     size_t o = (size_t)yy * (size_t)(int)P[PI_DST_ROW] + 4 * (size_t)xx;
-    float na = P[PI_CAMC_NA], cna = P[PI_CAMC_CNA], scan = P[PI_CAMC_SCAN], sat = P[PI_CAMC_SAT];
-    float Yv = Y[i];
-    float y = Yv;
-    if (na > 0.0f) y += nY[i] * na * (1.0f - 0.6f * clampf(Yv, 0.0f, 1.0f));
-    if (scan > 0.0f) { int line = (int)(((float)yy + 0.5f) * P[PI_CAMC_LINES] / (float)Hd); if (line & 1) y *= 1.0f - scan; }
-    float cb = Cb[i] * sat, cr = Cr[i] * sat;
-    if (cna > 0.0f) { cb += nCb[i] * cna; cr += nCr[i] * cna; }
+    float sx = ((float)xx + 0.5f) * (float)w / (float)Wd - 0.5f, sy = ((float)(P[PI_CAMC_FLIP] > 0.5f ? Hd - 1 - yy : yy) + 0.5f) * (float)h / (float)Hd - 0.5f;
+    float fx = floor(sx), fy = floor(sy), wx[4], wy[4], scan = P[PI_CAMC_SCAN];
+    camcCubic(sx - fx, wx); camcCubic(sy - fy, wy);
+    float y = 0.0f, cb = 0.0f, cr = 0.0f;
+    for (int k = 0; k < 4; ++k) {
+        int r = (int)fy - 1 + k;
+        r = r < 0 ? 0 : (r > h - 1 ? h - 1 : r);
+        int up = r > 0 ? w : 0;
+        float s1 = (r & 1) ? scan : 0.0f, s0 = 1.0f - s1;
+        float a = 0.0f, b = 0.0f, c = 0.0f;
+        for (int j = 0; j < 4; ++j) {
+            int q = (int)fx - 1 + j;
+            q = r * w + (q < 0 ? 0 : (q > w - 1 ? w - 1 : q));
+            a += (Y[q] * s0 + Y[q - up] * s1) * wx[j]; b += (Cb[q] * s0 + Cb[q - up] * s1) * wx[j]; c += (Cr[q] * s0 + Cr[q - up] * s1) * wx[j];
+        }
+        y += a * wy[k]; cb += b * wy[k]; cr += c * wy[k];
+    }
     float r = y + 1.5748f * cr, b = y + 1.8556f * cb, g = (y - 0.2126f * r - 0.0722f * b) / 0.7152f;
     float e[3];
     dispEncode(clampf(r, 0.0f, 1.0f), clampf(g, 0.0f, 1.0f), clampf(b, 0.0f, 1.0f), P, e);

@@ -54,6 +54,13 @@ def main():
     sheet([hal("할레이션 끔", halEnable=0), hal("Strength 1"), hal("Strength 2", halStrength=2), hal("No Remjet", halRemjet=1),
            gr("그레인 65mm", 4), gr("35mm", 2), gr("16mm", 1), gr("8mm", 0)], 4, (420, 280), os.path.join(OUT, "halation-grain.jpg"))
 
+    # Camcorder mode (4): the styles on both pictures, then JPEG Damage and Broken Blocks
+    cam = lambda label, im, box, **k: (label, render(im, 0, mode=4, **k).crop(box))
+    night, day = (560, 760, 1220, 1200), (640, 560, 1300, 1000)
+    sheet([("원본", big.crop(day)), cam("MiniDV", big, day, camcStyle=1), cam("Hi8", big, day, camcStyle=0), cam("VHS-C", pad, night, camcStyle=2),
+           cam("HDV", big, day, camcStyle=3), cam("JPEG Damage 0.4", big, day, camcJpeg=0.4), cam("JPEG Damage 0.8", big, day, camcJpeg=0.8),
+           cam("Broken Blocks 0.5", pad, night, camcJpeg=0.4, camcGlitch=0.5)], 4, (420, 280), os.path.join(OUT, "camcorder.jpg"))
+
 
 if __name__ == "__main__":
     sys.exit(main())

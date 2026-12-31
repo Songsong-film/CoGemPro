@@ -39,7 +39,8 @@ inline Params paramsFrom(GD d, GB b, GC c, double time, uint32_t seed) {
     P.camExposure = (float)d("camExposure"); P.camTemp = (float)d("camTemperature"); P.camTint = (float)d("camTint");
     P.camcStyle = c("camcStyle"); P.camcSoft = (float)d("camcSoft"); P.camcDetail = (float)d("camcDetail"); P.camcChroma = (float)d("camcChroma");
     P.camcNoise = (float)d("camcNoise"); P.camcSat = (float)d("camcSat"); P.camcKnee = (float)d("camcKnee"); P.camcBlack = (float)d("camcBlack");
-    P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma");
+    P.camcScan = (float)d("camcScan"); P.camcGamma = c("camcGamma"); P.camcSmear = (float)d("camcSmear"); P.camcTape = (float)d("camcTape");
+    P.camcComp = (float)d("camcComp"); P.camcJpeg = (float)d("camcJpeg"); P.camcGlitch = (float)d("camcGlitch");
     P.negStock = menuToEngine(kStockMenuOrder, kStockMenuCount, c("stockMenu")); P.engineMode = c("engineMode");
     {   // the Halation & Grain Only Style menu holds the ISO (0..2) or a Bleach Bypass amount (3..12; the ISO then stays as set)
         const int hg = c("grainHgStyle");

@@ -144,7 +144,8 @@ static void testRender() {
             h.src.W = h.dst.W = W; h.src.H = h.dst.H = H; h.src.pad = h.dst.pad = pad; h.src.px.assign(row * H, -7.f); h.dst.px.assign(row * H, -7.f);
             for (int y = 0; y < H; ++y) std::copy(&in[(size_t)y * W * 4], &in[(size_t)y * W * 4] + W * 4, &h.src.px[(size_t)y * row]);
             ok &= render(12, W, H);
-            const film::Params P = film::paramsFrom([](const char* n) { return value(n); }, [](const char* n) { return value(n) != 0; }, [](const char* n) { return (int)value(n); }, 12, seed);
+            film::Params P = film::paramsFrom([](const char* n) { return value(n); }, [](const char* n) { return value(n) != 0; }, [](const char* n) { return (int)value(n); }, 12, seed);
+            P.bottomUp = true;
             film::renderFrame(P, in.data(), want.data(), W, H);
             for (int y = 0; y < H; ++y) {
                 for (int k = 0; k < W * 4; ++k) worst = std::max(worst, (double)std::fabs(h.dst.px[(size_t)y * row + k] - want[(size_t)y * W * 4 + k]));

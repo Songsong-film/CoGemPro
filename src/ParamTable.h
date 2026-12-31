@@ -30,7 +30,7 @@ static const GroupDef kGroups[] = {
     {"grpGrainChan", "Channel Mix", false, "grpGrain"}, {"grpGrainGranule", "Granule Brightness", false, "grpGrain"},
     {"grpDust", "Dust", false, "grpGrain"}, {"grpGrainDamage", "Film Damage", false, "grpGrain"}, {"grpGrainAdv", "Advanced", false, "grpGrain"},
     {"grpWeave", "Weave & Breath", false}, {"grpLab", "Lab", false},
-    {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpCamc", "Camcorder", false}, {"grpDisplay", "Display", false},
+    {"grpAcutance", "Acutance", false}, {"grpPrint", "Print", false}, {"grpCamc", "Camcorder", false}, {"grpCamcJpeg", "JPEG Damage", false, "grpCamc"}, {"grpDisplay", "Display", false},
     {"grpLut", "LUT Generator", false},
 };
 
@@ -204,7 +204,12 @@ static const ParamDef kDefs[] = {
     {PT_D, "camcSat", "Saturation", "grpCamc", 1, 0, 2, nullptr},
     {PT_D, "camcKnee", "Highlight Clip", "grpCamc", 0.5, 0, 1, nullptr},
     {PT_D, "camcBlack", "Black Lift", "grpCamc", 1, 0, 3, nullptr},
-    {PT_D, "camcScan", "Interlace", "grpCamc", 0.25, 0, 1, nullptr},
+    {PT_D, "camcScan", "Interlace", "grpCamc", 0.5, 0, 1, nullptr},
+    {PT_D, "camcSmear", "CCD Smear", "grpCamc", 1, 0, 3, nullptr},
+    {PT_D, "camcTape", "Tape Wear", "grpCamc", 1, 0, 4, nullptr},
+    {PT_D, "camcComp", "Compression", "grpCamcJpeg", 1, 0, 3, nullptr},        // the format's own codec (MiniDV, HDV)
+    {PT_D, "camcJpeg", "JPEG Damage", "grpCamcJpeg", 0, 0, 1, nullptr},
+    {PT_D, "camcGlitch", "Broken Blocks", "grpCamcJpeg", 0, 0, 1, nullptr},
 
     // ---- display
     {PT_C, "display", "Output", "grpDisplay", 0, 0, 0, "Rec.709|sRGB|P3-D65|Rec.2020 PQ"},

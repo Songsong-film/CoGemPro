@@ -66,7 +66,7 @@ public:
         k_["k_negcolor"] = wrap(k_negcolor); k_["k_phys_expose"] = wrap(k_phys_expose); k_["k_phys_develop"] = wrap(k_phys_develop); k_["k_phys_adj"] = wrap(k_phys_adj); k_["k_phys_log"] = wrap(k_phys_log); k_["k_phys_curves"] = wrap(k_phys_curves); k_["k_phys_finish"] = wrap(k_phys_finish); k_["k_noise"] = wrap(k_noise);
         k_["k_scale"] = wrap(k_scale); k_["k_grain_apply"] = wrap(k_grain_apply); k_["k_grain_density"] = wrap(k_grain_density); k_["k_dust"] = wrap(k_dust);
         k_["k_lab"] = wrap(k_lab); k_["k_output"] = wrap(k_output);
-        k_["k_camc_video"] = wrap(k_camc_video); k_["k_camc_out"] = wrap(k_camc_out);
+        k_["k_camc_down"] = wrap(k_camc_down); k_["k_camc_smear"] = wrap(k_camc_smear); k_["k_camc_video"] = wrap(k_camc_video); k_["k_camc_noise"] = wrap(k_camc_noise); k_["k_camc_detail"] = wrap(k_camc_detail); k_["k_camc_tape"] = wrap(k_camc_tape); k_["k_camc_dct"] = wrap(k_camc_dct); k_["k_camc_broken"] = wrap(k_camc_broken); k_["k_camc_out"] = wrap(k_camc_out);
     }
     ~EmuDevice() override { for (size_t i = 0; i < live_.size(); ++i) std::free(live_[i]); }
     const char* name() const override { return "CPU emulation"; }

@@ -120,7 +120,11 @@ int main() {
     { Params p; p.mode = film::MODE_CAMCORDER; p.camcStyle = 2; p.camcSoft = 2; p.camcDetail = 2; p.camcChroma = 2; p.camcNoise = 3; p.camcSat = 2;
       p.camcKnee = 1; p.camcBlack = 3; p.camcScan = 1; p.camcGamma = 1; p.instanceSeed = 70; p.srcSpace = film::SRC_LOGC3; add("Camcorder sliders at max, Natural gamma (VHS-C, LogC3)", p); }
     { Params p; p.mode = film::MODE_CAMCORDER; p.camcSoft = 0; p.camcDetail = 0; p.camcChroma = 0; p.camcNoise = 0; p.camcScan = 0; p.camcKnee = 0;
-      p.breathStyle = 2; p.weaveStyle = 1; p.grainStrength = 2.0f; p.instanceSeed = 71; add("Camcorder effects off (film settings ignored)", p); }
+      p.breathStyle = 2; p.weaveStyle = 1; p.grainStrength = 2.0f; p.camcSmear = 0; p.camcTape = 0; p.camcComp = 0; p.instanceSeed = 71; add("Camcorder effects off (film settings ignored)", p); }
+    // 1.5.0.1: JPEG Damage and Broken Blocks, the lost blocks of digital tape, no format raster
+    { Params p; p.mode = film::MODE_CAMCORDER; p.camcStyle = 1; p.camcJpeg = 0.5f; p.camcGlitch = 0.7f; p.camcTape = 4; p.bottomUp = true; p.instanceSeed = 72; p.time = 9; add("Camcorder JPEG Damage + Broken Blocks + lost blocks (MiniDV)", p); }
+    { Params p; p.mode = film::MODE_CAMCORDER; p.camcStyle = 0; p.camcJpeg = 1; p.camcTape = 4; p.camcSmear = 3; p.srcSpace = film::SRC_SLOG3; p.instanceSeed = 73; add("Camcorder JPEG Damage 1, Tape Wear 4, Smear 3 (Hi8, S-Log3)", p); }
+    { Params p; p.mode = film::MODE_CAMCORDER; p.camcRaster = false; p.instanceSeed = 74; add("Camcorder without the format raster", p); }
     { Params p; p.printStyle = 3; p.pTone = 0.4f; p.pColor = 0.1f; p.pNeutral = 0.1f; p.pBlack = 0.2f; p.camExposure = 0.7f; add("custom print + exposure", p); }
     { Params p; p.instanceSeed = 43; p.time = 2; p.halGauge = 3; p.grainGauge = 3; p.grainIso = 2; p.bloomEnable = true; p.bloomGauge = 3; p.damageGauge = 3; p.dustStyle = 5; p.hairStyle = 2; add("full-frame 35 everywhere, very heavy dust", p); }
     { Params p; p.instanceSeed = 44; p.time = 4; p.grainSoft = 0.9f; p.grainStrength = 1.5f; add("grain Softness 0.9", p); }

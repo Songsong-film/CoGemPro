@@ -1131,8 +1131,8 @@ int main(int argc, char** argv) {
         auto gpos = [&](const char* id) { for (size_t i = 0; i < sizeof(film::kGroups) / sizeof(film::kGroups[0]); ++i) if (!std::strcmp(film::kGroups[i].id, id)) return (int)i; return -1; };
         auto firstDef = [&](const char* id) { for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, id)) return (int)i; return -1; };
         auto lastDef = [&](const char* id) { int r = -1; for (size_t i = 0; i < film::kNumDefs; ++i) if (film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, id)) r = (int)i; return r; };
-        ok &= gpos("grpCamc") == gpos("grpPrint") + 1 && gpos("grpDisplay") == gpos("grpCamc") + 1;               // Print, Camcorder, Display
-        ok &= firstDef("grpCamc") == lastDef("grpPrint") + 1 && firstDef("grpDisplay") > lastDef("grpCamc");        // the order Resolve shows (first use)
+        ok &= gpos("grpCamc") == gpos("grpPrint") + 1 && gpos("grpCamcJpeg") == gpos("grpCamc") + 1 && gpos("grpDisplay") == gpos("grpCamcJpeg") + 1;   // Print, Camcorder (with JPEG Damage), Display
+        ok &= firstDef("grpCamc") == lastDef("grpPrint") + 1 && firstDef("grpCamcJpeg") == lastDef("grpCamc") + 1 && firstDef("grpDisplay") > lastDef("grpCamcJpeg");        // the order Resolve shows (first use)
         // hair and scratches: half of the earlier amounts (Normal: 0.5 / 0.6 strands per 2 MP instead of 1.0 / 1.2). A scratch is one disc per row
         // over 30..100 % of the height (65 % on average), a hair strand about 87 discs, so the disc total gives the strand count.
         {
@@ -1246,11 +1246,11 @@ int main(int argc, char** argv) {
         std::printf("parameter groups closed when the plug-in is added %s\n", ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
-    // 18) one version everywhere (1.5.0): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
+    // 18) one version everywhere (1.5.0.1): the header, CMake, the Windows / macOS / Linux installers and the bundle's Info.plist
     {
         auto readAll = [](const char* path, std::string& out) { FILE* f = std::fopen(path, "rb"); if (!f) return false; char buf[4096]; size_t n; out.clear(); while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n); std::fclose(f); return true; };
         const std::string v = OPENFILM_VERSION_STRING;
-        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) && v == "1.5.0";
+        bool ok = v == std::to_string(OPENFILM_VERSION_MAJOR) + "." + std::to_string(OPENFILM_VERSION_MINOR) + "." + std::to_string(OPENFILM_VERSION_PATCH) + "." + std::to_string(OPENFILM_VERSION_BUILD) && v == "1.5.0.1";
         struct Check { const char* file; std::string needle; } checks[] = {
             {"CMakeLists.txt", "project(CoGemPro VERSION " + v},
             {"resources/Info.plist", "<key>CFBundleShortVersionString</key><string>" + v + "</string>"},
@@ -1396,7 +1396,9 @@ int main(int argc, char** argv) {
             std::string o = m ? m->opts : "";
             if (o.size() < 10 || o.substr(o.size() - 10) != "|Camcorder" || film::MODE_CAMCORDER != 4) fail("Mode menu does not end with Camcorder = 4");
             int n = 0; for (size_t i = 0; i < film::kNumDefs; ++i) n += film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, "grpCamc");
-            if (n != 10) fail("Camcorder group should hold 10 controls");
+            if (n != 12) fail("Camcorder group should hold 12 controls");
+            n = 0; for (size_t i = 0; i < film::kNumDefs; ++i) n += film::kDefs[i].group && !std::strcmp(film::kDefs[i].group, "grpCamcJpeg");
+            if (n != 3) fail("JPEG Damage group should hold 3 controls");
             bool grp = false; for (const film::GroupDef& g : film::kGroups) grp |= !std::strcmp(g.id, "grpCamc");
             if (!grp) fail("Camcorder group missing");
             auto dflt = [&](const char* n) { const film::ParamDef* d = def(n); return d ? d->def : 0.0; };
@@ -1404,13 +1406,14 @@ int main(int argc, char** argv) {
                                                     [&](const char* n) { return (int)dflt(n); }, 0.0, 1u);
             const film::Params e;
             if (q.camcStyle != e.camcStyle || q.camcSoft != e.camcSoft || q.camcDetail != e.camcDetail || q.camcChroma != e.camcChroma || q.camcNoise != e.camcNoise ||
-                q.camcSat != e.camcSat || q.camcKnee != e.camcKnee || q.camcBlack != e.camcBlack || q.camcScan != e.camcScan || q.camcGamma != e.camcGamma) fail("UI defaults differ from the engine defaults");
+                q.camcSat != e.camcSat || q.camcKnee != e.camcKnee || q.camcBlack != e.camcBlack || q.camcScan != e.camcScan || q.camcGamma != e.camcGamma || q.camcSmear != e.camcSmear ||
+                q.camcTape != e.camcTape || q.camcComp != e.camcComp || q.camcJpeg != e.camcJpeg || q.camcGlitch != e.camcGlitch) fail("UI defaults differ from the engine defaults");
         }
         const int W = 1280, H = 144;           // HD-like width: the camcorder blur sizes are in pixels at 1920 width
         auto render = [&](const film::Params& p, const std::vector<float>& s) { std::vector<float> o((size_t)W * H * 4); film::renderFrame(p, s.data(), o.data(), W, H); return o; };
         auto lumaAt = [&](const std::vector<float>& o, int x, int y) { const float* q = &o[((size_t)y * W + x) * 4]; return 0.2126f * q[0] + 0.7152f * q[1] + 0.0722f * q[2]; };
         film::Params base; base.mode = film::MODE_CAMCORDER; base.srcSpace = film::SRC_LINEAR709; base.instanceSeed = 4; base.time = 3;
-        film::Params clean = base; clean.camcSoft = 0; clean.camcDetail = 0; clean.camcChroma = 0; clean.camcNoise = 0; clean.camcScan = 0;
+        film::Params clean = base; clean.camcSoft = 0; clean.camcDetail = 0; clean.camcChroma = 0; clean.camcNoise = 0; clean.camcScan = 0; clean.camcSmear = 0; clean.camcTape = 0; clean.camcComp = 0;
         {   // tone: scene-linear ramp 0 .. 8 across the frame (grey)
             std::vector<float> s((size_t)W * H * 4);
             for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { float* q = &s[((size_t)y * W + x) * 4]; const float v = 8.0f * x / (W - 1) * (float)x / (W - 1); q[0] = q[1] = q[2] = v; q[3] = 1; }
@@ -1482,12 +1485,77 @@ int main(int argc, char** argv) {
                 return m - lumaAt(o, W * 3 / 4, H * 3 / 8); };
             if (!(peak(2.0f) > peak(0.0f) + 0.01f)) fail("Detail does not add an edge overshoot");
         }
-        {   // interlace: every other video line darker (480 lines over 144 rows: the pattern is the row's line number)
-            film::Params p = clean; p.camcScan = 1.0f; p.camcStyle = 1;
-            const std::vector<float> o = render(p, s), c = render(clean, s);
-            int darker = 0, same = 0;
-            for (int y = 0; y < H / 2; ++y) { const float a = lumaAt(o, W * 3 / 4, y), b = lumaAt(c, W * 3 / 4, y); if (a < b - 0.01f) ++darker; else if (std::fabs(a - b) < 1e-6f) ++same; }
-            if (darker < 10 || same < 10) fail("interlace lines missing");
+        // the format raster (1.5.0.1): 720 x 480 for 4:3 to 16:9, fewer lines in a wider frame, fewer pixels in a narrower one
+        {
+            film::Params p = base; p.camcStyle = 1;
+            auto is = [&](int fw, int fh, int w, int h) { const film::CamcCfg c = film::makeCamc(p, fw, fh); return c.w == w && c.h == h; };
+            bool r = is(3840, 2160, 720, 480) && is(1440, 1080, 720, 480) && is(1920, 804, 720, 357) && is(1080, 1920, 304, 480) && is(320, 180, 320, 180);
+            p.camcStyle = 3; r &= is(3840, 2160, 1440, 1080) && is(1920, 1080, 1440, 1080);
+            p.camcRaster = false; r &= is(3840, 2160, 3840, 2160);
+            if (!r) fail("format raster size");
+        }
+        // Bw x Bh frame on the MiniDV raster itself (one pixel of the frame = one of the raster): the effects can be read directly
+        const int Bw = 720, Bh = 480;
+        auto renderB = [&](const film::Params& p, const std::vector<float>& in) { std::vector<float> o((size_t)Bw * Bh * 4); film::renderFrame(p, in.data(), o.data(), Bw, Bh); return o; };
+        auto lumaB = [&](const std::vector<float>& o, int x, int y) { const float* q = &o[((size_t)y * Bw + x) * 4]; return 0.2126f * q[0] + 0.7152f * q[1] + 0.0722f * q[2]; };
+        std::vector<float> pic((size_t)Bw * Bh * 4);      // diagonal edges, a texture and a small very bright lamp
+        for (int y = 0; y < Bh; ++y) for (int x = 0; x < Bw; ++x) {
+            float v = (x + 2 * y) % 160 < 80 ? 0.06f : 0.35f; v *= 1.0f + 0.4f * std::sin(x * 0.9f) * std::sin(y * 0.7f);
+            if (std::abs(x - 500) < 5 && std::abs(y - 100) < 5) v = 40.0f;
+            float* q = &pic[((size_t)y * Bw + x) * 4]; q[0] = v; q[1] = v * 0.8f; q[2] = v * 0.6f; q[3] = 1;
+        }
+        {   // Interlace 1: every second line equals the one above it
+            film::Params p = clean; p.camcScan = 1.0f;
+            const std::vector<float> o = renderB(p, pic), c = renderB(clean, pic);
+            double same = 0, diff = 0;
+            for (int y = 1; y < Bh; y += 2) for (int x = 0; x < Bw; ++x) { same = std::max(same, (double)std::fabs(lumaB(o, x, y) - lumaB(o, x, y - 1))); diff = std::max(diff, (double)std::fabs(lumaB(c, x, y) - lumaB(c, x, y - 1))); }
+            if (same > 1e-5 || diff < 0.05) fail("Interlace does not double the lines");
+        }
+        {   // CCD smear: the lamp's column gets lighter far from the lamp, its neighbours do not
+            film::Params p = clean; p.camcSmear = 1;
+            const std::vector<float> o = renderB(p, pic), c = renderB(clean, pic);
+            double in = 0, out = 0; for (int y = 200; y < Bh; ++y) { in += lumaB(o, 500, y) - lumaB(c, 500, y); out += std::fabs(lumaB(o, 520, y) - lumaB(c, 520, y)); }
+            if (in / 280 < 0.01 || out > 1e-6) fail("CCD smear column");
+        }
+        {   // JPEG Damage: more error with more damage, and steps at the 8-pixel block edges; the ramp of the quantiser is continuous
+            auto err = [&](float j, double& edge) {
+                film::Params p = clean; p.camcJpeg = j;
+                const std::vector<float> o = renderB(p, pic), c = renderB(clean, pic);
+                double e = 0, a = 0, b = 0; size_t na = 0, nb = 0;
+                for (int y = 0; y < Bh; ++y) for (int x = 1; x < Bw; ++x) {
+                    const double d0 = lumaB(o, x, y) - lumaB(c, x, y), d1 = lumaB(o, x - 1, y) - lumaB(c, x - 1, y);
+                    e += d0 * d0; if (x % 8 == 0) { a += std::fabs(d0 - d1); ++na; } else { b += std::fabs(d0 - d1); ++nb; }
+                }
+                edge = (a / na) / (b / nb + 1e-12); return std::sqrt(e / (Bw * Bh)); };
+            double e1 = 0, e3 = 0, e6 = 0; const double r1 = err(0.1f, e1), r3 = err(0.3f, e3), r6 = err(0.6f, e6);
+            if (!(r1 < r3 && r3 < r6 && r6 > 0.01)) fail("JPEG Damage does not grow");
+            if (!(e6 > 1.2)) fail("JPEG Damage has no block edges");
+            float prev = film::camcQuant(-3.0f), jump = 0; for (int i = 1; i <= 60000; ++i) { const float v = film::camcQuant(-3.0f + i * 1e-4f); jump = std::max(jump, v - prev); if (v < prev) fail("quantiser falls"); prev = v; }
+            if (jump > 2e-3f || film::camcQuant(2.3f) != 2.0f || film::camcQuant(2.7f) != 3.0f) fail("quantiser ramp");
+        }
+        {   // the compression basis is orthonormal: with tiny steps the block comes back unchanged
+            film::Plane a((size_t)Bw * Bh), b; for (size_t i = 0; i < a.size(); ++i) a[i] = pic[i * 4] > 1 ? 1 : pic[i * 4]; b = a;
+            const float* tb = film::camcTables().data(); for (int y = 0; y < 16; y += 8) for (int x = 0; x < Bw; x += 8) film::camcBlock(a.data(), Bw, Bh, x, y, 8, tb, tb + film::CAMC_TQY, 1e-5f, 0.0f);
+            double d = 0; for (size_t i = 0; i < (size_t)Bw * 16; ++i) d = std::max(d, (double)std::fabs(a[i] - b[i])); if (d > 1e-4) fail("DCT round trip");
+        }
+        {   // Broken Blocks: only some blocks change, they stay 3 frames and then change; 0 = none
+            film::Params p = clean; p.camcGlitch = 0.4f; p.time = 3;
+            const std::vector<float> o = renderB(p, pic), c = renderB(clean, pic);
+            size_t ch = 0; for (int y = 8; y < Bh; y += 16) for (int x = 8; x < Bw; x += 16) ch += std::fabs(lumaB(o, x, y) - lumaB(c, x, y)) > 1e-4f;
+            if (ch < 2 || ch > 45 * 30 / 2) fail("Broken Blocks share");
+            film::Params q = p; q.time = 5; if (renderB(q, pic) != o) fail("Broken Blocks do not hold");
+            q.time = 6; if (renderB(q, pic) == o) fail("Broken Blocks do not move on");
+        }
+        {   // OpenFX frames start with the bottom row: the same picture, upside down in memory (head switching stays at the bottom)
+            film::Params p = base; p.camcStyle = 2; p.camcTape = 2; p.camcJpeg = 0.3f; p.camcGlitch = 0.5f;
+            auto flip = [&](const std::vector<float>& a) { std::vector<float> b(a.size()); for (int y = 0; y < Bh; ++y) std::copy(a.begin() + (long)y * Bw * 4, a.begin() + (long)(y + 1) * Bw * 4, b.begin() + (long)(Bh - 1 - y) * Bw * 4); return b; };
+            film::Params q = p; q.bottomUp = true;
+            if (renderB(q, flip(pic)) != flip(renderB(p, pic))) fail("bottom-up frames");
+        }
+        {   // Tape Wear: analogue styles shift lines, 0 leaves the picture as it is
+            film::Params p = clean; p.camcStyle = 2; film::Params q = p; q.camcTape = 1;
+            const std::vector<float> L = film::camcLines(q, film::makeCamc(q, Bw, Bh)); float mx = 0; for (int y = 0; y < Bh - 20; ++y) mx = std::max(mx, std::fabs(L[(size_t)y * CAMC_LINE_N]));
+            if (!(mx > 0.2f && mx < 2.0f) || renderB(p, pic) == renderB(q, pic)) fail("Tape Wear");
         }
         {   // LUT generator in Camcorder mode: tone and colour only, equal to rendering the colour on its own
             film::Params p = base; p.srcSpace = film::SRC_REC709; p.camcSat = 1.3f; p.camExposure = 0.4f;
@@ -1506,7 +1574,7 @@ int main(int argc, char** argv) {
                 if (maxd > 1e-5) fail("Camcorder LUT differs from the engine");
             }
         }
-        std::printf("Camcorder mode: menu + 10 controls, Gamma (Natural keeps the tone, Video darker mids), tone (black lift, white clip, monotonic) for 4 styles, film settings ignored, noise per frame, chroma bleed, Detail overshoot, interlace, LUT %s\n", ok ? "OK" : "FAIL");
+        std::printf("Camcorder mode: menu + 15 controls, Gamma (Natural keeps the tone, Video darker mids), tone (black lift, white clip, monotonic) for 4 styles, film settings ignored, noise per frame, chroma bleed, Detail overshoot, format raster, interlace, CCD smear, JPEG Damage, Broken Blocks, Tape Wear, LUT %s\n", ok ? "OK" : "FAIL");
         if (!ok) { std::printf("%s", why.c_str()); ++fails; }
     }
     // ---- 21) film stock table (1.2.0 adds 22 stocks): menu = table, valid presets, B&W stays neutral, orthochromatic film is red-blind

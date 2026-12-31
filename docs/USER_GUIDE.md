@@ -1,4 +1,4 @@
-# CoGem Pro 1.5.0 사용자 설명서
+# CoGem Pro 1.5.0.1 사용자 설명서
 
 CoGem Pro는 DaVinci Resolve에서 카메라 영상을 필름으로 찍은 것처럼 바꾸는 플러그인(OpenFX)입니다. 필름의 색과 톤, 밝은 곳의 붉은 번짐(할레이션), 입자(그레인)를 한 노드에서 입힙니다.
 
@@ -39,9 +39,9 @@ CoGem Pro는 DaVinci Resolve에서 카메라 영상을 필름으로 찍은 것�
 
 | 운영체제 | 설치 | 설치 위치 |
 |---|---|---|
-| Windows | `CoGemPro-Setup-1.5.0.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
-| macOS | `CoGemPro-1.5.0.pkg` 실행 | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
-| Linux | `sudo dpkg -i cogem-pro_1.5.0_amd64.deb` | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Windows | `CoGemPro-Setup-1.5.0.1.exe` 실행 | `C:\Program Files\Common Files\OFX\Plugins\CoGemPro.ofx.bundle` |
+| macOS | `CoGemPro-1.5.0.1.pkg` 실행 | `/Library/OFX/Plugins/CoGemPro.ofx.bundle` |
+| Linux | `sudo dpkg -i cogem-pro_1.5.0.1_amd64.deb` | `/usr/OFX/Plugins/CoGemPro.ofx.bundle` |
 
 - 설치한 뒤에는 **Resolve를 다시 시작**합니다.
 - **제거**: Windows는 설정 > 앱에서 제거합니다. macOS와 Linux는 위 위치에 있는 `CoGemPro.ofx.bundle` 폴더를 지웁니다.
@@ -448,29 +448,45 @@ Film Engine이 **Look-based**일 때 쓰는 현상소와 프린트 단계입니�
 
 ## 15. Camcorder
 
-Mode가 **Camcorder**일 때만 켜집니다. 슬라이더는 고른 Style에 곱하는 배율이라 1이 그 기기의 기본 모양입니다.
+Mode가 **Camcorder**일 때만 켜집니다. 화면을 그 기기의 실제 해상도(Hi8 / MiniDV / VHS-C는 720 x 480, HDV는 1440 x 1080)로 다시 만든 뒤 센서, 테이프, 압축을 차례로 거쳐 프레임 크기로 확대합니다. 4K 타임라인에서도 픽셀, 노이즈, 압축 블록의 크기가 기기 그대로입니다.
+
+![캠코더 스타일과 JPEG Damage 비교](images/camcorder.jpg)
+
+대부분의 슬라이더는 고른 Style에 곱하는 배율이라 1이 그 기기의 기본 모양입니다. Highlight Clip, Interlace, JPEG Damage, Broken Blocks는 배율이 아니라 양입니다.
 
 | 이름 | 범위 | 기본값 | 설명 |
 |---|---|---|---|
 | Style | Hi8 / MiniDV / VHS-C / HDV | MiniDV | 캠코더 종류. |
 | Gamma | Video / Natural | Video | **Video**는 중간 톤이 조금 어둡고 대비가 강한 비디오 커브, **Natural**은 원본 톤을 유지합니다. |
-| Softness | 0 ~ 2 | 1 | 해상도 감소(흐림). |
-| Detail | 0 ~ 2 | 1 | 윤곽 강조(경계의 밝고 어두운 테두리). |
-| Chroma Bleed | 0 ~ 2 | 1 | 색 번짐(주로 가로). |
-| Noise | 0 ~ 3 | 1 | 비디오 노이즈. 어두운 곳일수록 강합니다. |
-| Saturation | 0 ~ 2 | 1 | 채도. |
-| Highlight Clip | 0 ~ 1 | 0.5 | 하이라이트 압축. |
+| Softness | 0 ~ 2 | 1 | 기기 해상도 안에서의 흐림. 0이어도 기기의 픽셀 수보다 선명해지지 않습니다. |
+| Detail | 0 ~ 2 | 1 | 윤곽 강조(경계의 밝고 어두운 테두리). 테두리의 세기에는 한계가 있고 약한 노이즈는 강조하지 않습니다. |
+| Chroma Bleed | 0 ~ 2 | 1 | 색 번짐과 색 밀림(주로 가로, 오른쪽). |
+| Noise | 0 ~ 3 | 1 | 비디오 노이즈. 어두운 곳일수록 강하고, 테이프 기기는 가로 줄 모양이 섞입니다. |
+| Saturation | 0 ~ 2 | 1 | 채도. 아주 어두운 곳과 하얗게 날아간 곳은 기기처럼 색이 옅어집니다. |
+| Highlight Clip | 0 ~ 1 | 0.5 | 하이라이트 압축. 0에 가까우면 밝은 곳이 바로 하얗게 잘리고, 1에 가까우면 일찍부터 눌립니다. |
 | Black Lift | 0 ~ 3 | 1 | 검정이 들뜨는 정도. |
-| Interlace | 0 ~ 1 | 0.25 | 인터레이스 줄무늬. |
+| Interlace | 0 ~ 1 | 0.5 | 한 필드를 두 번 보여 주는 정도. 사선이 계단처럼 깨지고 세로 해상도가 줄어듭니다. |
+| CCD Smear | 0 ~ 3 | 1 | 밝은 조명 위아래로 생기는 세로 빛줄기. |
+| Tape Wear | 0 ~ 4 | 1 | Hi8 / VHS-C는 가로줄 흔들림, 화면 맨 아래의 깨진 줄, 짧은 흰 줄(드롭아웃). MiniDV / HDV는 가끔 어긋나는 블록. |
+
+### JPEG Damage
+
+| 이름 | 범위 | 기본값 | 설명 |
+|---|---|---|---|
+| Compression | 0 ~ 3 | 1 | 기기 자체의 압축(MiniDV는 DV, HDV는 MPEG-2). Hi8과 VHS-C는 아날로그라 효과가 없습니다. |
+| JPEG Damage | 0 ~ 1 | 0 | JPEG를 낮은 품질로 저장한 손상. 8픽셀 블록, 윤곽 주변의 잔물결, 뭉개진 색. 0.2 ~ 0.4는 오래된 디지털 영상 정도, 0.6 이상은 확실히 깨진 느낌입니다. |
+| Broken Blocks | 0 ~ 1 | 0 | 파일이 손상된 것처럼 블록이 줄지어 어긋나고 색이 틀어집니다. 3프레임마다 위치가 바뀝니다. |
+
+모든 Style에 쓸 수 있습니다. VHS-C에 JPEG Damage를 더하면 테이프를 낮은 화질로 디지털 변환한 느낌이 납니다.
 
 | Style | 특징 |
 |---|---|
-| Hi8 | 부드러운 아날로그 SD, 중간 정도의 색 번짐과 노이즈 |
-| MiniDV | 선명한 디지털 SD, 강한 윤곽 강조, 가로 색 번짐 |
-| VHS-C | 가장 흐리고 색 번짐과 노이즈가 큼, 검정이 많이 들뜸 |
-| HDV | 초기 HD, 해상도가 높고 노이즈가 적음 |
+| Hi8 | 부드러운 아날로그 SD, 넓은 색 번짐, 약한 줄 흔들림 |
+| MiniDV | 선명한 디지털 SD, 강한 윤곽 강조, 가로 색 번짐, DV 압축 자국 |
+| VHS-C | 가장 흐리고 색 번짐과 노이즈가 큼, 줄 흔들림과 드롭아웃, 검정이 많이 들뜸 |
+| HDV | 초기 HD, 해상도가 높고 노이즈가 적음, MPEG-2 압축 자국 |
 
-화면 비율과 프레임 레이트는 바꾸지 않습니다. 4:3 화면이 필요하면 Resolve의 타임라인 설정에서 처리하세요.
+화면 비율과 프레임 레이트는 바꾸지 않습니다. 4:3 화면이 필요하면 Resolve의 타임라인 설정에서 처리하세요. 앞뒤 프레임을 참조하지 않으므로 빠른 움직임에서 생기는 빗살 무늬(콤 현상)는 만들지 않습니다.
 
 ## 16. Display와 LUT Generator
 
