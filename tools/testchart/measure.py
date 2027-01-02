@@ -87,6 +87,14 @@ def halation(on, off, L):
 
     def dot_reach(c, r):
         v = np.array([ring(c, r + i, r + i + 2).mean(0) for i in range(0, 62)]); return reach(v, 1.0)
+    R["slits"] = {"profile_px": [2, 4, 8, 12, 16, 20, 24, 32, 40, 48, 60]}          # both sides, upper half on the dark background, lower half on 18 % grey
+    for bg, (a, b) in {"dark": (960, 1240), "grey": (1320, 1600)}.items():
+        R["slits"][bg] = []
+        for p in L["slits"]:
+            x0, x1, n = int(np.floor((p["cx"] - p["w"] / 2) * k)), int(np.ceil((p["cx"] + p["w"] / 2) * k)), round(80 * k); q = d[round(a * k):round(b * k)].mean(0)
+            m = (q[x0 - n:x0][::-1] + q[x1:x1 + n]) / 2
+            R["slits"][bg].append({"w": p["w"], "centre": float(np.abs(q[x0:x1]).max()), "reach": reach(m, k), "sides": abs(reach(q[x0 - n:x0][::-1], k)[0] - reach(q[x1:x1 + n], k)[0]),
+                                   "profile": [[float(v) for v in m[int(t * k)]] for t in R["slits"]["profile_px"]]})
     R["lights"] = {p["name"]: {"reach": dot_reach(p["c"], p["d"] / 2), "glow": ring(p["c"], p["d"] / 2 + 8, p["d"] / 2 + 16).mean(0).tolist()} for p in L["lights"]}
     R["dots_reach_R"] = [[dot_reach(p["c"], p["d"] / 2)[0] for p in L["dots"] if p["stops"] == s] for s in sorted({p["stops"] for p in L["dots"]})]
     return R
@@ -132,6 +140,13 @@ def compare(M, R):
             v = np.abs(A(m[b]["profile"]) - A(r[b]["profile"])).max(); o.append(("halation: %s glow profile, largest difference" % b, v, "codes", verdict(v, TOL["halation"])))
             v = np.abs(A(m[b]["reach"]) - A(r[b]["reach"])).max(); o.append(("halation: %s reach R/G/B" % b, v, "px", verdict(v, TOL["reach"])))
             v = np.ptp(m[b]["reach_R_sides"]); o.append(("halation: %s left / right / top evenness" % b, v, "px", verdict(v, TOL["reach"])))
+        for bg in ("dark", "grey"):
+            a, b = m["slits"][bg], r["slits"][bg]; t = "halation: slits on %s, " % bg
+            v = max(np.abs(A(x["profile"]) - A(y["profile"])).max() for x, y in zip(a, b)); o.append((t + "glow profile, largest difference", v, "codes", verdict(v, TOL["halation"])))
+            v = max(np.abs(A(x["reach"]) - A(y["reach"])).max() for x, y in zip(a, b)); o.append((t + "reach R/G/B", v, "px", verdict(v, TOL["reach"])))
+            v = max(abs(x["centre"] - y["centre"]) for x, y in zip(a, b)); o.append((t + "change inside, difference", v, "codes", verdict(v, (2, 6))))
+            v = max(x["sides"] for x in a); o.append((t + "left / right evenness", v, "px", verdict(v, TOL["reach"])))
+            v = max([0.0] + [x["reach"][0] - y["reach"][0] for x, y in zip(a, a[1:])]); o.append((t + "reach shrinks as the slit widens", v, "px", verdict(v, TOL["reach"])))          # levels off from 16 px on
         v = max(np.abs(A(m["lights"][c]["reach"]) - A(r["lights"][c]["reach"])).max() for c in "WRGB"); o.append(("halation: coloured lights, reach", v, "px", verdict(v, TOL["reach"])))
         v = np.abs(A(m["dots_reach_R"]) - A(r["dots_reach_R"])).max(); o.append(("halation: points, reach of R", v, "px", verdict(v, TOL["reach"])))
     return o
@@ -164,7 +179,7 @@ if __name__ == "__main__":
             im[n] = load(f)
         sizes = {v.shape[:2] for v in im.values()}
         if len(sizes) != 1 or next(iter(sizes)) not in ((2160, 3840), (1080, 1920)): sys.exit("the stills must all be 3840x2160 or all 1920x1080, got %s" % sizes)
-        if "halation" in im and "curve_print" not in im: print("halation needs curve_print too (halation and grain off): skipped")
+        if "halation" in im and "curve_print" not in im: sys.exit("ERROR  halation is judged against the same node with halation off: add curve_print=FILE (nothing was judged)")
         res = compare(measure(im, J["layout"]), J["reference"]["UHD" if next(iter(sizes))[1] == 3840 else "HD"])
         for t, v, u, r in res: print("%-5s  %-58s %8.2f %s" % (r, t, v, u))
         sys.exit(any(r == "FAIL" for *_, r in res))
