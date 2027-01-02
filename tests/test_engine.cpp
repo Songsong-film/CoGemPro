@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1832,7 +1833,7 @@ int main(int argc, char** argv) {
     // Grain Model = Density (1.5.0, physical engine): grain on the developed negative. Measured on flat fields in Negative mode
     // as the scan's grain (the negative's density grain) and that divided by the local gamma (against the picture's own contrast,
     // as when a thin negative is printed up): the Exposure model is the same at every exposure; with Density a dye stock
-    // (Vision3 500T, XP2 Super) has finer grain over-exposed and coarser (against its contrast) under-exposed, a silver stock
+    // (Portra 400, XP2 Super) has finer grain over-exposed and coarser (against its contrast) under-exposed, a silver stock
     // (Tri-X) coarser grain over-exposed (Ilford / Harman XP2 Super datasheet); at the grey both models give the same grain; the
     // mean stays; black-and-white keeps neutral grain; the Look-based engine and Halation & Grain Only ignore the setting.
     {
@@ -1858,7 +1859,7 @@ int main(int argc, char** argv) {
         film::Params b; b.engineMode = 1; b.mode = film::MODE_NEG_ONLY; b.instanceSeed = 31; b.time = 2; b.grainStrength = 1.0f;
         bool ok = true;
         film::Params e = b, d = b; e.grainModel = 0; d.grainModel = 1;
-        e.negStock = d.negStock = stockIdx("Kodak Vision3 500T");                                      // Vision3 500T (dye)
+        e.negStock = d.negStock = stockIdx("Kodak Portra 400");                                        // Portra 400 (dye, no granularity chart)
         const double e0 = rel(e, 0.0f), e3 = rel(e, 3.0f), eu = rel(e, -4.0f);
         const double d0 = rel(d, 0.0f), d3 = rel(d, 3.0f), du = rel(d, -4.0f);
         ok &= std::fabs(e3 / e0 - 1.0) < 0.05 && std::fabs(eu / e0 - 1.0) < 0.05;          // Exposure: the same everywhere
@@ -1888,9 +1889,53 @@ int main(int argc, char** argv) {
         ok &= same;
         // Density is the default (parameter and engine)
         for (size_t i = 0; i < film::kNumDefs; ++i) if (!std::strcmp(film::kDefs[i].name, "grainModel")) ok &= film::kDefs[i].def == 1 && film::Params().grainModel == 1;
-        std::printf("density grain (1.5.0): grain / gamma, Vision3 500T Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
-                    "negative grain at 0 -> +3 stops: Vision3 %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
+        std::printf("density grain (1.5.0): grain / gamma, Portra 400 Exposure %.3f / %.3f / %.3f (-4 / 0 / +3 stops), Density %.3f / %.3f / %.3f; "
+                    "negative grain at 0 -> +3 stops: Portra %.3f -> %.3f, XP2 %.3f -> %.3f, Tri-X %.3f -> %.3f (+2); mean %+.2f %%; Look-based unchanged %s\n",
                     eu, e0, e3, du, d0, d3, a0, a3, x0, x3, t0, t2, 100.0 * (md / mq - 1.0), ok ? "OK" : "FAIL");
+        if (!ok) ++fails;
+    }
+    // Datasheet granularity (kMeasuredGrain): with the default grain settings the negative of a charted stock has the sheet's diffuse
+    // rms granularity (sigma D x 1000 through a 48 um aperture, 35mm gauge, 3840 pixels wide) in each layer: at the grey against
+    // the values read off the charts, at other exposures against the table; Strength scales it, the mean transmission stays.
+    {
+        std::map<std::string, double> v; for (size_t i = 0; i < film::kNumDefs; ++i) v[film::kDefs[i].name] = film::kDefs[i].def;
+        film::Params P = film::paramsFrom([&](const char* n) { return v.at(n); }, [&](const char* n) { return v.at(n) != 0; }, [&](const char* n) { return (int)v.at(n); }, 3.0, 77u);
+        const int GW = 420, GH = 420; const size_t N = (size_t)GW * GH; const double umPx = 24890.0 / 3840.0, rad = 24.0 / umPx; const int m = (int)std::ceil(rad) + 1;
+        const float sig = 0.5f * film::kGauge[2].grainSize * film::grainIsoSize(P) * 2.0f, mul[5] = {film::kGrainCoarse, film::kGrainFine, 1.0f, 1.0f, 1.0f};
+        film::Plane T(N), f[5];
+        for (int j = 0; j < 5; ++j) { f[j].resize(N); const float rr = film::grainRadiusReal(sig * mul[j], 1.0f); film::makeNoiseRad(f[j], T, GW, GH, 77u + j, 999u + 7u * j, 1.0f, rr, rr, 0.0f); }
+        std::vector<double> ap; double as = 0;                                              // the aperture, pixels at its edge in part
+        for (int y = -m; y <= m; ++y) for (int x = -m; x <= m; ++x) { int c = 0;
+            for (int a = 0; a < 8; ++a) for (int b = 0; b < 8; ++b) { const double u = x + (a + 0.5) / 8 - 0.5, w = y + (b + 0.5) / 8 - 0.5; c += u * u + w * w <= rad * rad; }
+            ap.push_back(c); as += c; }
+        struct C { const char* name; double grey[3]; };
+        static const C cs[] = {{"Kodak Vision3 500T", {6.3, 7.6, 19.4}}, {"Kodak Vision3 250D", {6.2, 6.2, 12.7}}, {"Kodak Vision3 200T", {5.9, 6.7, 14.9}}, {"Kodak Vision3 50D", {4.5, 4.5, 8.9}}, {"Cinestill 800T", {6.7, 8.7, 20.2}}};
+        bool ok = true; double worst = 0, meanErr = 0, blue = 0, blue2 = 0;
+        for (const C& c : cs) for (int st = -4; st <= 4; st += 4) {
+            P.negStock = -1; for (int i = 0; i < film::kNumStocks; ++i) if (!std::strcmp(film::kStocks[i].name, c.name)) P.negStock = i;
+            const film::Stock& sk = film::kStocks[P.negStock]; film::PhysNeg n = film::physicalNegSetup(P, sk); film::physicalNegSetupGrey(n);
+            const int strengths = (&c == cs && st == 0) ? 2 : 1;
+            for (int q = 0; q < strengths; ++q) {
+                film::Params Q = P; Q.grainStrength = q ? 2.0f : 1.0f; const film::DensityGrain g = film::makeDensityGrain(Q, n, sk, sk.grainMul);
+                if (!g.chart) { ok = false; break; }
+                const float e = 0.18f * std::exp2((float)st); float d[3] = {e, e, e}; film::physicalNegLayers(n, d); film::physicalNegFinish(n, d);
+                std::vector<float> o(3 * N); double tr[3] = {0, 0, 0};
+                for (size_t i = 0; i < N; ++i) { float t[3] = {d[0], d[1], d[2]}; film::grainDensity<float>(g, t, f[0][i], f[1][i], f[2][i], f[3][i], f[4][i], 0.0f, 0.0f);
+                    for (int k = 0; k < 3; ++k) { o[3 * i + k] = t[k]; tr[k] += std::pow(10.0, -t[k]); } }
+                for (int k = 0; k < 3; ++k) {
+                    double a = 0, b = 0; size_t cnt = 0;
+                    for (int y = m; y < GH - m; y += 3) for (int x = m; x < GW - m; x += 3, ++cnt) { double w = 0; size_t i = 0;
+                        for (int dy = -m; dy <= m; ++dy) for (int dx = -m; dx <= m; ++dx) w += ap[i++] * o[3 * ((size_t)(y + dy) * GW + x + dx) + k];
+                        w /= as; a += w; b += w * w; }
+                    const double rms = 1000.0 * std::sqrt(b / cnt - a / cnt * (a / cnt)) / (q ? 2.0 : 1.0);
+                    const double want = st == 0 ? c.grey[k] : 1000.0 * film::grainChartAt(g.chart->sigma[k], d[k] - n.dMin[k]);
+                    worst = std::max(worst, std::fabs(rms / want - 1.0)); meanErr = std::max(meanErr, std::fabs(-std::log10(tr[k] / N) - d[k]));
+                    if (&c == cs && st == 0 && k == 2) (q ? blue2 : blue) = rms * (q ? 2.0 : 1.0);
+                }
+            }
+        }
+        ok &= worst < 0.06 && meanErr < 0.002;
+        std::printf("datasheet granularity (48 um, 5 stocks, -4 / 0 / +4 stops, R G B): largest deviation %.1f %%, Vision3 500T blue at grey %.1f (Strength 2: %.1f), mean density %.4f %s\n", 100.0 * worst, blue, blue2, meanErr, ok ? "OK" : "FAIL");
         if (!ok) ++fails;
     }
     // Film Sharpness (MTF) (1.5.0, physical engine): each layer's datasheet MTF, light scatter on the layer exposure and

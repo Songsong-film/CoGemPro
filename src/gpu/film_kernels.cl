@@ -648,8 +648,8 @@ static float grainLutAt(__global const float* lut, int k, float x, float sg, __c
 }
 
 /* FilmEngine.h toneGain3 (style 0 linear, 1 quadratic) and grainRoughShare */
-static float grainToneGain(float v, __constant float* P) {
-    float sh = P[PI_GR_TONE0], mid = P[PI_GR_TONE1], hi = P[PI_GR_TONE2];
+static float grainToneGain(float v, float hi, __constant float* P) {
+    float sh = P[PI_GR_TONE0], mid = P[PI_GR_TONE1];
     if (P[PI_GR_TONESTYLE] > 0.5f) { float u = 1.0f - v; return u * u * sh + 2.0f * u * v * mid + v * v * hi; }
     return v < 0.5f ? lerpf(sh, mid, v / 0.5f) : lerpf(mid, hi, (v - 0.5f) / 0.5f);
 }
@@ -663,7 +663,7 @@ __kernel void k_grain_apply(__global float* R, __global float* G, __global float
     c[0] = R[i]; c[1] = G[i]; c[2] = B[i];
     float lx = stopsOf(luma3(c[0], c[1], c[2]));
     float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
-    float zg = grainToneGain(v, P);
+    float zg = grainToneGain(v, P[PI_GR_TONE2], P);
     float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], gd = P[PI_GR_GD];
     int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f;
     float dl = 0.67f + 0.18f * lx;
@@ -699,6 +699,13 @@ static float grainDensVar(float I, int dye, float F, float Fm) {   /* FilmEngine
     float If = fmax(I - Ic, 0.0f);
     return 10.0f * (Ic * e + 0.02f) + If * fmax(1.0f - If / Fm, 0.0f);
 }
+static float grainChartAt(__constant float* P, int k, float I) {   /* FilmEngine.h grainChartAt: datasheet granularity (kMeasuredGrain) */
+    float f = clampIdx(sqrt(I * P[PI_GRD_TABK]) * (float)(GRD_TAB_N - 1), (float)(GRD_TAB_N - 1));
+    int i = (int)f, o;
+    i = i < GRD_TAB_N - 2 ? i : GRD_TAB_N - 2;
+    o = PI_GRD_TAB + k * GRD_TAB_N + i;
+    return P[o] + (P[o + 1] - P[o]) * (f - (float)i);
+}
 __kernel void k_grain_density(__global float* R, __global float* G, __global float* B,
                               __global const float* nL, __global const float* nF, __global const float* nR, __global const float* nG,
                               __global const float* nB, __global const float* sL, __global const float* sC, __constant float* P) {
@@ -707,11 +714,12 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
     d[0] = R[i]; d[1] = G[i]; d[2] = B[i];
     float lx = (d[1] - P[PI_GRD_GREY1]) / P[PI_GRD_SLOPE + 1];
     float v = clampf(1.0f / (1.0f + exp(-(0.6f * lx - 0.2f))), 0.0f, 1.0f);
-    float zg = grainToneGain(v, P);
-    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], gd = P[PI_GR_GD], sa = P[PI_GR_STREAK];
-    int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f, mono = P[PI_GRD_MONO] > 0.5f, dye = P[PI_GRD_DYE] > 0.5f;
+    float zg = grainToneGain(v, P[PI_GRD_HI], P);
+    float sat = P[PI_GR_SAT], norm = P[PI_GR_NORM], gb = P[PI_GR_GB], gd = P[PI_GR_GD], sa = 0.0f;
+    int hasColor = sat > 0.001f, hasStreak = P[PI_GR_HASSTREAK] > 0.5f, mono = P[PI_GRD_MONO] > 0.5f, dye = P[PI_GRD_DYE] > 0.5f, chart = P[PI_GRD_CHART] > 0.5f;
     float w0 = tanh(0.5756463f * (fmax(d[1] - P[PI_GRD_DMIN + 1], 0.0f) + 0.03f));
-    float amp = P[PI_GR_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);
+    float amp = P[PI_GRD_AMP] * zg * (1.0f + P[PI_GR_SILVER] * w0);
+    if (chart) amp /= sqrt(P[PI_GRD_AP0] + P[PI_GRD_AP1] * w0);
     float w = grainRough(w0 + P[PI_GR_SFINE] * (1.0f - w0), P[PI_GR_ROUGH]);
     float nl = sqrt(1.0f - w) * nL[i] + sqrt(w) * nF[i];
     /* black-and-white: the green record's grain for all three (worked out once and copied: every input is the same) */
@@ -719,14 +727,16 @@ __kernel void k_grain_density(__global float* R, __global float* G, __global flo
         float nc = hasColor ? (k == 0 ? nR[i] : (k == 1 ? nG[i] : nB[i])) : 0.0f;
         float n = (nl * (1.0f - sat) + nc * sat) * norm;
         n = n > 0.0f ? n * (1.0f + gb) : n * (1.0f + gd);
-        float sg = amp * P[PI_GR_CH0 + k];
+        float I = fmax(d[k] - P[PI_GRD_DMIN + k], 0.0f);
+        /* charted: the noise is in density already (kd: only the stock's sign), the streaks in stops x the slope */
+        float sg = amp * P[PI_GR_CH0 + k] * (chart ? grainChartAt(P, k, I) : 1.0f);
+        sa = P[PI_GR_STREAK] * (chart ? fabs(P[PI_GRD_SLOPE + k]) : 1.0f);
         float st = sg * n, ss = 0.0f;
         if (hasStreak) {
             st += sa * sL[i] + sa * 0.5f * sC[i] * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f));
             ss = sa * (k == 1 ? 1.0f : 1.118034f);
         }
-        float I = fmax(d[k] - P[PI_GRD_DMIN + k], 0.0f);
-        float kd = P[PI_GRD_SLOPE + k] * sqrt(grainDensVar(I, dye, P[PI_GRD_F + k], P[PI_GRD_FM + k]) / P[PI_GRD_VGREY + k]);
+        float kd = chart ? (P[PI_GRD_SLOPE + k] > 0.0f ? 1.0f : -1.0f) : P[PI_GRD_SLOPE + k] * sqrt(grainDensVar(I, dye, P[PI_GRD_F + k], P[PI_GRD_FM + k]) / P[PI_GRD_VGREY + k]);
         float sp = sqrt(sg * (1.0f + gb) * sg * (1.0f + gb) + ss * ss), sm = sqrt(sg * (1.0f + gd) * sg * (1.0f + gd) + ss * ss);
         float a = fabs(kd) * 3.321928095f;
         float shift = -grainShiftLin(a * (kd > 0.0f ? sm : sp), a * (kd > 0.0f ? sp : sm)) / 3.321928095f;

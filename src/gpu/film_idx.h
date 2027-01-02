@@ -2,7 +2,7 @@
    The host fills one float array; the kernels read it as P[PI_xxx]. Integers are stored as floats. */
 #ifndef FILM_GPU_IDX_H
 #define FILM_GPU_IDX_H
-enum { PHY_NEG_N = 89, PHY_PRINT_N = 73 };       /* curve table lengths: kMeasNegN / kMeasPrintN (FilmProfiles.h) */
+enum { PHY_NEG_N = 89, PHY_PRINT_N = 73, GRD_TAB_N = 33 };       /* table lengths: kMeasNegN / kMeasPrintN / kGrainTabN (FilmProfiles.h) */
 enum { CAMC_LINE_N = 6, CAMC_BLOCK_N = 8 };      /* floats per raster line / damaged block (FilmEngine.h camcLines, camcBlocks) */
 enum {
     PI_MODE, PI_SRC, PI_DISPLAY, PI_W, PI_H,
@@ -65,7 +65,9 @@ enum {
     /* 1.5.0: Grain Model = Density (FilmEngine.h DensityGrain): 3 floats each, then the grey's green density and two flags */
     PI_GRD_F = PI_PHY_NTOE + 3, PI_GRD_FM = PI_GRD_F + 3, PI_GRD_VGREY = PI_GRD_FM + 3, PI_GRD_DMIN = PI_GRD_VGREY + 3,
     PI_GRD_SLOPE = PI_GRD_DMIN + 3, PI_GRD_GREY1 = PI_GRD_SLOPE + 3, PI_GRD_DYE, PI_GRD_MONO,
-    PI_HAL_W,                                    /* 12 floats: halation layer weights, R G B of each layer (k_hal_apply) */
+    PI_GRD_CHART, PI_GRD_AMP, PI_GRD_HI, PI_GRD_AP0, PI_GRD_AP1, PI_GRD_TABK,   /* charted granularity: on / off, amount, Highlights, aperture variance, 1 / kGrainTabD */
+    PI_GRD_TAB,                                  /* 3 x GRD_TAB_N floats: sigma D of R, G, B (kMeasuredGrain) */
+    PI_HAL_W = PI_GRD_TAB + 3 * GRD_TAB_N,       /* 12 floats: halation layer weights, R G B of each layer (k_hal_apply) */
     PI_HAL_F = PI_HAL_W + 12,                    /* 4 floats: resolution divider of each blurred layer */
     PI_LAST = PI_HAL_F + 3,
     PI_COUNT

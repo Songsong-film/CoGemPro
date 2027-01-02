@@ -571,6 +571,22 @@ def look_ref_curve():
 MTF_A_MAX, MTF_G_MAX, MTF_K_MAX, MTF_S_MIN, MTF_S_MAX = 15.0, 15.0, 1.0, 10.0, 150.0
 
 
+GRAIN_N, GRAIN_DMAX = 33, 2.2               # granularity table: samples, density above D-min of the last one
+
+
+def grain_table(curves):
+    """sigma D (48 um) per layer at D-min + GRAIN_DMAX (i / (N - 1))^2: squared steps, because granularity changes fastest in the
+    toe, where the density has hardly begun to rise. Straight lines between the chart's 21 points, along the root of the density;
+    beyond the chart's last density its last value."""
+    u = np.linspace(0.0, np.sqrt(GRAIN_DMAX), GRAIN_N)
+    rows = []
+    for k in "RGB":
+        d, s = np.array(curves[k], float).T
+        d = d + 1.0e-5 * np.arange(len(d))      # several points on D-min: kept in order of exposure
+        rows.append(np.interp(u, np.sqrt(d), s) / 1000.0)
+    return np.array(rows)
+
+
 def mtf_scatter(p, f):
     a, g = p[0], p[1]
     return np.exp(-2.0 * np.pi ** 2 * (g * 1e-3) ** 2 * f ** 2) / (1.0 + (2.0 * np.pi * a * 1e-3 * f) ** 2)
@@ -806,6 +822,20 @@ def main():
     out.append("static const int kPushSteps = %d;" % len(PUSH_STEPS))
     out.append("static const MeasuredPush kMeasuredPush[] = {%s};" % ", ".join('{"%s", %d, kPush_%s}' % (q["src"], q["n"], q["src"]) for q in pushes))
     out.append("static const int kNumMeasuredPush = (int)(sizeof(kMeasuredPush) / sizeof(kMeasuredPush[0]));")
+    with open(os.path.join(HERE, "data", "granularity.json")) as fh:
+        gran = json.load(fh)
+    grains = [(src, grain_table(gran[src]["curves"])) for src in dict.fromkeys(e["src"] for e in entries) if src in gran]
+    for src, t in grains:
+        report.append("%-24s granularity (48 um, sigma D x 1000) at D-min %s, largest %s, at D-min + 1 %s" % (src, *(np.round(1000 * v, 1).tolist() for v in (
+            t[:, 0], t.max(1), np.array([np.interp(1.0, GRAIN_DMAX * np.linspace(0, 1, GRAIN_N) ** 2, r) for r in t])))))
+    out.append("// Diffuse rms granularity of the stocks whose datasheet charts it (gran.py, gen.py grain_table): standard deviation of the")
+    out.append("// density R, G, B through a 48 um aperture, at D-min + kGrainTabD (i / (kGrainTabN - 1))^2")
+    out.append("static const int kGrainTabN = %d;\nstatic const float kGrainTabD = %s;" % (GRAIN_N, cfloat(GRAIN_DMAX)))
+    out.append("struct MeasuredGrain { const char* source; float sigma[3][kGrainTabN]; };")
+    out.append("static const MeasuredGrain kMeasuredGrain[] = {")
+    for src, t in grains:
+        out.append('    {"%s",\n     {%s}},' % (src, ",\n      ".join(fmt(np.round(r, 5)) for r in t)))
+    out.append("};\nstatic const int kNumMeasuredGrain = (int)(sizeof(kMeasuredGrain) / sizeof(kMeasuredGrain[0]));")
     report.append("exposure, all datasheet stocks, mean log2 error on held-out reflectances: root-polynomial %.3f (matrix %.3f)" % tuple(np.mean(model_err, 0)[::-1]))
     lm, lerr = lorentz_mix()
     report.append("MTF scatter as two gaussians: w %.4f c1 %.4f c2 %.4f (max error %.4f)" % (lm[0], lm[1], lm[2], lerr))

@@ -72,6 +72,14 @@ bash tests/run_plugin_tests.sh /경로/openfx build/CoGemPro.ofx.bundle/Contents
 **주요 폴더**: `src/FilmEngine.h`(필름 엔진), `src/PhysicalFilm.h`와 `src/FilmProfiles.h`(물리 엔진과 데이터시트 테이블), `src/ParamTable.h`(파라미터, 그룹, 룩), `src/ParamRead.h`(값 읽기, Source / Stock 메뉴 번호 변환), `src/UiState.h`(메뉴에 따른 컨트롤 활성·숨김 규칙), `src/CoGemPro.cpp`(OpenFX 연결), `src/LutExport.h`(LUT), `src/GpuEngine.h`와 `src/gpu/`(GPU), `tools/filmdata/`(데이터시트 디지털화), `tools/docs/`(설명서 그림과 PDF), `tests/`, `installer/`, `docs/`.
 
 ## 14. 변경 내역
+### 다음 버전
+- **Vision3 그레인을 데이터시트에 맞춤(Physical density 엔진, Grain Model Density)**: Kodak Vision3 50D / 250D / 200T / 500T와 이 필름으로 만든 Cinestill 50D / 400D / 800T는 이제 Kodak 시트의 rms Granularity 차트(48µm 구멍으로 잰 층별 농도의 표준편차)를 그대로 따릅니다. 전에는 세 층에 거의 같은 그레인을 넣어 500T의 파랑이 실제의 20~50%였습니다.
+  - 기본 설정(Style 250D, Gauge 35mm, Strength 1, 3840 폭)에서 잰 500T 회색의 rms x 1000: 빨강 / 초록 / 파랑 8.3 / 9.7 / 9.3 → 6.3 / 7.7 / 19.4(Kodak 6.3 / 7.6 / 19.4). 네 필름의 세 층 모두 -4, 0, +4스톱에서 시트와 4% 안에서 같습니다(`tests/test_engine.cpp`). 1920 폭에서는 픽셀이 커서 약 8~10% 작게 나옵니다.
+  - 화면에서는 파랑과 노랑의 색 알갱이가 더 보입니다. 밝기의 그레인은 비슷합니다. 줄이려면 Grain > Channel Mix > Blue나 Saturation을 내리면 됩니다.
+  - 50D, 250D, 200T도 회색에서 파랑이 전의 약 2~2.4배가 됩니다. 빨강과 초록은 50D가 10~30% 늘고, 250D는 10% 안에서 같고, 200T는 15% 안팎 줄어듭니다. 시트에 이 차트가 없는 나머지 스톡, Exposure 모델, Look-based 엔진의 그레인은 그대로입니다.
+  - 추정이 들어간 부분: 차트는 그레인의 양만 알려 주므로 알갱이의 크기는 전과 같습니다. 35mm가 아닌 Gauge와 Style의 배율도 전과 같습니다.
+  - 차트는 `tools/filmdata/gran.py`로 읽습니다(200T는 벡터, 나머지는 그림이라 몇 % 오차).
+
 ### 1.5.0.1
 - **캠코더 모드를 실제 캠코더에 가깝게 다시 만듦**: 이전에는 원본 해상도 위에 흐림, 노이즈, 어두운 가로줄을 얹어서 선명한 영상에 필터를 씌운 듯 보였습니다. 이제 화면을 기기의 해상도(720 x 480, HDV 1440 x 1080)로 만들고 실제 신호 순서대로 처리한 뒤 확대합니다(`renderCamcorder`, 표는 `kCamc`).
   - 센서와 카메라: 픽셀 면적 평균, CCD 스미어(새 슬라이더 CCD Smear), 채널별로 딱 잘리는 하이라이트와 직선 니, 어두운 곳과 흰색 근처의 색 억제, 한계와 코어링이 있는 윤곽 강조.
@@ -331,6 +339,7 @@ Preflash와 Print Bleach Bypass는 현상소의 타이밍처럼 프린터 노출
 
 **Grain Model: Density (Physical density 엔진, 1.5.0)**: 실제 그레인은 현상된 은 입자와 염료 구름이라, 같은 장면이라도 네거티브의 농도에 따라 그레인이 달라집니다. Exposure 모델은 노출에 잡음을 넣으므로 어느 노출에서나 같은 그레인이 나옵니다. Density 모델은 현상된 네거티브의 농도에 그레인을 넣고, 그 그레인이 실제처럼 프린트나 스캔을 거쳐 보입니다.
 
+- **Vision3 50D / 250D / 200T / 500T, Cinestill 50D / 400D / 800T**: 아래의 모델 대신 Kodak 시트의 rms Granularity 차트를 씁니다. 층마다, 농도마다 그레인의 양이 따로 정해집니다(파랑이 빨강과 초록의 2~3배). 나머지 스톡은 차트가 없어 아래 모델을 씁니다.
 - **컬러 필름과 XP2 Super(염료 이미지)**: 노출과다 네거티브는 그레인이 곱고, 노출부족 네거티브는 (그림의 대비에 비해) 거칩니다. 각 층의 빠른 유제(큰 염료 구름)가 처음 농도를 만들고 포화되며, 그 위의 농도는 느린 유제(작은 구름)가 만들기 때문입니다. ILFORD / HARMAN XP2 Super 시트도 노출과다 XP2 네거티브가 더 곱고, 일반 흑백 필름은 반대라고 설명합니다.
 - **일반 흑백 필름(은 입자)**: 농도가 높을수록 그레인이 커집니다(Selwyn 관계). 노출과다 네거티브가 더 거칩니다.
 - **토(가장 얇은 부분)**: 포그 입자의 그레인이 남아, 깊은 그림자를 끌어올리면 그레인이 드러납니다.
