@@ -368,6 +368,11 @@ Grain 아래에는 접힌 하위 그룹이 있습니다.
 
 **Advanced**: Grain Model(Exposure / Density, 기본 Density), Automatic Time Offset, Time Offset. Grain Model은 Physical density 엔진에서만 쓰입니다. Density는 현상된 네거티브의 농도에 그레인을 넣으므로 노출과다 컬러 네거티브는 곱고, 일반 흑백 필름은 거칩니다. Exposure는 네거티브에 들어가기 전의 빛에 그레인을 넣는 이전 방식입니다.
 
+**데이터시트 그레인**: Kodak Vision3 50D / 250D / 200T / 500T와 Cinestill 50D / 400D / 800T는 Density에서 Kodak 데이터시트의 그레인 측정값을 층(R/G/B)별로 따릅니다.
+
+- **Style은 기본값 250D 그대로 두세요.** 이 스톡들은 기본값에서 이미 그 필름 고유의 그레인입니다. 500T 스톡에 Style 500T를 고르면 실제보다 약 1.45배 세집니다.
+- 실제 필름처럼 파랑 그레인이 빨강과 초록보다 두세 배 큽니다. 파랑과 노랑 알갱이가 거슬리면 Channel Mix의 Blue나 Saturation을 내리세요.
+
 **Style 메뉴가 바뀌는 경우**
 
 - Stock이 **Bleach Bypass**이면 Style 메뉴가 **Bleach Bypass 10% ~ Full**(10% 단위)로 바뀝니다. 이때 50D / 250D / 500T 그레인은 나오지 않고 블리치 바이패스의 은 입자 그레인만 나옵니다.

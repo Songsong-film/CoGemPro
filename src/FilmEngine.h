@@ -1035,10 +1035,10 @@ static const float kGrainCoarse = 1.45f, kGrainFine = 0.6f;          // sizes of
 //    density and saturates, and slower emulsions of small clouds for the rest (both binomial: a population's variance falls again
 //    as it runs out of grains). The thin part of the negative is made of the coarse clouds; past the fast emulsion's saturation
 //    the fine clouds carry the image: an over-exposed negative is finer, an under-exposed one coarser.
-// Plus a fog floor: the fog grains of base + fog density. The model's constants are estimates (no datasheet charts granularity
-// against exposure for these stocks): coarse clouds 10x the fine ones' density each (about 3x their size), the fast emulsion
-// saturating at 0.8x the grey's density above D-min, the fine ones over the rest of the curve; fog floor about 0.35-0.4x the
-// grey's grain at D-min.
+// Plus a fog floor: the fog grains of base + fog density. The model's constants are estimates (only the Vision3 sheets chart
+// granularity against exposure, and those stocks use their chart, see below): coarse clouds 10x the fine ones' density each
+// (about 3x their size), the fast emulsion saturating at 0.8x the grey's density above D-min, the fine ones over the rest of the
+// curve; fog floor about 0.35-0.4x the grey's grain at D-min.
 // Scale: at the stock's grey both models give the same density grain (the Exposure model's grain there is its stops times the
 // curve's slope), so the Strength / Gauge / Style / stock amounts keep their meaning; the noise fields and the tone, colour,
 // streak and Bleach Bypass controls are the Exposure model's. Mean: the curves are large-area densities (-log10 of the mean
@@ -1058,9 +1058,40 @@ FILM_INLINE T grainDensityVar(T I, bool dye, float F, float Fm) {
     const T If = vmax(I - Ic, T(0.0f));
     return T(kGrainCloudRatio) * (Ic * e + T(kGrainFogDye)) + If * vmax(T(1.0f) - If * T(1.0f / Fm), T(0.0f));
 }
+// Stocks whose datasheet charts the granularity (the Kodak Vision3 films and the Cinestill ones made from them: FilmProfiles.h
+// kMeasuredGrain) use the chart instead of this model: the standard deviation of each layer's density through a 48 um
+// aperture, by its density above D-min. The noise fields have unit variance per pixel, so they are first brought to unit variance
+// in that aperture (grainAperture). With the grain controls at their defaults and Gauge 35mm the negative then has the film's own
+// granularity in every layer and at every exposure; the controls scale it from there (Gauge relative to 35mm), and the stock's
+// own amount (Stock::grainMul) is not used. Streaks keep their density (stops times the curve's slope at the grey).
+static const int kGrainChartGauge = 2;         // the gauge the chart's granularity belongs to: Super 35
+static const float kGrainToneHi = 0.8f;        // Highlights at its default (ParamRead.h gHi): no reduction on a charted stock
+// variance left in a 48 um aperture (3840 pixels across the Super 35 frame, default Size / Softness / Style): coarse and fine luma
+// field, colour field (measured on the fields themselves, tests/test_engine.cpp checks the result)
+static const float kGrainAp48[3] = {0.410f, 0.0814f, 0.240f};
+inline const MeasuredGrain* measuredGrain(const PhysNeg& n) {
+    for (int i = 0; n.meas && i < kNumMeasuredGrain; ++i) if (!std::strcmp(kMeasuredGrain[i].source, n.meas->source)) return &kMeasuredGrain[i];
+    return nullptr;
+}
+// sigma D at density I above D-min (straight lines between the samples; steps by the root of the density)
+inline float grainChartAt(const float* t, float I) {
+    const float f = physicalTableIndex(std::sqrt(I * (1.0f / kGrainTabD)) * (float)(kGrainTabN - 1), (float)(kGrainTabN - 1));
+    int i = (int)f; if (i > kGrainTabN - 2) i = kGrainTabN - 2;
+    return t[i] + (t[i + 1] - t[i]) * (f - (float)i);
+}
+FILM_INLINE F4 grainChartAt(const float* t, F4 I) {
+    const F4 p = vclamp(vsqrt(I * F4(1.0f / kGrainTabD)) * F4((float)(kGrainTabN - 1)), F4(0.0f), F4((float)(kGrainTabN - 1)));
+    const F4 q = vmin(p, F4((float)(kGrainTabN - 2)));
+    int32_t i[4]; F4 f; index4(q, i, f); f = f + (p - q);                           // the last sample: f = 1 in the last interval
+    const float a[4] = {t[i[0]], t[i[1]], t[i[2]], t[i[3]]}, b[4] = {t[i[0] + 1], t[i[1] + 1], t[i[2] + 1], t[i[3] + 1]};
+    const F4 c0 = loadN(a, 4), c1 = loadN(b, 4);
+    return c0 + (c1 - c0) * f;
+}
 struct DensityGrain {
     float dMin[3], slope[3], F[3], Fm[3], vGrey[3], greyD1;
     float baseAmp, sh, mid, hi, silv, sfine, sat, norm, gb, gd, rough, chan[3], sa;
+    float ap0, ap1;                              // variance in the 48 um aperture: ap0 + ap1 w0 (not charted: 1)
+    const MeasuredGrain* chart;                  // nullptr: the model above
     int toneStyle;
     bool mono, dye, streak;
 };
@@ -1080,6 +1111,13 @@ inline DensityGrain makeDensityGrain(const Params& P, const PhysNeg& n, const St
     const Gauge& gg = kGauge[clampi(P.grainGauge, 0, kNumGauges - 1)];
     g.baseAmp = gg.grainAmp * grainIsoAmp(P) * P.grainStrength * stockGrainMul;
     g.sh = P.gSh; g.mid = P.gMid; g.hi = P.gHi;
+    g.ap0 = 1.0f; g.ap1 = 0.0f;
+    g.chart = measuredGrain(n);
+    if (g.chart) {
+        g.baseAmp = gg.grainAmp / kGauge[kGrainChartGauge].grainAmp * grainIsoAmp(P) * P.grainStrength;
+        g.hi = P.gHi / kGrainToneHi;
+        g.ap0 = 0.5f * (kGrainAp48[0] + kGrainAp48[2]); g.ap1 = 0.5f * (kGrainAp48[1] - kGrainAp48[0]);   // default Saturation: half luma, half colour
+    }
     g.silv = grainSilverGain(P); g.sfine = grainSilverFine(P);
     g.sat = effectiveGrainSat(P);
     g.norm = 1.0f / std::sqrt((1.0f - g.sat) * (1.0f - g.sat) + g.sat * g.sat);
@@ -1106,7 +1144,8 @@ FILM_INLINE void grainDensity(const DensityGrain& g, F* d, F nL, F nF, F nR, F n
     const F zg = toneGain3(v, g.sh, g.mid, g.hi, g.toneStyle);
     // coarse / fine luma texture from the green record's density above D-min (grainFineShare, measured here)
     const F w0 = vtanh(F(0.5756463f) * (vmax(d[1] - F(g.dMin[1]), zero) + F(0.03f)));
-    const F amp = F(g.baseAmp) * zg * (one + F(g.silv) * w0);
+    F amp = F(g.baseAmp) * zg * (one + F(g.silv) * w0);
+    if (g.chart) amp = amp / vsqrt(F(g.ap0) + F(g.ap1) * w0);
     const F w = grainRoughShare(w0 + F(g.sfine) * (one - w0), g.rough);
     const F nl = vsqrt(one - w) * nL + vsqrt(w) * nF;
     F o[3];
@@ -1116,15 +1155,17 @@ FILM_INLINE void grainDensity(const DensityGrain& g, F* d, F nL, F nF, F nR, F n
         const F nc = k == 0 ? nR : (k == 1 ? nG : nB);
         F n = (nl * F(1.0f - g.sat) + nc * F(g.sat)) * F(g.norm);
         n = n * vselect(vgt(n, zero), F(1.0f + g.gb), F(1.0f + g.gd));
-        const F sg = amp * F(g.chan[k]);
+        const F I = vmax(d[k] - F(g.dMin[k]), zero);
+        // charted: the noise is in density already (kd: only the stock's sign), the streaks in stops x the slope
+        const F sg = g.chart ? amp * F(g.chan[k]) * grainChartAt(g.chart->sigma[k], I) : amp * F(g.chan[k]);
+        const float sa = g.chart ? g.sa * std::fabs(g.slope[k]) : g.sa;
         F st = sg * n, sp = vabs(sg * F(1.0f + g.gb)), sm = vabs(sg * F(1.0f + g.gd));
         if (g.streak) {
-            st = st + F(g.sa) * sL + F(g.sa * 0.5f * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f))) * sC;
-            const float ss = g.sa * (k == 1 ? 1.0f : 1.118034f);
+            st = st + F(sa) * sL + F(sa * 0.5f * (k == 0 ? 1.0f : (k == 2 ? -1.0f : 0.0f))) * sC;
+            const float ss = sa * (k == 1 ? 1.0f : 1.118034f);
             sp = vsqrt(sp * sp + F(ss * ss)); sm = vsqrt(sm * sm + F(ss * ss));
         }
-        const F I = vmax(d[k] - F(g.dMin[k]), zero);
-        const F kd = F(g.slope[k]) * vsqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) * F(1.0f / g.vGrey[k]));   // density per stop
+        const F kd = g.chart ? F(g.slope[k] > 0.0f ? 1.0f : -1.0f) : F(g.slope[k]) * vsqrt(grainDensityVar(I, g.dye, g.F[k], g.Fm[k]) * F(1.0f / g.vGrey[k]));   // density per stop
         o[k] = vclamp(d[k] + kd * st + grainDensityShift(kd, g.slope[k] > 0.0f, sp, sm), zero, F(4.5f));
     }
     if (g.mono) { d[0] = d[1] = d[2] = o[1]; return; }

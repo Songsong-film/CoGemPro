@@ -138,6 +138,9 @@ int main() {
     // 1.5.0: Grain Model = Density (grain on the developed negative): colour (dye), silver and chromogenic black-and-white,
     // reversal, streaks / bright grains / tone weights, Bleach Bypass, Negative mode and the scan output
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = 16; p.grainStrength = 1.6f; p.instanceSeed = 120; p.time = 3; add("density grain, Vision3 500T, 2383", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Kodak Vision3 50D"); p.grainStreaks = 0.6f; p.gHi = 0.5f; p.chan[2] = 1.4f; p.pushPull = 1.0f; p.grainGauge = 0; p.physicalPrintStock = 3;
+      p.instanceSeed = 132; p.time = 4; add("datasheet granularity, 50D, 8mm, streaks + push, Cineon", p); }
+    { Params p; p.engineMode = 1; p.negStock = stockIdx("Cinestill 800T"); p.mode = film::MODE_NEG_ONLY; p.camExposure = -2.0f; p.instanceSeed = 133; add("datasheet granularity, Cinestill 800T, under-exposed, Negative mode", p); }
     { Params p; p.engineMode = 1; p.grainModel = 1; p.negStock = stockIdx("Fuji Provia 100F"); p.grainStreaks = 0.5f; p.granuleBright = 0.4f; p.gSh = 1.6f; p.gHi = 0.3f;
       p.chan[0] = 1.5f; p.instanceSeed = 121; p.time = 4; add("density grain, Provia (reversal), streaks + bright + tones", p); }
     // 1.6.0 Grain menu: Dark Granules, Roughness, Smooth tone style, Dust Strength > 1 and Dark Dust Mix (hair and scratches stay at full strength)

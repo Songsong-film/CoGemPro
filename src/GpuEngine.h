@@ -15,7 +15,7 @@
 namespace film { namespace gpu {
 
 static_assert(PI_HAL_F - PI_HAL_W == 3 * kHalLayers && kHalLayers == 4, "gpu/film_idx.h: halation layers");
-static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
+static_assert(PHY_NEG_N == kMeasNegN && PHY_PRINT_N == kMeasPrintN && GRD_TAB_N == kGrainTabN, "gpu/film_idx.h table lengths must match FilmProfiles.h");
 
 // ------------------------------------------------------------------ parameter block (see gpu/film_idx.h)
 inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
@@ -144,6 +144,9 @@ inline void buildBlock(const Params& P, int W, int H, std::vector<float>& B) {
         {                                                            // Grain Model = Density (FilmEngine.h makeDensityGrain)
             const DensityGrain dg = makeDensityGrain(P, neg, stockRef, stockGrainMul);
             for (int c = 0; c < 3; ++c) { B[PI_GRD_F + c] = dg.F[c]; B[PI_GRD_FM + c] = dg.Fm[c]; B[PI_GRD_VGREY + c] = dg.vGrey[c]; B[PI_GRD_DMIN + c] = dg.dMin[c]; B[PI_GRD_SLOPE + c] = dg.slope[c]; }
+            B[PI_GRD_CHART] = dg.chart ? 1.0f : 0.0f; B[PI_GRD_AMP] = dg.baseAmp; B[PI_GRD_HI] = dg.hi; B[PI_GRD_AP0] = dg.ap0; B[PI_GRD_AP1] = dg.ap1;
+            B[PI_GRD_TABK] = 1.0f / kGrainTabD;
+            if (dg.chart) std::memcpy(&B[PI_GRD_TAB], dg.chart->sigma, sizeof(dg.chart->sigma));
             B[PI_GRD_GREY1] = dg.greyD1; B[PI_GRD_DYE] = dg.dye ? 1.0f : 0.0f; B[PI_GRD_MONO] = dg.mono ? 1.0f : 0.0f;
         }
     }
